@@ -4,7 +4,7 @@
 What is learned: how much each numeric signal (loudness, hook, goal match, ...) predicts that YOU keep
 or share a clip. What can be shared (opt-in, previewed first): only those numbers and a 0/1 label.
 Never shared: video, audio, transcript text, titles, links, file names, goals text, project names."""
-import base64, hashlib, json, os, threading, time, uuid
+import base64, calendar, hashlib, json, os, threading, time, uuid
 from pathlib import Path
 import httpx
 import numpy as np
@@ -46,6 +46,65 @@ def _read():
         except Exception: pass
     return out
 
+MIN_RESULTS = 8          # posted clips with readable results before outcomes are used
+MIN_AGE_DAYS = 3         # views are still climbing before this
+
+def _spearman(a, b):
+    a, b = np.asarray(a, float), np.asarray(b, float)
+    if len(a) < 5 or a.std() == 0 or b.std() == 0: return None
+    ra, rb = a.argsort().argsort().astype(float), b.argsort().argsort().astype(float)
+    return float(np.corrcoef(ra, rb)[0, 1])
+
+def _pctl(vals):
+    v = np.asarray(vals, float)
+    return (v.argsort().argsort() / max(1, len(v) - 1)) if len(v) > 1 else np.array([0.5])
+
+def outcomes():
+    """Real results of clips you posted, joined to the numbers the clip had when it was found.
+    Performance = views per day (first 14 days) and like rate, compared with YOUR other uploads, so a small
+    channel is judged fairly. Returns {"rows": [...], "labels": {(jid, cid): (0/1, weight)}, "stats": {...}}."""
+    out = {"rows": [], "labels": {}, "stats": {"posted": 0, "readable": 0, "private": 0, "too_new": 0, "no_numbers": 0}}
+    if not settings.get().get("youtube", {}).get("learn", True): out["stats"]["off"] = True; return out
+    try:
+        from . import insights, jobs
+        db = insights._load().get("videos", {}); tr = insights.tracked()
+    except Exception:
+        return out
+    now = time.time(); jobcache = {}; rows = []
+    out["stats"]["posted"] = len(tr)
+    for v, t in tr.items():
+        st = db.get(v) or {}
+        if st.get("views") is None: continue
+        if st.get("privacy") in ("private", "unreadable"): out["stats"]["private"] += 1; continue
+        try: age = (now - calendar.timegm(time.strptime(st["published"][:19], "%Y-%m-%dT%H:%M:%S"))) / 86400
+        except Exception: age = None
+        if age is None or age < MIN_AGE_DAYS: out["stats"]["too_new"] += 1; continue
+        jid, cid = t["jid"], t["cid"]
+        if jid not in jobcache:
+            try: jobcache[jid] = jobs.load(jid)
+            except Exception: jobcache[jid] = None
+        job = jobcache[jid]
+        clip = next((c for c in (job or {}).get("clips", []) if str(c["id"]) == str(cid)), None)
+        if not clip or not clip.get("feat") or len(clip["feat"]) != len(FEATURES): out["stats"]["no_numbers"] += 1; continue
+        views = max(0, int(st.get("views") or 0)); likes = max(0, int(st.get("likes") or 0))
+        rows.append({"jid": jid, "cid": cid, "project": (job or {}).get("project", "inbox"), "feat": clip["feat"], "score": clip.get("score"),
+                     "lang": clip.get("lang", ""), "mode": clip.get("mode", ""), "views": views, "likes": likes, "age": round(age, 1),
+                     "rate": np.log1p(views / min(age, 14.0)), "like_rate": (likes / views) if views >= 50 else None})
+    out["stats"]["readable"] = len(rows)
+    if len(rows) >= 3:
+        pr = _pctl([r["rate"] for r in rows])
+        has = [i for i, r in enumerate(rows) if r["like_rate"] is not None]
+        pl = dict(zip(has, _pctl([rows[i]["like_rate"] for i in has]))) if len(has) >= 3 else {}
+        for i, r in enumerate(rows):
+            r["perf"] = float(0.75 * pr[i] + 0.25 * pl.get(i, pr[i]))
+    for r in rows: r.setdefault("perf", 0.5)
+    out["rows"] = rows
+    if len(rows) >= MIN_RESULTS:
+        for r in rows:
+            if r["perf"] >= 0.6: out["labels"][(r["jid"], r["cid"])] = (1, min(4.0, 2 + 4 * (r["perf"] - 0.5)), r)
+            elif r["perf"] <= 0.4: out["labels"][(r["jid"], r["cid"])] = (0, min(4.0, 2 + 4 * (0.5 - r["perf"])), r)
+    return out
+
 def dataset(project=None, events=None):
     """One labeled example per clip from everything the user did to it."""
     st = {}
@@ -57,12 +116,16 @@ def dataset(project=None, events=None):
         if a in ("up", "down"): s["vote"] = STRENGTH[a]
         elif a in ("keep_on", "keep_off"): s["keep"] = STRENGTH[a]
         else: s["acts"][a] = STRENGTH[a]
+    for k, (lab, wt, r) in outcomes()["labels"].items():          # what really happened beats opinions
+        if project and r["project"] != project: continue
+        s = st.setdefault(k, {"f": r["feat"], "vote": 0.0, "keep": 0.0, "acts": {}, "lang": r["lang"], "mode": r["mode"]})
+        s["acts"]["outcome"] = (wt if lab else -wt) * 1.5
     keys, X, y, w, meta = [], [], [], [], []
     for k, s in st.items():
         tot = s["vote"] + s["keep"] + sum(s["acts"].values())
         if abs(tot) < 1.0:
             continue
-        keys.append(k); X.append(s["f"]); y.append(1.0 if tot > 0 else 0.0); w.append(min(3.0, abs(tot)))
+        keys.append(k); X.append(s["f"]); y.append(1.0 if tot > 0 else 0.0); w.append(min(4.0, abs(tot)))
         meta.append({"lang": s["lang"], "mode": s["mode"]})
     X = np.array(X, float).reshape(-1, len(FEATURES))
     return {"keys": keys, "X": X, "y": np.array(y), "w": np.array(w), "meta": meta}
@@ -112,7 +175,8 @@ def model(project=None):
     c = cfg()
     if not c["enabled"]:
         return None
-    key = (project, EVENTS.stat().st_mtime if EVENTS.exists() else 0, COMM.stat().st_mtime if COMM.exists() else 0, c["use_community"])
+    _ins = DATA / "insights.json"
+    key = (project, _ins.stat().st_mtime if _ins.exists() else 0, EVENTS.stat().st_mtime if EVENTS.exists() else 0, COMM.stat().st_mtime if COMM.exists() else 0, c["use_community"])
     if key in _cache: return _cache[key]
     com = community() if c["use_community"] else None
     w0 = np.array(com["w"]) if com else None; b0 = com["b"] if com else 0.0
@@ -149,13 +213,43 @@ def apply(cands, project=None):
         c["why"] = {"source": m["source"], "items": [[PRETTY[f], round(v, 2)] for f, v in top]}
     return m
 
+def results_report():
+    """Is Clipsurge actually right? Two honest checks, in plain terms."""
+    o = outcomes(); rows = o["rows"]; st = o["stats"]
+    rep_ = {"posted": st["posted"], "readable": st["readable"], "private": st["private"], "too_new": st["too_new"],
+            "needed": MIN_RESULTS, "used": len(o["labels"]), "off": bool(st.get("off")), "rho": None, "verdict": None}
+    sc = [(r["score"], r["perf"]) for r in rows if r["score"] is not None]
+    if len(sc) >= MIN_RESULTS:
+        rho = _spearman([a for a, _ in sc], [b for _, b in sc]); rep_["rho"] = None if rho is None else round(rho, 2)
+        if rho is not None:
+            rep_["verdict"] = ("Clipsurge's score predicts how your clips perform" if rho >= 0.3 else
+                               "Its score only weakly predicts results so far" if rho >= 0.1 else
+                               "Its score does not predict results yet. More data and the learning should help" if rho > -0.1 else
+                               "Its score is working against your results. Learning from results will correct this")
+    # how often are Clipsurge's picks something you actually liked, earlier vs recently
+    by = {}
+    for e in _read():
+        by[(e["j"], e["c"])] = max(by.get((e["j"], e["c"]), 0), e["t"])
+    d = dataset(None); items = sorted([(by.get(k, 0), y) for k, y in zip(d["keys"], d["y"])])
+    q = {"n": len(items), "overall": None, "earlier": None, "recent": None}
+    if items:
+        ys = [y for _, y in items]; q["overall"] = round(float(np.mean(ys)), 2)
+        if len(ys) >= 30: q["earlier"], q["recent"] = round(float(np.mean(ys[:-15])), 2), round(float(np.mean(ys[-15:])), 2)
+    rep_["pick_quality"] = q
+    return rep_
+
 def status(project=None):
     m = model(project); d = dataset(None)
+    try:
+        from . import insights; insights.refresh()
+    except Exception: pass
     out = {"enabled": cfg()["enabled"], "labeled": len(d["y"]), "liked": int(d["y"].sum()), "disliked": int(len(d["y"]) - d["y"].sum()),
            "needed": 25, "active": bool(m), "community": bool(community()), "community_info": community() and {k: community().get(k) for k in ("n", "contributors", "trained", "version")}}
     if m:
         out.update(source=m["source"], scope=m["scope"], alpha=round(m["alpha"], 2), auc=None if m["auc"] is None else round(m["auc"], 2),
                    weights=[{"feature": f, "label": PRETTY[f], "w": round(float(x), 2)} for f, x in zip(FEATURES, m["w"])])
+    try: out["results"] = results_report()
+    except Exception as e: out["results"] = {"error": str(e)[:80]}
     return out
 
 def reset():
