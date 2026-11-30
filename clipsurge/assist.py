@@ -423,6 +423,13 @@ def answer(scope, sid, focus, messages):
         try: j = jobs.load(sid)
         except Exception: j = None
     from . import agent
+    if j is not None and len(last) < 200:
+        from . import outline
+        if outline.OUTLINEQ.search(last) and not outline.OUTLINE_NOT.search(last):
+            lg = outline.lang_of(last); outline.status(sid, lg, True)               # starts it (instant when already made)
+            yield ("ده ملخص الفيديو. اضغط على أي نقطة عشان تشوف الجزء ده، وتقدر تعمل منه كليب.\n\n" if lg == "ar" else
+                   "Here is what this video is about. Click a talking point to watch that part, and clip it if you like.\n\n") + f"[[outline:{sid}:{lg}]]"
+            return
     if j is not None:
         try: j = jobs.load(sid)
         except Exception: pass

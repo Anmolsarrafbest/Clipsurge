@@ -606,3 +606,21 @@ ol.guide{margin:10px 0;padding-left:20px;display:grid;gap:7px}ol.guide code{padd
 .tg.tr:hover{border-color:var(--ln2)}.tg.tr.on{background:var(--lime);color:var(--ink);border-color:var(--lime)}.tg.tr small{opacity:.65;margin-left:3px}
 #uTrList,#uTrRel{max-height:128px;overflow:auto;gap:6px}
 .tg.tr{text-transform:none;letter-spacing:0;font-weight:500}
+
+/* talking points in the chat */
+.olx{margin:8px 0;padding:12px;border:1px solid var(--ln);border-left:2px solid var(--lime);background:var(--s2);border-radius:3px}
+.olx .t{display:flex;justify-content:space-between;margin-bottom:6px}
+.oltop{font:700 11px var(--f-dis,inherit);letter-spacing:.08em;text-transform:uppercase;color:var(--lime);margin-bottom:4px}
+.olsum{margin:0;line-height:1.55}
+.olist{display:flex;flex-direction:column;gap:6px}
+.opc{display:flex;gap:10px;align-items:flex-start;text-align:start;width:100%;background:var(--s3);border:1px solid var(--ln);color:var(--tx);padding:9px 10px;border-radius:3px;cursor:pointer}
+.opc:hover{border-color:var(--lime)}.opc .opt{font:600 12px var(--f-mono,monospace);color:var(--lime);min-width:42px;padding-top:2px}
+.opc .opb{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}.opc .opb b{font-weight:600}.opc .opb small{color:var(--mu);line-height:1.4}
+.opc .opp{opacity:.7;padding-top:3px}.opc:hover .opp{opacity:1;color:var(--lime)}
+#opdock{padding:10px 14px;border-bottom:1px solid var(--ln);background:var(--s3);display:flex;flex-direction:column;gap:8px}
+#opdock .opdh{display:flex;justify-content:space-between;gap:8px;align-items:center}#opdock .opdh b{font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#opdock video{width:100%;max-height:200px;background:#000;border-radius:3px}
+#opdock .opdr{display:flex;gap:8px;align-items:center;justify-content:space-between}
+
+#opdock{gap:6px;padding:8px 14px}#opdock .opadj{justify-content:flex-start;flex-wrap:wrap;gap:5px}#opdock .opadj .sm{padding:3px 8px;min-width:0}
+#opdock .clipit{margin-left:auto;padding:5px 12px}

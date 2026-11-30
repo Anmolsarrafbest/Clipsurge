@@ -1,0 +1,70 @@
+/* Copyright (c) 2026 unlimitedera. All Rights Reserved. Talking points in the chat: click one to watch that part, then clip it. */
+ICONS.play=ICONS.play||'<path d="M7 4l13 8-13 8z"/>';
+ICONS.scissors=ICONS.scissors||'<circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M20 4L8.1 15.9M14.5 14.5L20 20M8.1 8.1L12 12"/>';
+(function(){
+ const DATA={},EXP={},POLL={};
+ const fmt=t=>{t=Math.max(0,Math.round(t));const h=Math.floor(t/3600),m=Math.floor(t%3600/60),s=t%60;return (h?h+":"+String(m).padStart(2,"0"):m)+":"+String(s).padStart(2,"0")};
+ const keyOf=el=>el.dataset.outline;
+ const all=k=>[...document.querySelectorAll('[data-outline="'+k+'"]')];
+ function paint(k){all(k).forEach(el=>render(el,k))}
+ function render(el,k){
+  const d=DATA[k];const [jid,lang]=k.split("|");
+  if(!d||d.state==="running"||d.state==="none"){const p=Math.round(((d&&d.pct)||0)*100);
+   el.innerHTML=`<div class="olx"><div class="t small"><b>Reading the video</b><span class="mono">${p}%</span></div><div class="bar big rgb"><b style="width:${Math.max(3,p)}%"></b></div><div class="mu small">${esc((d&&d.note)||"Starting")}. This takes about a minute for each hour of video.</div></div>`;return}
+  if(d.state==="error"){el.innerHTML=`<div class="olx"><b>Could not explain this video.</b><p class="mu small">${esc(d.error||"Something went wrong.")}</p><button class="g sm" data-redo>Try again</button></div>`;
+   el.querySelector("[data-redo]").onclick=()=>redo(k);return}
+  const pts=d.points||[],shown=EXP[k]?pts:pts.filter(p=>p.key);
+  el.innerHTML=`<div class="olx">${d.topic?`<div class="oltop">${esc(d.topic)}</div>`:""}<p class="olsum" dir="auto">${esc(d.summary)}</p>
+   <div class="mu small" style="margin:10px 0 6px">${EXP[k]?"All":"Main"} talking points (${shown.length}). Click one to watch that part.</div>
+   <div class="olist">${shown.map(p=>`<button class="opc" data-i="${p.id}"><span class="opt">${fmt(p.start)}</span><span class="opb" dir="auto"><b>${esc(p.title)}</b><small>${esc(p.explain)}</small></span><span class="opp">${ico("play",14)}</span></button>`).join("")}</div>
+   <div class="row" style="justify-content:flex-start;gap:8px;margin-top:8px">${pts.length>shown.length||EXP[k]?`<button class="g sm" data-all>${EXP[k]?"Show only the main points":"Show all "+pts.length+" points"}</button>`:""}<button class="g sm" data-redo title="Read the video again">Make it again</button></div></div>`;
+  el.querySelectorAll(".opc").forEach(b=>b.onclick=()=>play(k,pts.find(p=>p.id==b.dataset.i)));
+  const a=el.querySelector("[data-all]");if(a)a.onclick=()=>{EXP[k]=!EXP[k];paint(k)};
+  el.querySelector("[data-redo]").onclick=()=>redo(k)}
+ async function redo(k){const [jid,lang]=k.split("|");delete DATA[k];await post(`/api/jobs/${jid}/outline/redo?lang=${lang}`);poll(k)}
+ async function poll(k){
+  if(POLL[k])return;POLL[k]=true;const [jid,lang]=k.split("|");
+  try{for(let i=0;i<1800;i++){
+   let d;try{d=await jget(`/api/jobs/${jid}/outline?lang=${lang}`)}catch(e){d={state:"error",error:"Could not reach Clipsurge."}}
+   DATA[k]=d;paint(k);if(d.state==="done"||d.state==="error")break;
+   if(!all(k).length)break;                      // the chat was closed: stop asking
+   await new Promise(r=>setTimeout(r,2000))}}
+  finally{POLL[k]=false}}
+ window.hydrateOutlines=function(root){root.querySelectorAll("[data-outline]").forEach(el=>{const k=keyOf(el);if(DATA[k]&&DATA[k].state==="done")render(el,k);else{render(el,k);poll(k)}})};
+
+ /* ---- the player that docks into the chat ---- */
+ let cur=null;
+ function dock(){
+  const panel=document.getElementById("askpanel");if(!panel)return null;let d=document.getElementById("opdock");if(d)return d;
+  d=document.createElement("div");d.id="opdock";
+  d.innerHTML=`<div class="opdh"><b data-t></b><button class="g sm" data-close aria-label="Close the player" title="Close the player">Close</button></div>
+   <video controls playsinline preload="metadata"></video>
+   <div class="opdr"><span class="mono small" data-range></span><span class="mu small" data-note></span></div>
+   <div class="opdr opadj"><span class="mu small">Start</span><button class="g sm" data-ds="-2">-2</button><button class="g sm" data-ds="2">+2</button>
+    <span class="mu small">End</span><button class="g sm" data-de="-2">-2</button><button class="g sm" data-de="2">+2</button><button class="g sm" data-replay>Replay</button><button class="clipit" data-clip>${ico("scissors",14)} Clip it</button></div>
+   <div class="mu small" data-res></div>`;
+  panel.insertBefore(d,panel.querySelector(".alog"));
+  const v=d.querySelector("video");
+  v.addEventListener("timeupdate",()=>{if(cur&&v.currentTime>=cur.end-0.05&&!v.paused){v.pause();d.querySelector("[data-note]").textContent="End of this part"}});
+  d.querySelector("[data-close]").onclick=()=>{v.pause();d.remove();cur=null};
+  d.querySelector("[data-replay]").onclick=()=>seek(true);
+  d.querySelectorAll("[data-ds]").forEach(b=>b.onclick=()=>{cur.start=Math.max(0,Math.min(cur.end-3,cur.start+ +b.dataset.ds));seek(true)});
+  d.querySelectorAll("[data-de]").forEach(b=>b.onclick=()=>{cur.end=Math.max(cur.start+3,Math.min(cur.dur||1e9,cur.end+ +b.dataset.de));if(+b.dataset.de>0){v.currentTime=Math.max(cur.start,cur.end-4);v.play()}else seek(true)});
+  d.querySelector("[data-clip]").onclick=clip;return d}
+ function seek(play){const d=dock();if(!d||!cur)return;const v=d.querySelector("video");v.currentTime=cur.start;if(play)v.play().catch(()=>{});
+  d.querySelector("[data-range]").textContent=`${fmt(cur.start)} to ${fmt(cur.end)} · ${Math.round(cur.end-cur.start)} s`;d.querySelector("[data-note]").textContent="";d.querySelector("[data-res]").textContent="";
+  const c=d.querySelector("[data-clip]");c.disabled=false;c.lastChild.textContent=" Clip it"}
+ async function play(k,p){
+  const [jid]=k.split("|");const d=dock();if(!d||!p)return;const v=d.querySelector("video");
+  cur={jid,start:p.start,end:p.end,title:p.title,dur:(DATA[k]||{}).duration};d.querySelector("[data-t]").textContent=p.title;
+  d.querySelector("[data-range]").textContent=`${fmt(cur.start)} to ${fmt(cur.end)} · ${Math.round(cur.end-cur.start)} s`;d.querySelector("[data-res]").textContent="";
+  const cb=d.querySelector("[data-clip]");cb.disabled=false;
+  const src=`/files/${jid}/${(DATA[k]||{}).video||"source.mp4"}`;
+  const go=()=>seek(true);
+  if(!v.src||!v.src.endsWith(src)){v.src=src;v.addEventListener("loadedmetadata",go,{once:true});v.addEventListener("error",()=>{d.querySelector("[data-note]").textContent="This browser could not play the original video."},{once:true});v.load()}else go()}
+ async function clip(){
+  const d=dock();if(!cur||!d)return;const b=d.querySelector("[data-clip]");b.disabled=true;
+  const r=await post(`/api/jobs/${cur.jid}/clips`,{start:Math.round(cur.start*100)/100,end:Math.round(cur.end*100)/100,title:cur.title});
+  if(r.ok){const j=await r.json().catch(()=>({}));d.querySelector("[data-res]").textContent=`Added as clip #${j.id}. It is rendering now.`;toast("Clip added");try{if(window.poll1)poll1()}catch(e){}}
+  else{b.disabled=false;toast((await r.json().catch(()=>({}))).detail||"Could not add the clip","err")}}
+})();

@@ -198,3 +198,60 @@ def test_trending_topic_ignores_links_and_file_names():
     assert insights.topic_for({"title": "F:/videos/my game.mp4"}, clip) == insights._topic("He robbed the watchers")
     assert insights.topic_for({"title": "GTA 6 gameplay review"}, clip) == insights._topic("GTA 6 gameplay review")
     assert insights.topic_for({"title": "x.mp4"}, {"title": "", "text": "the crazy chase through the city tonight"})
+
+# ---------------------------------------------------------------- talking points ("what is this video about")
+def test_outline_questions_are_recognised_but_commands_are_not():
+    from clipsurge import outline as o
+    yes = ["what is this video about?", "Summarize this", "give me the talking points", "show me the highlights", "ايه الفيديو ده؟", "لخص لي الفيديو"]
+    no = ["make a clip of the highlights", "rename clip 2", "which moments did I miss?", "add tags to clip 3"]
+    assert all(o.OUTLINEQ.search(t) and not o.OUTLINE_NOT.search(t) for t in yes)
+    assert not any(o.OUTLINEQ.search(t) and not o.OUTLINE_NOT.search(t) for t in no)
+    assert o.lang_of("ايه ده") == "ar" and o.lang_of("what is this") == "en"
+
+def test_outline_times_come_from_the_transcript_lines_and_are_clip_sized():
+    from clipsurge import outline as o
+    segs = [{"s": i * 5.0, "e": i * 5.0 + 4.5, "text": f"line {i}."} for i in range(40)]
+    s, e = o._span(segs, 10, 10, [], 200)                    # one short line: widened to a usable length
+    assert 15 <= e - s <= 60 and s <= segs[10]["s"] and e >= segs[10]["e"]
+    s, e = o._span(segs, 0, 39, [], 200)                      # far too long: cut down
+    assert e - s <= 60
+    pts = [{"start": 0, "end": 30, "importance": 5}, {"start": 5, "end": 35, "importance": 9}, {"start": 100, "end": 130, "importance": 2}]
+    out = o._dedupe([dict(p) for p in pts])
+    assert [p["start"] for p in out] == [5, 100]              # the overlapping weaker one is dropped, order is by time
+
+def test_outline_end_to_end_with_a_fake_model_and_caching(tmp_path, monkeypatch):
+    from clipsurge import outline as o, llm
+    jd = tmp_path / "jobX"; jd.mkdir()
+    segs = [{"s": i * 6.0, "e": i * 6.0 + 5.5, "text": f"sentence number {i} says something."} for i in range(120)]     # 12 minutes
+    (jd / "transcript.json").write_text(json.dumps({"language": "en", "segments": segs, "words": []}), "utf-8")
+    monkeypatch.setattr(o, "JOBS", tmp_path); monkeypatch.setattr(o, "load_job", lambda jid: {"info": {"duration": 720}, "video": "source.mp4"})
+    monkeypatch.setattr(llm, "model_id", lambda role="rating": "fake")
+    calls = []
+    def fake(system, user, max_tokens=0, role="rating"):
+        calls.append(1)
+        if "[" in user and "(" in user:                       # a transcript part: point at its 3rd and 8th lines
+            nums = [int(x) for x in re.findall(r"^\[(\d+)\]", user, re.M)]
+            return {"points": [{"title": f"Point {nums[0]}", "explain": "It explains something.", "from": nums[2], "to": nums[7], "importance": 7}]}
+        return {"about": "A test video.", "topic": "Testing"}
+    monkeypatch.setattr(llm, "chat_json", fake)
+    import time as _t
+    r = o.status("jobX", "en")
+    for _ in range(100):
+        if r["state"] != "running": break
+        _t.sleep(0.1); r = o.status("jobX", "en")
+    assert r["state"] == "done" and r["summary"] == "A test video." and len(r["points"]) >= 2
+    p = r["points"][0]; assert p["start"] <= 12.1 and p["end"] >= 45 and 15 <= p["end"] - p["start"] <= 60   # lines 2..7 = 12 s to 43.5 s
+    assert sum(1 for q in r["points"] if q.get("key")) >= 2
+    n = len(calls); r2 = o.status("jobX", "en"); assert r2["state"] == "done" and len(calls) == n              # second time: no model calls
+
+def test_outline_explains_a_missing_model():
+    from clipsurge import outline as o, llm
+    import time as _t
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(llm, "model_id", lambda role="rating": None)
+        mp.setattr(o, "load_job", lambda jid: {}); mp.setattr(o, "_path", lambda jid, lang: Path(tempfile.gettempdir()) / "nope_outline.json"); o._state.clear()
+        r = o.status("jobY", "en")
+        for _ in range(50):
+            if r["state"] != "running": break
+            _t.sleep(0.05); r = o.status("jobY", "en")
+        assert r["state"] == "error" and "model" in r["error"].lower()

@@ -6,7 +6,7 @@ from fastapi import FastAPI, UploadFile, File, Form, HTTPException
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
-from . import learn, assist, platforms, tiktok, insights, updater, transfers, library, models, jobs, llm, youtube, extras, settings, projects, fsbrowse, analyze
+from . import learn, outline, assist, platforms, tiktok, insights, updater, transfers, library, models, jobs, llm, youtube, extras, settings, projects, fsbrowse, analyze
 from .config import JOBS, WEB, DATA, ROOT
 
 app = FastAPI(title="Clipsurge")
@@ -841,6 +841,16 @@ def obs_stop(mode: str = "auto", count: int = 5, project: str = "inbox"):
     except Exception as e: raise HTTPException(400, f"{type(e).__name__}: {e}")
     try: return jobs.create(path, {"mode": mode, "count": count}, project)
     except ValueError as e: raise HTTPException(400, str(e))
+
+@app.get("/api/jobs/{jid}/outline")
+def outline_get(jid: str, lang: str = "en", start: bool = True):
+    try: return outline.status(jid, lang, start)
+    except FileNotFoundError: raise HTTPException(404, "No such video")
+
+@app.post("/api/jobs/{jid}/outline/redo")
+def outline_redo(jid: str, lang: str = "en"):
+    try: return outline.redo(jid, lang if lang in ("en", "ar") else "en")
+    except FileNotFoundError: raise HTTPException(404, "No such video")
 
 @app.get("/files/{jid}/{path:path}")
 def files(jid: str, path: str):
