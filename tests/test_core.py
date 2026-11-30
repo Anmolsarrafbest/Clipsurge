@@ -255,3 +255,20 @@ def test_outline_explains_a_missing_model():
             if r["state"] != "running": break
             _t.sleep(0.05); r = o.status("jobY", "en")
         assert r["state"] == "error" and "model" in r["error"].lower()
+
+# ---------------------------------------------------------------- "show me #4" returns the video
+def test_show_me_a_clip_returns_a_player_marker_but_edits_are_left_alone():
+    from clipsurge import assist
+    j = {"clips": [{"id": 1, "start": 10.0, "end": 40.0, "title": "One", "score": 90, "text": "hello there"},
+                   {"id": 4, "start": 1123.0, "end": 1160.0, "title": "No offers", "score": 100, "text": "Has this happened to you?"}]}
+    r = assist.play_command(j, "JID", "can you show me #4")
+    assert r and "[[play:JID:1123.0:1160.0:4]]" in r and "18:43" in r
+    assert "[[play:JID:10.0:40.0:1]]" in assist.play_command(j, "JID", "play clip 1")
+    assert "[[play:JID:455:492:0]]" in assist.play_command(j, "JID", "watch 7:35 to 8:12")
+    assert "no clip #9" in assist.play_command(j, "JID", "show me #9").lower()
+    for t in ("rename clip 4", "show me the tags for clip 4", "what is clip 4 about?", "trim clip 4 to 0:10-0:30"):
+        assert assist.play_command(j, "JID", t) is None
+
+def test_player_buttons_do_not_reuse_attribute_names_the_chat_already_uses():
+    js = (ROOT / "web" / "outline.js").read_text("utf-8")
+    assert "data-go" not in js            # chat.js turns every [data-go] into a jump to Settings

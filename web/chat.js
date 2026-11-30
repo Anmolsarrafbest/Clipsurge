@@ -15,7 +15,7 @@
   if(!w){close();return}
   if(!scope||scope.id!==w.id){const was=!!panel;close();scope=w;if(was)open()}else scope=w}
  function md(s){
-  s=esc(s).replace(/```([\s\S]*?)```/g,(_,c)=>`<pre>${c.trim()}</pre>`).replace(/`([^`\n]+)`/g,"<code>$1</code>").replace(/\*\*([^*\n]+)\*\*/g,"<b>$1</b>").replace(/\[\[outline:([\w-]+):(en|ar)\]\]/g,'<div class="outline" data-outline="$1|$2"></div>').replace(/\[\[nav:([^|\]]+)\|([^\]]+)\]\]/g,'<button class="askgo" data-nav="$1">$2</button>').replace(/\[\[upload:([^|\]]+)\|([^\]]+)\]\]/g,'<button class="askgo" data-up="$1">$2</button>').replace(/\[\[settings:([\w\/]+)\|([^\]]+)\]\]/g,'<button class="askgo" data-go="$1">$2</button>').replace(/\[(\d+|[^\]\[]{1,40})\]\((https?:\/\/[^\s)]+)\)/g,'<a href="$2" target="_blank" rel="noopener">$1</a>');
+  s=esc(s).replace(/```([\s\S]*?)```/g,(_,c)=>`<pre>${c.trim()}</pre>`).replace(/`([^`\n]+)`/g,"<code>$1</code>").replace(/\*\*([^*\n]+)\*\*/g,"<b>$1</b>").replace(/\[\[outline:([\w-]+):(en|ar)\]\]/g,'<div class="outline" data-outline="$1|$2"></div>').replace(/\[\[play:([\w-]+):([\d.]+):([\d.]+):(\d+)\]\]/g,'<div class="playcard" data-play="$1|$2|$3|$4"></div>').replace(/(?<![\d:.\w])(\d{1,3}):(\d{2})(?::(\d{2}))?(?:\s*(?:–|—|-|to)\s*(\d{1,3}):(\d{2})(?::(\d{2}))?)?(?![\d:])/g,(m,a1,a2,a3,b1,b2,b3)=>{if(!(scope&&scope.scope==="video"))return m;const t=(x,y,z)=>z!==undefined?+x*3600+ +y*60+ +z:+x*60+ +y;const s0=t(a1,a2,a3),e0=b1!==undefined?t(b1,b2,b3):s0+30;return e0>s0?`<button class="tsr" data-ts="${s0}|${e0}" title="Watch this part">&#9654; ${m}</button>`:m}).replace(/\[\[nav:([^|\]]+)\|([^\]]+)\]\]/g,'<button class="askgo" data-nav="$1">$2</button>').replace(/\[\[upload:([^|\]]+)\|([^\]]+)\]\]/g,'<button class="askgo" data-up="$1">$2</button>').replace(/\[\[settings:([\w\/]+)\|([^\]]+)\]\]/g,'<button class="askgo" data-go="$1">$2</button>').replace(/\[(\d+|[^\]\[]{1,40})\]\((https?:\/\/[^\s)]+)\)/g,'<a href="$2" target="_blank" rel="noopener">$1</a>');
   const out=[];let list=null;
   for(const raw of s.split("\n")){
    let m;
@@ -45,7 +45,7 @@
    $("askSug").style.display=h.length?"none":"flex";log.scrollTop=log.scrollHeight;wire()};
   $("askSug").innerHTML=SUGG[scope.scope].map(t=>`<button class="chip3" data-q="${esc(t)}">${esc(t)}</button>`).join("");
   if(scope.scope!=="general")jget("/api/chat/tips?scope="+scope.scope+"&id="+encodeURIComponent(scope.id)).then(r=>{const box=$("askSug");if(!box||!r||!(r.tips||[]).length)return;r.tips.slice().reverse().forEach(t=>{const b=document.createElement("button");b.className="chip3 tip";b.textContent="Tip: "+t.t+". Fix it?";b.onclick=()=>send(t.q);box.prepend(b)})}).catch(()=>{});
-  const wire=()=>{if(window.hydrateOutlines)hydrateOutlines(log);log.querySelectorAll("[data-tag]").forEach(b=>b.onclick=()=>{navigator.clipboard&&navigator.clipboard.writeText(b.dataset.tag);toast("Copied "+b.dataset.tag)});
+  const wire=()=>{if(window.hydrateOutlines)hydrateOutlines(log);log.querySelectorAll("[data-ts]").forEach(b=>b.onclick=()=>{const [x,y]=b.dataset.ts.split("|");if(window.playMoment)playMoment(scope.id,+x,+y,"",0)});log.querySelectorAll("[data-tag]").forEach(b=>b.onclick=()=>{navigator.clipboard&&navigator.clipboard.writeText(b.dataset.tag);toast("Copied "+b.dataset.tag)});
    log.querySelectorAll("[data-nav]").forEach(b=>b.onclick=()=>{location.hash=b.dataset.nav;if(fab.classList.contains("on"))fab.click()});
    log.querySelectorAll("[data-up]").forEach(b=>b.onclick=()=>{const [jid,cid,pl]=b.dataset.up.split("/");if(fab.classList.contains("on"))fab.click();try{uploadDialog(jid,+cid,pl)}catch(e){toast("Open the clip card and press Upload")}});
    log.querySelectorAll("[data-go]").forEach(b=>b.onclick=()=>{const [cat,sub]=b.dataset.go.split("/");location.hash="#/settings";setTimeout(()=>{try{setNav(cat,sub)}catch(e){}},300);if(fab.classList.contains("on"))fab.click()});
@@ -64,7 +64,7 @@
      live.innerHTML='<div class="rowb">'+surgeBot(34,"talking")+'<div style="flex:1;min-width:0">'+md(acc)+'</div></div>';log.scrollTop=log.scrollHeight}
    }catch(e){if(e.name!="AbortError"){acc+=(acc?"\n\n":"")+"Could not get an answer: "+e.message;failed=true}}
    if(acc.trim()){const hh=load();hh.push({role:"assistant",content:acc});save(hh)}
-   busy=false;ctl=null;if($("askGo"))$("askGo").disabled=false;if(panel){draw();st(failed||/^(No AI model|Cannot reach|The model)/.test(acc)?"sad":"happy",failed||/^(No AI model|Cannot reach|The model)/.test(acc)?3000:2200)}}
+   busy=false;ctl=null;if($("askGo"))$("askGo").disabled=false;if(panel){draw();if(window.autoOpenPlay)autoOpenPlay(log);st(failed||/^(No AI model|Cannot reach|The model)/.test(acc)?"sad":"happy",failed||/^(No AI model|Cannot reach|The model)/.test(acc)?3000:2200)}}
   $("askGo").onclick=()=>send($("askIn").value);
   let lt;$("askIn").oninput=()=>{if(busy)return;st("listening");clearTimeout(lt);lt=setTimeout(()=>{if(!busy)st("idle")},1400)};
   $("askIn").onkeydown=e=>{if(e.key=="Enter"&&!e.shiftKey){e.preventDefault();send($("askIn").value)}};

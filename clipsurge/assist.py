@@ -414,6 +414,31 @@ def video_command(j, sid, last):
     if cmd: return do_clip(j, cmd)
     return None
 
+_SHOW = r"(?:show|play|watch|view|see|preview|open|display|let me (?:see|watch))"
+_EDITS = _re.compile(r"\b(rename|retitle|delete|remove|trim|shorten|shorter|longer|tags?|captions?|upload|schedule|render|title|crop|voice|music)\b", _re.I)
+_T = r"(\d{1,3}:\d{2}(?::\d{2})?)"
+def _secs_of(t):
+    p = [int(x) for x in t.split(":")]
+    return p[0] * 3600 + p[1] * 60 + p[2] if len(p) == 3 else p[0] * 60 + p[1]
+
+def play_command(j, sid, text):
+    """'show me #4', 'play clip 2', 'watch 7:35 to 8:12': answer with the video itself (the page turns the marker into a player)."""
+    if len(text) > 160 or _EDITS.search(text): return None
+    clips = j.get("clips") or []
+    m = _re.search(_SHOW + r"\b[^.?!\n]{0,25}?(?:\bclip\b|\bmoment\b|\bnumber\b|\bno\.?|#)\s*#?\s*(\d{1,3})\b", text, _re.I) or _re.search(_SHOW + r"\s+(?:me\s+)?(?:the\s+)?#\s*(\d{1,3})\b", text, _re.I)
+    if m:
+        cid = int(m.group(1)); c = next((x for x in clips if x["id"] == cid), None)
+        if not c: return f"There is no clip #{cid}. This video has clips 1 to {max([x['id'] for x in clips] + [0])}."
+        L = c["end"] - c["start"]; ctx = (c.get("text") or "").strip()
+        return (f"Here is **clip #{cid}**: {c.get('title') or 'Untitled'}\n\n- Time: **{_mmss(c['start'])} to {_mmss(c['end'])}** ({int(L)} s)\n- Score: {c.get('score', '-')}"
+                + (f"\n\nWhat is said: \"{ctx[:220]}{'...' if len(ctx) > 220 else ''}\"" if ctx else "")
+                + f"\n\n[[play:{sid}:{c['start']}:{c['end']}:{cid}]]")
+    m = _re.search(_SHOW + r"\b[^\n]{0,30}?" + _T + r"\s*(?:-|–|—|to|until|till)\s*" + _T, text, _re.I)
+    if m:
+        a, b = _secs_of(m.group(1)), _secs_of(m.group(2))
+        if b > a and b - a <= 600: return f"Here is **{_mmss(a)} to {_mmss(b)}**. You can clip it from the player.\n\n[[play:{sid}:{a}:{b}:0]]"
+    return None
+
 def answer(scope, sid, focus, messages):
     """Generator of the reply text. Retries once when a small model refuses, and answers 'did I miss moments?' from the data."""
     from . import llm
@@ -430,6 +455,12 @@ def answer(scope, sid, focus, messages):
             yield ("ده ملخص الفيديو. اضغط على أي نقطة عشان تشوف الجزء ده، وتقدر تعمل منه كليب.\n\n" if lg == "ar" else
                    "Here is what this video is about. Click a talking point to watch that part, and clip it if you like.\n\n") + f"[[outline:{sid}:{lg}]]"
             return
+    if j is not None:
+        try:
+            from . import chatfacts
+            pc = play_command(j, sid, chatfacts.digits(last))
+            if pc: yield pc; return
+        except Exception: pass
     if j is not None:
         try: j = jobs.load(sid)
         except Exception: pass

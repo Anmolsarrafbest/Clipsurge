@@ -619,8 +619,14 @@ ol.guide{margin:10px 0;padding-left:20px;display:grid;gap:7px}ol.guide code{padd
 .opc .opp{opacity:.7;padding-top:3px}.opc:hover .opp{opacity:1;color:var(--lime)}
 #opdock{padding:10px 14px;border-bottom:1px solid var(--ln);background:var(--s3);display:flex;flex-direction:column;gap:8px}
 #opdock .opdh{display:flex;justify-content:space-between;gap:8px;align-items:center}#opdock .opdh b{font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-#opdock video{width:100%;max-height:200px;background:#000;border-radius:3px}
+#opdock video{width:100%;max-height:170px;background:#000;border-radius:3px}
 #opdock .opdr{display:flex;gap:8px;align-items:center;justify-content:space-between}
 
 #opdock{gap:6px;padding:8px 14px}#opdock .opadj{justify-content:flex-start;flex-wrap:wrap;gap:5px}#opdock .opadj .sm{padding:3px 8px;min-width:0}
 #opdock .clipit{margin-left:auto;padding:5px 12px}
+
+.tsr{display:inline;background:none;border:0;border-bottom:1px dashed var(--lime);color:var(--lime);padding:0 2px;font:600 inherit/inherit var(--f-mono,monospace);cursor:pointer;text-transform:none;letter-spacing:0;box-shadow:none}
+.tsr:hover{background:rgba(190,255,0,.12)}
+.playcard{margin:8px 0}
+
+#askpanel:has(#opdock) .af{display:none}

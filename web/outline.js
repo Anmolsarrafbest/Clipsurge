@@ -18,7 +18,7 @@ ICONS.scissors=ICONS.scissors||'<circle cx="6" cy="6" r="3"/><circle cx="6" cy="
    <div class="mu small" style="margin:10px 0 6px">${EXP[k]?"All":"Main"} talking points (${shown.length}). Click one to watch that part.</div>
    <div class="olist">${shown.map(p=>`<button class="opc" data-i="${p.id}"><span class="opt">${fmt(p.start)}</span><span class="opb" dir="auto"><b>${esc(p.title)}</b><small>${esc(p.explain)}</small></span><span class="opp">${ico("play",14)}</span></button>`).join("")}</div>
    <div class="row" style="justify-content:flex-start;gap:8px;margin-top:8px">${pts.length>shown.length||EXP[k]?`<button class="g sm" data-all>${EXP[k]?"Show only the main points":"Show all "+pts.length+" points"}</button>`:""}<button class="g sm" data-redo title="Read the video again">Make it again</button></div></div>`;
-  el.querySelectorAll(".opc").forEach(b=>b.onclick=()=>play(k,pts.find(p=>p.id==b.dataset.i)));
+  el.querySelectorAll(".opc").forEach(b=>b.onclick=()=>{const p=pts.find(p=>p.id==b.dataset.i);if(p)window.playMoment(jid,p.start,p.end,p.title,0)});
   const a=el.querySelector("[data-all]");if(a)a.onclick=()=>{EXP[k]=!EXP[k];paint(k)};
   el.querySelector("[data-redo]").onclick=()=>redo(k)}
  async function redo(k){const [jid,lang]=k.split("|");delete DATA[k];await post(`/api/jobs/${jid}/outline/redo?lang=${lang}`);poll(k)}
@@ -30,10 +30,17 @@ ICONS.scissors=ICONS.scissors||'<circle cx="6" cy="6" r="3"/><circle cx="6" cy="
    if(!all(k).length)break;                      // the chat was closed: stop asking
    await new Promise(r=>setTimeout(r,2000))}}
   finally{POLL[k]=false}}
- window.hydrateOutlines=function(root){root.querySelectorAll("[data-outline]").forEach(el=>{const k=keyOf(el);if(DATA[k]&&DATA[k].state==="done")render(el,k);else{render(el,k);poll(k)}})};
+ window.hydrateOutlines=function(root){
+  root.querySelectorAll("[data-outline]").forEach(el=>{const k=keyOf(el);if(DATA[k]&&DATA[k].state==="done")render(el,k);else{render(el,k);poll(k)}});
+  root.querySelectorAll("[data-play]").forEach(el=>{const [jid,a,b,cid]=el.dataset.play.split("|");const t=+b-+a;
+   el.innerHTML=`<button class="g sm playbtn" data-watch>${ico("play",14)} ${+cid?"Watch clip #"+cid:"Watch "+fmt(+a)+" to "+fmt(+b)}</button>`;
+   el.querySelector("[data-watch]").onclick=()=>window.playMoment(jid,+a,+b,"",+cid)})};
+ window.autoOpenPlay=function(root){const c=[...root.querySelectorAll("[data-play]")].pop();if(c){const b=c.querySelector("[data-watch]");if(b)b.click()}};
+ window.fmtTime=fmt;
 
  /* ---- the player that docks into the chat ---- */
- let cur=null;
+ let cur=null;const JOBS={};
+ async function jobInfo(jid){if(!JOBS[jid]||!JOBS[jid].id){try{JOBS[jid]=await jget("/api/jobs/"+jid)}catch(e){JOBS[jid]={}}}return JOBS[jid]}
  function dock(){
   const panel=document.getElementById("askpanel");if(!panel)return null;let d=document.getElementById("opdock");if(d)return d;
   d=document.createElement("div");d.id="opdock";
@@ -42,29 +49,39 @@ ICONS.scissors=ICONS.scissors||'<circle cx="6" cy="6" r="3"/><circle cx="6" cy="
    <div class="opdr"><span class="mono small" data-range></span><span class="mu small" data-note></span></div>
    <div class="opdr opadj"><span class="mu small">Start</span><button class="g sm" data-ds="-2">-2</button><button class="g sm" data-ds="2">+2</button>
     <span class="mu small">End</span><button class="g sm" data-de="-2">-2</button><button class="g sm" data-de="2">+2</button><button class="g sm" data-replay>Replay</button><button class="clipit" data-clip>${ico("scissors",14)} Clip it</button></div>
+   <div class="opdr opcl" style="display:none"><button class="g sm" data-replay2>Replay</button><button class="g sm" data-open>Open this clip</button></div>
    <div class="mu small" data-res></div>`;
   panel.insertBefore(d,panel.querySelector(".alog"));
   const v=d.querySelector("video");
-  v.addEventListener("timeupdate",()=>{if(cur&&v.currentTime>=cur.end-0.05&&!v.paused){v.pause();d.querySelector("[data-note]").textContent="End of this part"}});
+  v.addEventListener("timeupdate",()=>{if(cur&&!cur.isClip&&v.currentTime>=cur.end-0.05&&!v.paused){v.pause();d.querySelector("[data-note]").textContent="End of this part"}});
+  v.addEventListener("loadedmetadata",()=>{if(cur&&cur.isClip){d.querySelector("[data-range]").textContent=`Clip #${cur.cid} · ${Math.round(v.duration)} s`}});
   d.querySelector("[data-close]").onclick=()=>{v.pause();d.remove();cur=null};
-  d.querySelector("[data-replay]").onclick=()=>seek(true);
+  d.querySelector("[data-replay]").onclick=()=>seek(true);d.querySelector("[data-replay2]").onclick=()=>seek(true);
+  d.querySelector("[data-open]").onclick=()=>{if(cur&&window.focusClip){try{focusClip(cur.cid)}catch(e){}}};
   d.querySelectorAll("[data-ds]").forEach(b=>b.onclick=()=>{cur.start=Math.max(0,Math.min(cur.end-3,cur.start+ +b.dataset.ds));seek(true)});
   d.querySelectorAll("[data-de]").forEach(b=>b.onclick=()=>{cur.end=Math.max(cur.start+3,Math.min(cur.dur||1e9,cur.end+ +b.dataset.de));if(+b.dataset.de>0){v.currentTime=Math.max(cur.start,cur.end-4);v.play()}else seek(true)});
   d.querySelector("[data-clip]").onclick=clip;return d}
- function seek(play){const d=dock();if(!d||!cur)return;const v=d.querySelector("video");v.currentTime=cur.start;if(play)v.play().catch(()=>{});
-  d.querySelector("[data-range]").textContent=`${fmt(cur.start)} to ${fmt(cur.end)} · ${Math.round(cur.end-cur.start)} s`;d.querySelector("[data-note]").textContent="";d.querySelector("[data-res]").textContent="";
-  const c=d.querySelector("[data-clip]");c.disabled=false;c.lastChild.textContent=" Clip it"}
- async function play(k,p){
-  const [jid]=k.split("|");const d=dock();if(!d||!p)return;const v=d.querySelector("video");
-  cur={jid,start:p.start,end:p.end,title:p.title,dur:(DATA[k]||{}).duration};d.querySelector("[data-t]").textContent=p.title;
-  d.querySelector("[data-range]").textContent=`${fmt(cur.start)} to ${fmt(cur.end)} · ${Math.round(cur.end-cur.start)} s`;d.querySelector("[data-res]").textContent="";
+ function seek(play){const d=dock();if(!d||!cur)return;const v=d.querySelector("video");v.currentTime=cur.start;if(play)v.play().catch(()=>{d.querySelector("[data-note]").textContent="Press play to watch"});
+  if(!cur.isClip)d.querySelector("[data-range]").textContent=`${fmt(cur.start)} to ${fmt(cur.end)} · ${Math.round(cur.end-cur.start)} s`;
+  d.querySelector("[data-note]").textContent="";d.querySelector("[data-res]").textContent="";
+  const c=d.querySelector("[data-clip]");c.disabled=false}
+ /* play a stretch of the original video, or a clip that was already made */
+ window.playMoment=async function(jid,start,end,title,cid){
+  const d=dock();if(!d){toast("Open the chat first","err");return}
+  const info=await jobInfo(jid),v=d.querySelector("video");
+  const c=cid?(info.clips||[]).find(x=>x.id==cid):null;const isClip=!!(c&&c.file&&c.status==="done");
+  const src=isClip?`/files/${jid}/${c.file}?v=${c.rev||0}`:`/files/${jid}/${info.video||"source.mp4"}`;
+  cur={jid,cid:isClip?cid:0,isClip,start:isClip?0:start,end:isClip?1e9:end,title:title||(c&&c.title)||"",dur:(info.info||{}).duration};
+  d.querySelector("[data-t]").textContent=cur.title||(isClip?"Clip #"+cid:"Part of the video");
+  d.querySelector(".opadj").style.display=isClip?"none":"";d.querySelector(".opcl").style.display=isClip?"flex":"none";
+  d.querySelector("[data-range]").textContent=isClip?`Clip #${cid}`:`${fmt(start)} to ${fmt(end)} · ${Math.round(end-start)} s`;d.querySelector("[data-res]").textContent="";
   const cb=d.querySelector("[data-clip]");cb.disabled=false;
-  const src=`/files/${jid}/${(DATA[k]||{}).video||"source.mp4"}`;
   const go=()=>seek(true);
-  if(!v.src||!v.src.endsWith(src)){v.src=src;v.addEventListener("loadedmetadata",go,{once:true});v.addEventListener("error",()=>{d.querySelector("[data-note]").textContent="This browser could not play the original video."},{once:true});v.load()}else go()}
+  if(v.dataset.src!==src){v.dataset.src=src;v.src=src;v.addEventListener("loadedmetadata",go,{once:true});
+   v.addEventListener("error",()=>{d.querySelector("[data-note]").textContent="This browser could not play the video."},{once:true});v.load()}else go()};
  async function clip(){
   const d=dock();if(!cur||!d)return;const b=d.querySelector("[data-clip]");b.disabled=true;
-  const r=await post(`/api/jobs/${cur.jid}/clips`,{start:Math.round(cur.start*100)/100,end:Math.round(cur.end*100)/100,title:cur.title});
+  const r=await post(`/api/jobs/${cur.jid}/clips`,{start:Math.round(cur.start*100)/100,end:Math.round(cur.end*100)/100,title:cur.title||"Clip from the chat"});
   if(r.ok){const j=await r.json().catch(()=>({}));d.querySelector("[data-res]").textContent=`Added as clip #${j.id}. It is rendering now.`;toast("Clip added");try{if(window.poll1)poll1()}catch(e){}}
   else{b.disabled=false;toast((await r.json().catch(()=>({}))).detail||"Could not add the clip","err")}}
 })();
