@@ -9,7 +9,17 @@ async function renderLearning(){
  try{[st,cfg]=await Promise.all([jget("/api/learning"),jget("/api/settings").then(r=>r.settings.learning)])}catch(e){host.innerHTML='<div class="mu">Could not load learning status.</div>';return}
  const pct=Math.min(100,Math.round(st.labeled/st.needed*100));
  const wmax=Math.max(0.5,...(st.weights||[]).map(w=>Math.abs(w.w)));
- host.innerHTML=`<div class="card"><h3>Learning from your choices</h3>
+ const sg=st.storage||{};const kb=n=>n>=1048576?(n/1048576).toFixed(1)+" MB":Math.max(1,Math.round(n/1024))+" KB";
+ const dt=t=>t?new Date(t*1000).toLocaleDateString():"-";
+ const saved=sg.dir?`<div class="card"><h3>Saved on this computer</h3>
+  <p class="mu small">Everything Clipsurge learns about your taste is kept in a folder on this PC. <b>${sg.sharing?"Sharing is ON, so anonymous numbers are sent to your server.":"Sharing is OFF, so nothing leaves this PC."}</b> It stays here until you decide to upload it.</p>
+  <div class="lw3"><div><b>${sg.events}</b><span>choices saved${sg.since?" since "+dt(sg.since):""}</span></div><div><b>${sg.results}</b><span>results of posted clips saved</span></div><div><b>${sg.backups}</b><span>daily backups${sg.last_backup?" (last "+esc(sg.last_backup)+")":""}</span></div><div><b>${kb(sg.bytes||0)}</b><span>used on disk</span></div></div>
+  <div class="mono small mu" style="margin:10px 0;word-break:break-all">${esc(sg.dir)}</div>
+  <div class="row" style="justify-content:flex-start;gap:8px;flex-wrap:wrap"><button class="g sm" id="lnFolder">Open the folder</button>
+   <a class="btn g sm" href="/api/learning/export?kind=backup" download>Export a backup</a><a class="btn g sm" href="/api/learning/export?kind=shareable" download>Export for my server</a>
+   <button class="g sm" id="lnImp">Restore from a backup</button><input type="file" id="lnImpF" accept=".json,application/json" hidden></div>
+  <p class="mu small" style="margin:8px 0 0">Backup: everything, to restore on this or another PC (it contains your private ID, keep it safe). For my server: only the anonymous numbers, ready to upload later. Old choices are never deleted: starting fresh moves them to an archive folder next to the backups.</p></div>`:"";
+ host.innerHTML=saved+`<div class="card"><h3>Learning from your choices</h3>
   <p class="mu small">Clipsurge notices which clips you keep, trim, edit, upload, delete or rate with the thumbs, and learns what you like. It re-ranks future moments to match. This runs on your PC.</p>
   <div class="mem"><div class="t"><span>Choices recorded</span><span class="mono">${st.labeled} <span class="mu">(${st.liked} liked, ${st.disliked} disliked)</span></span></div>
    <div class="bar big"><b style="width:${pct}%"></b></div>
@@ -21,7 +31,7 @@ async function renderLearning(){
   <div class="row" style="justify-content:flex-start;gap:18px;flex-wrap:wrap;margin-top:14px">
    <label class="chk"><input type="checkbox" id="lnOn" ${cfg.enabled?"checked":""}><span>Learn from my choices</span></label>
    <label class="chk"><input type="checkbox" id="lnComm" ${cfg.use_community?"checked":""}><span>Start from the community model when I have little data</span></label>
-   <button class="g sm danger" id="lnReset">${withIco("trash","Forget what it learned",13)}</button></div></div>
+   <button class="g sm danger" id="lnReset">${withIco("trash","Start fresh (keeps a copy)",13)}</button></div></div>
 
  <div class="card"><h3>Community model</h3>
   <p class="mu small">Everyone who opts in adds anonymous numbers about which clips they liked. One shared model is trained from all of it, so new users get good ranking from day one. It is off until you turn it on.</p>
@@ -40,7 +50,12 @@ async function renderLearning(){
  const msg=t=>$("lnMsg").textContent=t;
  ["lnOn","lnComm"].forEach(i=>$(i).onchange=async()=>{await save();renderLearning()});
  $("lnSave").onclick=async()=>{if(await save())toast("Saved")};
- $("lnReset").onclick=async()=>{if(await confirmBox("Forget what it learned","Delete all recorded choices and the learned model on this PC? Data you already shared stays on the community server until you delete it there.","Forget")){await post("/api/learning/reset");toast("Cleared");renderLearning()}};
+ if($("lnFolder")){$("lnFolder").onclick=async()=>{const r=await post("/api/learning/open-folder");if(!r.ok)toast((await r.json().catch(()=>({}))).detail||"Could not open the folder","err")};
+  $("lnImp").onclick=()=>$("lnImpF").click();
+  $("lnImpF").onchange=async e=>{const f=e.target.files[0];if(!f)return;let b;try{b=JSON.parse(await f.text())}catch(x){toast("That file is not a Clipsurge backup","err");return}
+   const r=await post("/api/learning/import",b);const j=await r.json().catch(()=>({}));
+   if(r.ok){toast(`Restored ${j.events_added} choices and ${j.results_added} results`);renderLearning()}else toast(j.detail||"Could not restore","err")}}
+ $("lnReset").onclick=async()=>{if(await confirmBox("Start fresh","Clipsurge will stop using your old choices and begin learning again. A copy of the old choices is kept in the archive folder, so nothing is lost.","Start fresh")){await post("/api/learning/reset");toast("Started fresh. A copy of the old choices was kept.");renderLearning()}};
  $("lnPrev").onclick=async()=>{await save();const p=await jget("/api/learning/preview");
   const m=modal(`<h3>What would be shared</h3><p class="mu small">${p.count} clip${p.count==1?"":"s"} not shared yet. Each one is only this:</p>
    <pre class="code">${esc(JSON.stringify(p.sample.length?p.sample[0]:{f:[0.7,0.5,0.3,0.6,1,0.4,0.2,0.5,0],y:1,w:3,lang:"en",mode:"gaming"},null,1))}</pre>

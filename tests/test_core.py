@@ -85,8 +85,8 @@ def test_clips_made_before_the_meaning_signals_still_count():
 
 def test_meaning_interest_is_off_by_default_until_proven():
     tr = _tr(); en = np.random.RandomState(4).rand(360)
-    a = analyze.find_moments(None, tr, 360, "auto", 5, 15, 40, lambda *_: None, energy=en, opts={"semantic": True})
-    b = analyze.find_moments(None, tr, 360, "auto", 5, 15, 40, lambda *_: None, energy=en, opts={"semantic": False})
+    a = analyze.find_moments(None, tr, 360, "auto", 5, 15, 40, lambda *_: None, energy=en, opts={"semantic": True, "complete": False})
+    b = analyze.find_moments(None, tr, 360, "auto", 5, 15, 40, lambda *_: None, energy=en, opts={"semantic": False, "complete": False})
     assert [(x["start"], x["end"]) for x in a] == [(x["start"], x["end"]) for x in b]
 
 # ---------------------------------------------------------------- community server
@@ -272,3 +272,94 @@ def test_show_me_a_clip_returns_a_player_marker_but_edits_are_left_alone():
 def test_player_buttons_do_not_reuse_attribute_names_the_chat_already_uses():
     js = (ROOT / "web" / "outline.js").read_text("utf-8")
     assert "data-go" not in js            # chat.js turns every [data-go] into a jump to Settings
+
+# ---------------------------------------------------------------- clips that cover the whole point
+def _segs(lines, step=5.0, gaps=None):
+    out, t = [], 0.0
+    for i, text in enumerate(lines):
+        out.append({"s": t, "e": t + step - 0.3, "text": text}); t += step + ((gaps or {}).get(i, 0.0))
+    return out
+
+def test_clip_backs_up_to_the_question_it_answers():
+    segs = _segs(["Why does anybody ever sell their stock?", "So you take the loan against it.", "It costs nothing in tax.", "That is how they do it.", "Next topic is totally different now."])
+    s, e = analyze.complete_point(segs[1]["s"], segs[3]["e"], segs, 10, 60, 100)
+    assert s == segs[0]["s"]                                 # the question is included
+
+def test_clip_that_ends_on_a_question_takes_the_answer():
+    segs = _segs(["We looked at the numbers carefully.", "The result was surprising to everyone.", "So where are they going to go now?", "They are moving to Texas.", "Another subject starts here altogether."])
+    s, e = analyze.complete_point(segs[0]["s"], segs[2]["e"], segs, 10, 60, 100)
+    assert e >= segs[3]["e"] - 0.01 and e < segs[4]["e"]
+
+def test_widening_never_crosses_a_pause_or_the_length_limit():
+    segs = _segs(["Why is that?", "Because it works.", "And it is cheap.", "And it lasts.", "And more."], gaps={0: 3.0})
+    s, e = analyze.complete_point(segs[1]["s"], segs[1]["e"], segs, 5, 60, 100)
+    assert s == segs[1]["s"]                                 # a 3 s pause before it: a new thought, do not cross
+    s, e = analyze.complete_point(segs[1]["s"], segs[2]["e"], segs, 5, 11, 100)
+    assert e - s <= 11
+
+def test_a_complete_clip_is_left_alone():
+    segs = _segs(["Previous idea ends.", "Here is a whole self contained story about my day at work.", "It ended well for everybody involved in it.", "A different subject begins right here."])
+    s, e = analyze.complete_point(segs[1]["s"], segs[2]["e"], segs, 5, 60, 100)
+    assert (s, e) == (segs[1]["s"], segs[2]["e"])
+
+# ---------------------------------------------------------------- learning data stays on this PC
+def _clip(i, n=None): return {"id": i, "feat": [0.4] * (n or len(learn.FEATURES)), "lang": "en", "mode": "gaming"}
+
+def test_start_fresh_keeps_a_copy_of_the_old_choices():
+    learn.reset()
+    for i in range(5): learn.log_event("p", "j", _clip(i), "up")
+    learn.reset()
+    assert not learn.EVENTS.exists() or learn.EVENTS.stat().st_size == 0
+    kept = list(learn.ARCHIVE.glob("events-*.jsonl")); assert kept and sum(1 for _ in open(kept[-1], encoding="utf-8")) == 5
+
+def test_backup_export_and_restore_loses_nothing_and_never_duplicates():
+    learn.reset()
+    for i in range(12): learn.log_event("proj", f"job{i % 3}", _clip(i), "up" if i % 2 else "delete")
+    bundle = learn.export_bundle("backup"); assert len(bundle["events"]) == 12 and bundle["token"]
+    learn.reset(); assert len(learn._read()) == 0
+    assert learn.import_bundle(bundle)["events_added"] == 12 and len(learn._read()) == 12
+    assert learn.import_bundle(bundle)["events_added"] == 0 and len(learn._read()) == 12      # importing twice changes nothing
+
+def test_anonymous_export_has_numbers_only_and_cannot_be_restored_as_a_backup():
+    learn.reset()
+    for i in range(30): learn.log_event("secret-project", f"job-{i}", _clip(i), "up" if i % 2 else "delete")
+    b = learn.export_bundle("shareable"); blob = json.dumps(b)
+    assert b["records"] and "secret-project" not in blob and "job-" not in blob and "token" not in b and set(b["records"][0]) == {"f", "y", "w", "lang", "mode"}
+    with pytest.raises(ValueError): learn.import_bundle(b)
+
+def test_results_are_kept_after_the_video_is_deleted(monkeypatch):
+    import time as _t
+    from clipsurge import insights, jobs
+    learn.RESULTS.unlink(missing_ok=True)
+    pub = _t.strftime("%Y-%m-%dT%H:%M:%S", _t.gmtime(_t.time() - 10 * 86400))
+    monkeypatch.setattr(insights, "tracked", lambda: {"vid1": {"jid": "J1", "cid": 1, "title": "x"}})
+    monkeypatch.setattr(insights, "_load", lambda: {"videos": {"vid1": {"views": 500, "likes": 9, "comments": 0, "privacy": "public", "published": pub, "history": []}}})
+    monkeypatch.setattr(jobs, "load", lambda jid: {"project": "P", "clips": [{"id": 1, "start": 0, "end": 20, "score": 80, **_clip(1, 9)}]})
+    assert learn.snapshot_results() == 1
+    rec = learn._ledger()["vid1"]; assert len(rec["feat"]) == len(learn.FEATURES) and rec["views"] == 500
+    def gone(jid): raise FileNotFoundError(jid)
+    monkeypatch.setattr(jobs, "load", gone)                                   # the video was deleted from Clipsurge
+    rows = learn.outcomes()["rows"]; assert len(rows) == 1 and rows[0]["feat"] == rec["feat"]
+
+def test_a_backup_copy_is_made_once_a_day_and_old_ones_are_pruned():
+    import shutil as _sh
+    _sh.rmtree(learn.BACKUPS, ignore_errors=True); learn.reset(); learn.log_event("p", "j", _clip(1), "up")
+    assert learn.backup_if_due() is True and learn.backup_if_due() is False
+    for d in ("20200101", "20200102", "20200103"): (learn.BACKUPS / d).mkdir()
+    learn.backup_if_due.__wrapped__ if hasattr(learn.backup_if_due, "__wrapped__") else None
+    (learn.BACKUPS / _t_today()).rename(learn.BACKUPS / "20990101"); learn.backup_if_due(keep=2)
+    names = sorted(p.name for p in learn.BACKUPS.iterdir()); assert len(names) <= 3 and "20200101" not in names
+
+def _t_today():
+    import time as _t; return _t.strftime("%Y%m%d")
+
+def test_nothing_is_sent_unless_sharing_is_on_and_a_server_is_set(monkeypatch):
+    import httpx
+    def boom(*a, **k): raise AssertionError("a network request was made")
+    monkeypatch.setattr(httpx, "post", boom); monkeypatch.setattr(httpx, "get", boom); monkeypatch.setattr(httpx, "request", boom)
+    learn.reset()
+    for i in range(30): learn.log_event("p", "j", _clip(i), "up" if i % 2 else "delete")
+    for c in ({"share": False, "url": "https://x.example"}, {"share": True, "url": ""}, {"share": False, "url": ""}):
+        monkeypatch.setattr(learn, "cfg", lambda c=c: {"enabled": True, "use_community": True, "pubkey": "", **c})
+        learn.maybe_contribute()
+    assert learn.status()["storage"]["sharing"] is False

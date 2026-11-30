@@ -4,7 +4,7 @@
 What is learned: how much each numeric signal (loudness, hook, goal match, ...) predicts that YOU keep
 or share a clip. What can be shared (opt-in, previewed first): only those numbers and a 0/1 label.
 Never shared: video, audio, transcript text, titles, links, file names, goals text, project names."""
-import base64, calendar, hashlib, json, os, threading, time, uuid
+import base64, calendar, hashlib, json, os, shutil, threading, time, uuid
 from pathlib import Path
 import httpx
 import numpy as np
@@ -39,7 +39,9 @@ def log_event(project, jid, clip, action):
     rec = {"t": int(time.time()), "p": project or "inbox", "j": jid, "c": clip["id"], "a": action, "f": _pad(clip["feat"]),
            "lang": clip.get("lang", ""), "mode": clip.get("mode", "")}
     with _lock, open(EVENTS, "a", encoding="utf-8") as f:
-        f.write(json.dumps(rec) + "\n")
+        f.write(json.dumps(rec) + "\n"); f.flush()
+        try: os.fsync(f.fileno())
+        except OSError: pass
     _cache.clear()
 
 def _read():
@@ -90,13 +92,16 @@ def outcomes():
             except Exception: jobcache[jid] = None
         job = jobcache[jid]
         clip = next((c for c in (job or {}).get("clips", []) if str(c["id"]) == str(cid)), None)
-        if not clip or not _pad(clip.get("feat")): out["stats"]["no_numbers"] += 1; continue
+        rec = _ledger().get(v) or {}
+        feat = (_pad(clip.get("feat")) if clip else None) or rec.get("feat")          # the saved copy still counts after the video is deleted
+        if not feat: out["stats"]["no_numbers"] += 1; continue
+        clip = clip or {"score": rec.get("score"), "lang": rec.get("lang", ""), "mode": rec.get("mode", "")}
         views = max(0, int(st.get("views") or 0)); likes = max(0, int(st.get("likes") or 0))
         fixed = None
         try: fixed = insights.views_at(v, min(age, 7.0))            # the same first-week yardstick for every clip
         except Exception: pass
         if fixed is not None: views = int(round(fixed))
-        rows.append({"jid": jid, "cid": cid, "project": (job or {}).get("project", "inbox"), "feat": _pad(clip["feat"]), "score": clip.get("score"),
+        rows.append({"jid": jid, "cid": cid, "project": (job or {}).get("project") or rec.get("project", "inbox"), "feat": feat, "score": clip.get("score"),
                      "lang": clip.get("lang", ""), "mode": clip.get("mode", ""), "views": views, "likes": likes, "age": round(age, 1),
                      "rate": np.log1p(views / min(age, 7.0 if fixed is not None else 14.0)), "like_rate": (likes / views) if views >= 50 else None})
     out["stats"]["readable"] = len(rows)
@@ -266,12 +271,121 @@ def status(project=None):
     if m:
         out.update(source=m["source"], scope=m["scope"], alpha=round(m["alpha"], 2), auc=None if m["auc"] is None else round(m["auc"], 2),
                    weights=[{"feature": f, "label": PRETTY[f], "w": round(float(x), 2)} for f, x in zip(FEATURES, m["w"])])
+    try: out["storage"] = storage()
+    except Exception as e: out["storage"] = {"error": str(e)[:80]}
     try: out["results"] = results_report()
     except Exception as e: out["results"] = {"error": str(e)[:80]}
     return out
 
 def reset():
-    EVENTS.unlink(missing_ok=True); _cache.clear()
+    """Start fresh without losing anything: the old choices move to data/learning/archive."""
+    if EVENTS.exists() and EVENTS.stat().st_size:
+        ARCHIVE.mkdir(parents=True, exist_ok=True); shutil.move(str(EVENTS), str(ARCHIVE / f"events-{time.strftime('%Y%m%d-%H%M%S')}.jsonl"))
+    else: EVENTS.unlink(missing_ok=True)
+    _cache.clear()
+
+# ------------------------------------------------------------------ permanent local storage (nothing here is ever sent anywhere)
+RESULTS, ARCHIVE, BACKUPS = DIR / "results.json", DIR / "archive", DIR / "backups"
+
+def _atomic(path, text):
+    tmp = path.with_suffix(path.suffix + ".tmp"); tmp.write_text(text, "utf-8")
+    for _ in range(40):
+        try: tmp.replace(path); return
+        except PermissionError: time.sleep(0.05)
+
+def _ledger():
+    try: return json.loads(RESULTS.read_text("utf-8"))
+    except Exception: return {}
+
+def snapshot_results():
+    """Keep a permanent copy of how each posted clip did, together with the numbers it had when it was picked.
+    It survives deleting the video, the clip or the project. Returns how many records changed."""
+    try: from . import insights, jobs
+    except Exception: return 0
+    db = insights._load().get("videos", {}); tr = insights.tracked(); led = _ledger(); changed = 0; now = int(time.time())
+    for v, t in tr.items():
+        st = db.get(v) or {}
+        if st.get("views") is None or st.get("privacy") in ("private", "unreadable", "removed"): continue
+        rec = led.get(v) or {}
+        if not rec.get("feat"):
+            try: job = jobs.load(t["jid"]); clip = next((c for c in job.get("clips", []) if str(c["id"]) == str(t["cid"])), None)
+            except Exception: job, clip = {}, None
+            if clip and _pad(clip.get("feat")):
+                rec.update(feat=_pad(clip["feat"]), lang=clip.get("lang", ""), mode=clip.get("mode", ""), score=clip.get("score"),
+                           dur=round(clip["end"] - clip["start"], 1), project=job.get("project", ""))
+        if not rec.get("feat"): continue                           # nothing to learn from
+        before = json.dumps(rec, sort_keys=True)
+        rec.update(vid=v, jid=t["jid"], cid=t["cid"], published=st.get("published"), views=st.get("views"), likes=st.get("likes"), comments=st.get("comments"), title_len=len((t.get("title") or "").split()))
+        try: age = (now - calendar.timegm(time.strptime(st["published"][:19], "%Y-%m-%dT%H:%M:%S"))) / 86400
+        except Exception: age = None
+        for d in (1, 3, 7):                                        # frozen the first time each day mark is reached
+            if age is not None and age >= d and rec.get(f"views_{d}d") is None:
+                x = None
+                try: x = insights.views_at(v, d)
+                except Exception: pass
+                if x is not None: rec[f"views_{d}d"] = int(round(x))
+        sn = rec.setdefault("snaps", [])
+        if not sn or now - sn[-1][0] >= 6 * 3600: sn.append([now, st.get("views"), st.get("likes")]); del sn[:-80]
+        if json.dumps(rec, sort_keys=True) != before: led[v] = rec; changed += 1
+    if changed: _atomic(RESULTS, json.dumps(led, ensure_ascii=False))
+    return changed
+
+def backup_if_due(keep=14):
+    """One dated copy of everything per day, kept for two weeks, in data/learning/backups."""
+    day = time.strftime("%Y%m%d"); d = BACKUPS / day
+    files = [f for f in (EVENTS, RESULTS, SHARED, TOKEN) if f.exists()]
+    if d.exists() or not files: return False
+    d.mkdir(parents=True, exist_ok=True)
+    for f in files: shutil.copy2(f, d / f.name)
+    for old in sorted(p for p in BACKUPS.iterdir() if p.is_dir())[:-keep]: shutil.rmtree(old, ignore_errors=True)
+    return True
+
+def start_background(every_hours=3):
+    def loop():
+        time.sleep(120)
+        while True:
+            try: snapshot_results(); backup_if_due()
+            except Exception: pass
+            time.sleep(every_hours * 3600)
+    threading.Thread(target=loop, daemon=True, name="learning-keeper").start()
+
+def storage():
+    ev = _read(); led = _ledger()
+    files = [p for p in DIR.rglob("*") if p.is_file()]
+    bk = sorted(p.name for p in BACKUPS.iterdir() if p.is_dir()) if BACKUPS.exists() else []
+    return {"dir": str(DIR), "events": len(ev), "since": min([e["t"] for e in ev], default=None), "results": len(led),
+            "backups": len(bk), "last_backup": bk[-1] if bk else None, "archived": len(list(ARCHIVE.glob("*.jsonl"))) if ARCHIVE.exists() else 0,
+            "bytes": sum(p.stat().st_size for p in files), "sharing": bool(cfg()["share"] and cfg()["url"].strip())}
+
+def export_bundle(kind="backup"):
+    """backup: everything, to restore on this or another PC (contains your private token, keep it safe).
+    shareable: the anonymous numbers only (the same fields that sharing would send), ready to upload to a server later."""
+    base = {"app": "Clipsurge", "kind": kind, "schema": SCHEMA, "features": FEATURES, "exported": time.strftime("%Y-%m-%dT%H:%M:%S")}
+    if kind == "shareable":
+        d = dataset(None)
+        recs = [{"f": [round(float(v), 3) for v in x], "y": int(y), "w": round(float(w), 1), "lang": m["lang"], "mode": m["mode"]}
+                for x, y, w, m in zip(d["X"], d["y"], d["w"], d["meta"])]
+        return {**base, "owner": owner(), "records": recs}
+    owner()
+    return {**base, "owner": owner(), "token": TOKEN.read_text("utf-8"), "events": _read(), "results": _ledger()}
+
+def import_bundle(b):
+    """Merge a backup into this PC. Nothing is overwritten or duplicated."""
+    if not isinstance(b, dict) or b.get("app") != "Clipsurge": raise ValueError("This is not a Clipsurge export")
+    if b.get("kind") != "backup": raise ValueError("This file is the anonymous export for a server. To restore, use a backup file.")
+    have = {(e["t"], e["j"], e["c"], e["a"]) for e in _read()}; added = 0
+    with _lock, open(EVENTS, "a", encoding="utf-8") as f:
+        for e in b.get("events", []):
+            try: key = (e["t"], e["j"], e["c"], e["a"])
+            except Exception: continue
+            if key not in have and len(_pad(e.get("f")) or []) == len(FEATURES):
+                e["f"] = _pad(e["f"]); f.write(json.dumps(e) + "\n"); have.add(key); added += 1
+    led = _ledger(); new = 0
+    for v, rec in (b.get("results") or {}).items():
+        if v not in led or len(rec.get("snaps", [])) > len(led[v].get("snaps", [])): led[v] = rec; new += 1
+    if new: _atomic(RESULTS, json.dumps(led, ensure_ascii=False))
+    if b.get("token") and not TOKEN.exists(): TOKEN.write_text(b["token"], "utf-8")
+    _cache.clear(); return {"events_added": added, "results_added": new}
 
 # ------------------------------------------------------------------ community sharing
 def owner():

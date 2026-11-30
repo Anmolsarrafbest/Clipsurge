@@ -394,6 +394,24 @@ def find_moments(video, tr, duration, mode, count, minlen, maxlen, log, extra=No
             keep.append(c)
         if len(keep) >= min(24, max(count * 3, count)):
             break
+    if opts.get("complete", settings.get()["features"].get("complete_points", True)):
+        sg = [x for x in tr["segments"] if x["text"].strip()]
+        if sg:
+            emb = None
+            if sem_on and opts.get("similar", True):
+                try: emb = semantic.embed([x["text"] for x in sg])
+                except Exception: emb = None
+            grown = 0
+            for c in keep:
+                ns, ne = complete_point(c["s"] + 0.15, c["e"] - 0.35, sg, minlen, maxlen, duration, emb, opts)
+                if abs(ns - (c["s"] + 0.15)) > 0.05 or abs(ne - (c["e"] - 0.35)) > 0.05:
+                    grown += 1; c["s"], c["e"] = max(0, ns - 0.15), min(duration, ne + 0.35)
+                    c["text"] = " ".join(x["text"] for x in sg if x["s"] >= ns - 0.3 and x["e"] <= ne + 0.3).strip() or c["text"]
+            if grown: log(f"Widened {grown} clips so each one covers its whole point")
+            thin = []                                              # growing can make neighbours overlap: keep the better one
+            for c in keep:
+                if all(min(c["e"], k["e"]) - max(c["s"], k["s"]) < 0.3 * (c["e"] - c["s"]) for k in thin): thin.append(c)
+            keep = thin
     if opts.get("snap", settings.get()["features"].get("snap_sentences", True)) and tr.get("words"):
         W = tr["words"]; has_punct = sum(1 for w in W if _END.search(w["w"].strip())) > 0.01 * len(W)
         bnd = _boundaries(W, []) if has_punct else _boundaries(W, tr["segments"]); moved = 0
@@ -421,6 +439,21 @@ def find_moments(video, tr, duration, mode, count, minlen, maxlen, log, extra=No
             c["title"] = _title(c)
             c["tags"] = []
     keep.sort(key=lambda c: -c["score"])
+    if opts.get("ai_edges", settings.get()["features"].get("ai_edges", True)) and llm.model_id("rating") and settings.get()["features"]["llm_rating"]:
+        sg2 = [x for x in tr["segments"] if x["text"].strip()]; fixed = 0
+        T and T.set("Pick best", 0.7, "Checking where each point starts and ends")
+        for c in keep[:count]:
+            try: r = ai_edges(c, sg2, minlen, maxlen, duration)
+            except Exception: r = None
+            if r:
+                ns, ne = r
+                if abs(ns - (c["s"] + 0.15)) > 0.3 or abs(ne - (c["e"] - 0.35)) > 0.3:
+                    if tr.get("words"):
+                        W = tr["words"]; hp = sum(1 for w in W if _END.search(w["w"].strip())) > 0.01 * len(W)
+                        ns, ne, _ = snap_clip(ns, ne, W, tr["segments"], minlen, maxlen, duration, _boundaries(W, []) if hp else _boundaries(W, tr["segments"]))
+                    c["s"], c["e"] = max(0, ns - 0.15), min(duration, ne + 0.35); fixed += 1
+                    c["text"] = " ".join(x["text"] for x in sg2 if x["s"] >= ns - 0.3 and x["e"] <= ne + 0.3).strip() or c["text"]
+        if fixed: log(f"The AI model adjusted where {fixed} clips start or end")
     out = []
     for n, c in enumerate(keep[:count]):
         out.append({"id": n + 1, "start": round(c["s"], 2), "end": round(c["e"], 2),
@@ -440,6 +473,78 @@ def _boundaries(words, segs):
         nxt = words[i + 1]["s"] if i + 1 < len(words) else None
         if _END.search(w["w"].strip()) or (nxt is not None and nxt - w["e"] >= 0.6): ends.add(round(w["e"], 2))
     return sorted(ends)
+
+_LEAD = re.compile(r"^\W*(?:and|but|so|because|cause|which|that|that's|that is|then|also|or|well|yeah|yes|no|nope|right|okay|ok|exactly|sure|plus|however|anyway|see|oh|"
+                   r"i mean|you know|i thought|it|he|she|they|this|these|those|there|its|it's|he's|she's|they're|him|her|them|his|their)\b", re.I)
+_LEAD_AR = re.compile(r"^\W*(?:و|لكن|بس|علشان|عشان|لأن|يعني|طب|ف|اه|أه|ايوه|ايوة|تمام|ماشي|كده|اللي|ده|دي|دا|هو|هي|هم)(?:\s|$)")
+_Q = re.compile(r"[?؟]['\")\]]*\s*$")
+
+def _cont(text):
+    t = (text or "").strip()
+    return bool(_LEAD.match(t) or _LEAD_AR.match(t))
+
+def complete_point(s, e, segs, minlen, maxlen, duration, emb=None, opts=None):
+    """Grow a clip so it covers the whole point, using how people actually talk:
+    - back up when the clip begins as a reply or with a pronoun ("so why does anybody...", "it will end up...") or right after a question,
+    - go on when it ends on a question (the answer follows), a very short line, or when the next line carries on ("and", "so", "okay", "but"),
+    - when meaning vectors are available, also take neighbours that are about the same thing.
+    Never crosses a real pause (2 s or more), never grows more than 22 s on one side, never passes the allowed length. Returns (start, end)."""
+    opts = opts or {}
+    if not segs: return s, e
+    starts = [x["s"] for x in segs]
+    import bisect
+    i = max(0, bisect.bisect_right(starts, s + 0.4) - 1); j = max(i, bisect.bisect_right(starts, e - 0.4) - 1)
+    lo, hi = segs[i]["s"], segs[j]["e"]; maxgrow = float(opts.get("grow", 22.0)); first, last = i, j
+    def gap(a, b): return segs[b]["s"] - segs[a]["e"]
+    for _ in range(4):                                          # back up
+        if i == 0 or gap(i - 1, i) >= 2.0 or segs[j]["e"] - segs[i - 1]["s"] > maxlen or lo - segs[i - 1]["s"] > maxgrow: break
+        need = _cont(segs[i]["text"]) or bool(_Q.search(segs[i - 1]["text"])) or len(segs[i]["text"].split()) < 4
+        if not need: break
+        i -= 1
+    for _ in range(4):                                          # go on
+        if j >= len(segs) - 1 or gap(j, j + 1) >= 2.0 or segs[j + 1]["e"] - segs[i]["s"] > maxlen or segs[j + 1]["e"] - hi > maxgrow: break
+        need = bool(_Q.search(segs[j]["text"])) or len(segs[j]["text"].split()) < 4 or _cont(segs[j + 1]["text"])
+        if not need: break
+        j += 1
+    if emb is not None and opts.get("similar", True):             # same topic as the core of the clip
+        core = emb[first:last + 1].mean(axis=0); core /= (np.linalg.norm(core) + 1e-9)
+        base = float(np.mean([emb[k] @ core for k in range(first, last + 1)])); thr = base - float(opts.get("margin", 0.04))
+        target = max(float(opts.get("target", 24.0)), minlen)
+        while segs[j]["e"] - segs[i]["s"] < target:
+            cand = []
+            if i > 0 and gap(i - 1, i) < 2.0 and segs[j]["e"] - segs[i - 1]["s"] <= maxlen and lo - segs[i - 1]["s"] <= maxgrow: cand.append((float(emb[i - 1] @ core), "b"))
+            if j < len(segs) - 1 and gap(j, j + 1) < 2.0 and segs[j + 1]["e"] - segs[i]["s"] <= maxlen and segs[j + 1]["e"] - hi <= maxgrow: cand.append((float(emb[j + 1] @ core), "f"))
+            cand = [c for c in cand if c[0] >= thr]
+            if not cand: break
+            if max(cand)[1] == "b": i -= 1
+            else: j += 1
+    return segs[i]["s"], segs[j]["e"]
+
+def ai_edges(c, sg, minlen, maxlen, duration):
+    """Ask the connected AI model where this clip's point really starts and ends, shown the speech around it. The model only
+    picks line numbers (never times), the choice must stay on the same moment, and it falls back to the original on anything odd."""
+    from . import llm
+    import bisect
+    starts = [x["s"] for x in sg]
+    i = max(0, bisect.bisect_right(starts, c["s"] + 0.5) - 1); j = max(i, bisect.bisect_right(starts, c["e"] - 0.5) - 1)
+    a, b = i, j
+    while a > 0 and sg[i]["s"] - sg[a - 1]["s"] <= 50: a -= 1
+    while b < len(sg) - 1 and sg[b + 1]["e"] - sg[j]["e"] <= 50: b += 1
+    fmt = lambda t: f"{int(t) // 60}:{int(t) % 60:02d}"
+    lines = "\n".join(f"[{k}] ({fmt(sg[k]['s'])}) {sg[k]['text'][:260]}" for k in range(a, b + 1))
+    res = llm.chat_json(
+        "You cut short clips out of a longer video. You get numbered transcript lines and the current clip (from line X to line Y). "
+        "Choose the best clip around the same moment: it must start where the thought or the question starts, and end when the point is finished "
+        "(the answer, the punchline or the conclusion is in), so a viewer who has not seen the video understands it. Do not drift into another topic. "
+        f"The clip must be between {int(minlen)} and {int(maxlen)} seconds. Reply ONLY with JSON: " + '{"from":number,"to":number}',
+        f"Current clip: line {i} to line {j}.\n{lines}", max_tokens=500, role="rating")
+    try: f, t = int(res["from"]), int(res["to"])
+    except Exception: return None
+    if not (a <= f <= t <= b): return None
+    ns, ne = sg[f]["s"], sg[t]["e"]
+    if not (minlen * 0.8 <= ne - ns <= maxlen + 2): return None
+    if max(0.0, min(ne, c["e"]) - max(ns, c["s"])) < 0.5 * (c["e"] - c["s"]): return None          # a different moment: ignore
+    return ns, ne
 
 def snap_clip(s, e, words, segs, minlen, maxlen, duration, bounds=None):
     """Move a clip so it starts at the beginning of a thought (no filler, no half sentence) and ends when a sentence is finished.

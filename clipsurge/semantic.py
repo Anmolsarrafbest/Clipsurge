@@ -62,6 +62,7 @@ def embed(texts, kind="passage", batch=32):
         if "token_type_ids" in s["names"]: feed["token_type_ids"] = np.zeros_like(feed["input_ids"])
         h = s["sess"].run(None, feed)[0]; m = feed["attention_mask"][..., None].astype(np.float32)
         v = (h * m).sum(1) / np.clip(m.sum(1), 1, None); v /= np.linalg.norm(v, axis=1, keepdims=True) + 1e-9
+        v = np.round(v, 3); v /= np.linalg.norm(v, axis=1, keepdims=True) + 1e-9      # rounded: the same text always gives the same numbers, whatever it was batched with
         for (i, k, _), vec in zip(chunk, v): _cache[k] = out[i] = vec.astype(np.float32)
     if len(_cache) > 20000: _cache.clear()
     return np.vstack(out) if out else np.zeros((0, 384), np.float32)

@@ -2,7 +2,7 @@
 """Clipsurge web server: python -m clipsurge.server"""
 import datetime, json, shutil, threading
 from pathlib import Path
-from fastapi import FastAPI, UploadFile, File, Form, HTTPException
+from fastapi import FastAPI, UploadFile, File, Form, HTTPException, Request
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -508,6 +508,25 @@ def learning_status(project: str = ""): return learn.status(project or None)
 @app.post("/api/learning/reset")
 def learning_reset(): learn.reset(); return learn.status()
 
+@app.get("/api/learning/export")
+def learning_export(kind: str = "backup"):
+    from fastapi.responses import Response
+    if kind not in ("backup", "shareable"): raise HTTPException(400, "kind must be backup or shareable")
+    body = json.dumps(learn.export_bundle(kind), ensure_ascii=False, indent=1)
+    return Response(body, media_type="application/json", headers={"Content-Disposition": f'attachment; filename="clipsurge-learning-{kind}-{datetime.date.today()}.json"'})
+
+@app.post("/api/learning/import")
+async def learning_import(request: Request):
+    try: return learn.import_bundle(await request.json())
+    except ValueError as e: raise HTTPException(400, str(e))
+    except Exception: raise HTTPException(400, "Could not read that file")
+
+@app.post("/api/learning/open-folder")
+def learning_open_folder():
+    import os
+    try: os.startfile(str(learn.DIR)); return {"ok": True}
+    except Exception as e: raise HTTPException(400, f"Could not open the folder: {e}")
+
 @app.get("/api/learning/preview")
 def learning_preview():
     p, _ = learn.payload()
@@ -873,5 +892,7 @@ if __name__ == "__main__":
     try: models.resume_after_restart()
     except Exception: pass
     try: insights.start_background()
+    except Exception: pass
+    try: learn.start_background()
     except Exception: pass
     uvicorn.run(app, host="127.0.0.1", port=int(os.environ.get("CLIPSURGE_PORT") or 8420))
