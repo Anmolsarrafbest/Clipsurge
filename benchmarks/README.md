@@ -30,6 +30,10 @@ Talking speed is slightly negative (-0.11 ± 0.05).
 **A model trained to predict replays, tested on a video it never saw:**
 the 8 numbers reach +0.04. The meaning vectors reach -0.10 (worse than chance).
 
+**The connected AI model as judge** (Huihui-Qwythos 9B, about 1,100 random moments across the 7 videos, same measure):
+AI ratings -0.04 ± 0.06, old scoring -0.05 ± 0.06, loudness -0.02 ± 0.05. The AI judge does not predict replay peaks either.
+Run it with `benchmarks\llm_judge.py 200` (needs a model running in Clipsurge, about 4 minutes).
+
 **What this means:** none of the current signals has been shown to predict replays, and the meaning score is no exception.
 The meaning "interest" blend is therefore OFF by default (`features.sem_weight = 0`). Goal matching in any language is ON, because
 it does something old word matching cannot (an English goal now finds moments in Arabic video). It is tested by examples, not by this benchmark.
