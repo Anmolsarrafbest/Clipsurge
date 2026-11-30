@@ -1,5 +1,8 @@
 # Copyright (c) 2026 unlimitedera. All Rights Reserved.
-"""Tests must give the same answer whatever is running on this PC: no connected AI model, no personal learning, no web."""
+"""Tests must give the same answer whatever is running on this PC: no connected AI model, no personal learning, no web.
+They also must never touch the real learning folder, so it is pointed at a temporary one before anything is imported."""
+import os, tempfile
+os.environ["CLIPSURGE_LEARN_DIR"] = tempfile.mkdtemp(prefix="clipsurge_test_learn_")
 import pytest
 from clipsurge import analyze, learn, llm
 

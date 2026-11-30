@@ -570,7 +570,7 @@ def snap_clip(s, e, words, segs, minlen, maxlen, duration, bounds=None):
             else: break
     if ns >= e - minlen * 0.6: ns = s
     # end: the closest finished sentence after the current end (preferred), else just before it
-    lo, hi = max(ns + minlen * 0.8, e - 3.0), min(ns + maxlen + 3.0, e + 4.0, duration)
+    lo, hi = max(ns + minlen * 0.8, e - 3.0), min(ns + maxlen + 3.0, e + 8.0, duration)         # a sentence may need up to 8 s more to finish
     ok = [b for b in bounds if lo <= b <= hi]
     ne = min(ok, key=lambda b: (abs(b - e) + (0 if b >= e else 1.0))) if ok else e
     ne = min(ne, duration)
