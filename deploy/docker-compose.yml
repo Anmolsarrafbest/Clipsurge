@@ -1,0 +1,18 @@
+# Copyright (c) 2026 unlimitedera. All Rights Reserved.
+# From the repo root:  docker compose -f deploy/docker-compose.yml up -d --build
+services:
+  community:
+    build: {context: .., dockerfile: deploy/Dockerfile}
+    restart: always
+    environment:
+      COMMUNITY_ADMIN: ${COMMUNITY_ADMIN:?set a long random admin key in deploy/.env}
+    volumes: ["community-data:/data"]
+    expose: ["8430"]
+  caddy:                      # automatic HTTPS certificates
+    image: caddy:2
+    restart: always
+    ports: ["80:80", "443:443"]
+    environment: {DOMAIN: "${DOMAIN:?set your domain in deploy/.env}"}
+    volumes: ["./Caddyfile:/etc/caddy/Caddyfile:ro", "caddy-data:/data"]
+    depends_on: [community]
+volumes: {community-data: {}, caddy-data: {}}

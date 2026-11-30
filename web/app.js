@@ -369,9 +369,10 @@ function paint(j){
 function makeClip(c){
  const el=document.createElement("div");el.className="clip";el.id="clip"+c.id;
  el.innerHTML=`<div class="phone"><div class="vslot"></div><div class="ph"><span class="pt">queued</span><div class="bar"><b style="width:0%"></b></div></div><div class="badge hide"><span></span><div class="bar"><b style="width:0%"></b></div></div></div>
-  <div class="row sp"><input class="title" data-k="title" style="flex:1;min-width:0"><span class="score"></span></div><div class="tags"></div>
+  <div class="row sp"><input class="title" data-k="title" style="flex:1;min-width:0"><span class="score"></span></div><div class="tags"></div><div class="why mu small"></div>
   <div class="row"><label class="mu">Start <input type="number" step="0.5" data-k="start"></label><label class="mu">End <input type="number" step="0.5" data-k="end"></label></div>
   <div class="row sp"><label class="mu keepl"><input type="checkbox" class="keep"> Keep</label><button class="sm" data-edit>${withIco("pencil","Edit",13)}</button><button class="g sm rr" title="Re-render">${ico("refresh",13)}</button><button class="g sm danger dc" title="Delete clip" aria-label="Delete clip">${ico("trash",13)}</button></div>
+  <div class="row"><span class="mu small">Good clip?</span><button class="g sm vb" data-vote="1" title="More like this" aria-label="More like this" aria-pressed="false">${ico("thumbup",14)}</button><button class="g sm vb" data-vote="-1" title="Fewer like this" aria-label="Fewer like this" aria-pressed="false">${ico("thumbdown",14)}</button></div>
   <div class="row"><button class="g sm ytb hide">${withIco("upload","Upload to YouTube",13)}</button></div><div class="links"></div>
   <div class="row sch hide"><input type="datetime-local" class="when"><button class="g sm sb">Schedule</button></div>`;
  const id=c.id;
@@ -379,9 +380,10 @@ function makeClip(c){
  el.querySelector('.keep').onchange=e=>edit(id,{approved:e.target.checked});
  el.querySelector('.rr').onclick=()=>edit(id,{start:+el.querySelector('[data-k=start]').value,end:+el.querySelector('[data-k=end]').value},true);
  el.querySelector('[data-edit]').onclick=()=>openEditor(cur,id,()=>{});
- el.querySelector('.sb').onclick=()=>sched(id);el.querySelector('.dc').onclick=()=>deleteClip(cur,id);el.querySelector('.ytb').onclick=()=>up(id);
+ el.querySelector('.sb').onclick=()=>sched(id);el.querySelectorAll('[data-vote]').forEach(b=>b.onclick=()=>voteClip(cur,id,+b.dataset.vote));el.querySelector('.dc').onclick=()=>deleteClip(cur,id);el.querySelector('.ytb').onclick=()=>up(id);
  return el}
 function paintClip(el,c,j){
+ el.dataset.vote=c.vote||0;if(window.paintVote){paintVote(el,c.vote||0);paintWhy(el,c)}
  el.classList.toggle("off",!c.approved);
  const setIn=(sel,val)=>{const i=el.querySelector(sel);if(document.activeElement!==i&&i.dataset.srv!==String(val)){i.value=val;i.dataset.srv=String(val)}};
  setIn('[data-k=title]',c.title||"");setIn('[data-k=start]',c.start);setIn('[data-k=end]',c.end);

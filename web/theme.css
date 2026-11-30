@@ -317,7 +317,8 @@ button,a.btn{display:inline-flex;align-items:center;gap:7px;justify-content:cent
 .setnav button.sn-s{font-weight:600;padding:7px 10px}
 .sx-hide{display:none!important}
 @media(max-width:800px){.setlayout{grid-template-columns:1fr}.setnav{position:static}}
-#settingsView label.chk{flex-direction:row;align-items:flex-start;gap:10px}#settingsView label.chk input{margin-top:2px}
+#settingsView label.chk{flex-direction:row;align-items:flex-start;gap:10px}#settingsView label.chk input{margin-top:2px}
+
 
 /* Overview */
 .brand{cursor:pointer;user-select:none}.brand:hover b{color:var(--lime)}
@@ -584,3 +585,14 @@ ol.guide{margin:10px 0;padding-left:20px;display:grid;gap:7px}ol.guide code{padd
 #askLog a{color:var(--lime,#c6ff2e)}
 
 .chip3.tip{border-color:var(--lime,#c6ff2e);color:var(--lime,#c6ff2e)}
+
+/* learning */
+.vb.votedon{background:var(--lime);color:var(--ink);box-shadow:none}
+.vb .ic{vertical-align:-3px}
+.why{min-height:0}.why:empty{display:none}
+.lw{display:grid;grid-template-columns:190px 1fr 46px;gap:10px;align-items:center;margin:5px 0;font-size:13px}
+.lwbar{position:relative;height:8px;background:var(--s3);border-radius:2px}
+.lwbar::before{content:"";position:absolute;left:50%;top:-3px;bottom:-3px;width:1px;background:var(--ln2)}
+.lwbar i{position:absolute;top:0;bottom:0;border-radius:2px}.lwbar i.pos{background:var(--lime)}.lwbar i.neg{background:var(--org)}
+.lbox{border:1px solid var(--ln);border-left:2px solid var(--lime);background:var(--s2);padding:12px 14px;border-radius:3px;line-height:1.7;font-size:13px;color:var(--mu)}
+.lbox b{color:var(--tx)}

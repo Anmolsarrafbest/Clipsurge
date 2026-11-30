@@ -4,7 +4,7 @@ import json, re, shutil, subprocess
 from pathlib import Path
 import numpy as np
 from .config import FFMPEG, FFPROBE, WHISPER_MODEL
-from . import llm, settings
+from . import llm, settings, learn
 from .progress import fmt_time
 
 # ---------- 1. ingest ----------
@@ -271,7 +271,7 @@ def _pct(x):
         return np.ones(len(x))
     return x.argsort().argsort() / (len(x) - 1)
 
-def find_moments(video, tr, duration, mode, count, minlen, maxlen, log, extra=None, T=None, energy=None, brief=None):
+def find_moments(video, tr, duration, mode, count, minlen, maxlen, log, extra=None, T=None, energy=None, brief=None, project=None, lang=None):
     if energy is None:
         T and T.set("Loudness map", None, "Measuring volume second by second")
         energy = audio_energy(video)
@@ -302,7 +302,11 @@ def find_moments(video, tr, duration, mode, count, minlen, maxlen, log, extra=No
         zz = z[int(s): int(e) + 1]
         if len(zz) == 0:
             continue
-        cands.append({"s": max(0, s - 0.15), "e": min(duration, e + 0.35), "text": text,
+        ext = 0.0
+        for ex in (extra or []):
+            seg_ex = ex[int(s): int(e) + 1]
+            if len(seg_ex): ext = max(ext, float(seg_ex.max()))
+        cands.append({"s": max(0, s - 0.15), "e": min(duration, e + 0.35), "text": text, "ext": ext, "len": e - s,
                       "peak": float(zz.max()), "mean": float(zz.mean()),
                       "kw": min(1.0, len(HYPE.findall(text)) / 3),
                       "wps": len(text.split()) / (e - s),
@@ -317,11 +321,20 @@ def find_moments(video, tr, duration, mode, count, minlen, maxlen, log, extra=No
                            + w[3] * cols[3][n] + w[4] * hooks[n])
     brief = brief or {}
     has_brief = bool(brief.get("ideas") or brief.get("avoid") or brief.get("prompt"))
+    for c in cands: c["_bs"] = c["_po"] = 0.0
     if has_brief:
         for c in cands:
             idea, bs, avoided = _brief_match(c["text"], brief)
+            c["_bs"], c["_po"] = bs, _prompt_overlap(c["text"], brief)
             c["idea"] = idea
             c["heur"] = min(100, c["heur"] + 35 * bs + 40 * _prompt_overlap(c["text"], brief)) - (45 if avoided else 0)
+    rngl = max(1.0, maxlen - minlen)
+    for n, c in enumerate(cands):                      # the numbers the learner works with (all 0..1)
+        c["feat"] = [round(float(v), 3) for v in (cols[0][n], cols[1][n], cols[2][n], cols[3][n], hooks[n], min(1, c["_bs"]),
+                                                   min(1, c["_po"] * 3), min(1, max(0, (c["len"] - minlen) / rngl)), min(1, max(0, c["ext"]) / 3))]
+    lm = learn.apply(cands, project)
+    if lm:
+        log(f"Ranking with what Clipsurge learned from your choices ({lm['source']}, {int(lm['alpha']*100)}% weight)")
     cands.sort(key=lambda c: -c["heur"])
     keep = []
     for c in cands:  # non-max suppression
@@ -351,7 +364,8 @@ def find_moments(video, tr, duration, mode, count, minlen, maxlen, log, extra=No
     for n, c in enumerate(keep[:count]):
         out.append({"id": n + 1, "start": round(c["s"], 2), "end": round(c["e"], 2),
                     "score": c["score"], "title": c["title"], "tags": c["tags"],
-                    "text": c["text"][:400], "idea": c.get("idea", ""), "approved": True, "status": "pending"})
+                    "text": c["text"][:400], "idea": c.get("idea", ""), "feat": c["feat"], "why": c.get("why"),
+                    "lang": lang or "", "mode": mode, "approved": True, "status": "pending"})
     T and T.done("Pick best", f"{len(out)} moments")
     return out
 

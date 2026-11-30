@@ -6,7 +6,7 @@ from fastapi import FastAPI, UploadFile, File, Form, HTTPException
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
-from . import assist, platforms, tiktok, insights, updater, transfers, library, models, jobs, llm, youtube, extras, settings, projects, fsbrowse, analyze
+from . import learn, assist, platforms, tiktok, insights, updater, transfers, library, models, jobs, llm, youtube, extras, settings, projects, fsbrowse, analyze
 from .config import JOBS, WEB, DATA, ROOT
 
 app = FastAPI(title="Clipsurge")
@@ -455,12 +455,17 @@ class ClipEdit(BaseModel):
 @app.post("/api/jobs/{jid}/clips/{cid}")
 def edit_clip(jid: str, cid: int, e: ClipEdit, render: bool = False):
     data = e.model_dump(exclude_none=True)
+    acts = []
     def f(j):
-        c = _clip(j, cid); c.update(data)
+        c = _clip(j, cid)
+        if "approved" in data and data["approved"] != c.get("approved", True): acts.append("keep_on" if data["approved"] else "keep_off")
+        if any(k in data and data[k] != c.get(k) for k in ("start", "end", "edit", "caption_style")): acts.append("edit")
+        c.update(data)
         if c["end"] - c["start"] < 3: raise HTTPException(400, "clip too short")
         if render and c["approved"] and c["status"] not in ("queued", "rendering"):
             c["status"] = "queued"
     job = jobs.update(jid, f)
+    for a in set(acts): learn.log_event(job.get("project"), jid, _clip(job, cid), a)
     if render and _clip(job, cid)["status"] == "queued": jobs.rerender(jid, [cid])
     return _clip(job, cid)
 
@@ -471,6 +476,7 @@ def delete_clip(jid: str, cid: int):
     def f(j):
         c = _clip(j, cid)
         if c["status"] in ("queued", "rendering"): raise HTTPException(400, "This clip is rendering. Try again when it finishes")
+        learn.log_event(j.get("project"), jid, c, "delete")
         if c.get("file"): files.append(c["file"])
         j["clips"] = [x for x in j["clips"] if x["id"] != cid]
     jobs.update(jid, f)
@@ -480,6 +486,42 @@ def delete_clip(jid: str, cid: int):
     try: extras.write_otio(jobs.load(jid), JOBS / jid)
     except Exception: pass
     return {"ok": True}
+
+class Vote(BaseModel):
+    v: int
+
+@app.post("/api/jobs/{jid}/clips/{cid}/vote")
+def vote_clip(jid: str, cid: int, b: Vote):
+    v = 1 if b.v > 0 else (-1 if b.v < 0 else 0)
+    job = jobs.update(jid, lambda j: _clip(j, cid).update(vote=v))
+    if v: learn.log_event(job.get("project"), jid, _clip(job, cid), "up" if v > 0 else "down")
+    return {"vote": v}
+
+# ---------- learning + community ----------
+@app.get("/api/learning")
+def learning_status(project: str = ""): return learn.status(project or None)
+
+@app.post("/api/learning/reset")
+def learning_reset(): learn.reset(); return learn.status()
+
+@app.get("/api/learning/preview")
+def learning_preview():
+    p, _ = learn.payload()
+    return {"count": len(p["records"]), "sample": p["records"][:5], "fields": p["features"], "owner": p["owner"][:12] + "...", "url": learn.cfg()["url"]}
+
+def _net(fn):
+    try: return fn()
+    except HTTPException: raise
+    except Exception as e: raise HTTPException(400, f"{type(e).__name__}: {str(e)[:160]}")
+
+@app.post("/api/learning/contribute")
+def learning_contribute(): return _net(learn.contribute)
+
+@app.post("/api/learning/pull")
+def learning_pull(): return _net(learn.pull)
+
+@app.post("/api/learning/forget")
+def learning_forget(): return _net(learn.forget)
 
 @app.post("/api/jobs/{jid}/render")
 def render_all(jid: str):
@@ -571,6 +613,9 @@ class Sched(BaseModel):
 
 @app.post("/api/jobs/{jid}/clips/{cid}/schedule")
 def schedule(jid: str, cid: int, s: Sched):
+    try:
+        j = jobs.load(jid); learn.log_event(j.get("project"), jid, _clip(j, cid), "schedule")
+    except Exception: pass
     extras.sched_add(jid, cid, datetime.datetime.fromisoformat(s.when).timestamp())
     return extras.sched_list()
 
@@ -715,6 +760,8 @@ def upload_clip(jid: str, cid: int, privacy: str = "", body: UploadBody | None =
             "layout": c.get("layout_used"), "mode": st.get("mode"), "tags": [t.lstrip("#") for t in (tags or [])],
             "project": j.get("project"), "source": j.get("title"), "captions": st.get("captions"),
             "narration": bool(((c.get("edit") or {}).get("narration") or st.get("narration") or {}).get("enabled"))}
+    try: learn.log_event(j.get("project"), jid, c, "upload")
+    except Exception: pass
     return transfers.start_upload(jid, cid, title, c["file"], privacy, tags, desc, meta, platform)
 
 @app.get("/api/uploads")

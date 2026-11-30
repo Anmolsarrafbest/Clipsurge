@@ -1,0 +1,5 @@
+{$DOMAIN} {
+	encode gzip
+	request_body { max_size 2MB }
+	reverse_proxy community:8430
+}

@@ -3,7 +3,7 @@
 import json, os, threading, time, traceback, uuid
 from concurrent.futures import ThreadPoolExecutor
 from .config import JOBS
-from . import analyze, render, extras, settings, llm, projects, censor
+from . import analyze, render, extras, settings, llm, projects, learn, censor
 from .progress import Tracker, Cancelled
 
 _pool = ThreadPoolExecutor(max_workers=1)
@@ -243,7 +243,7 @@ def run_job(jid, start=0, stop=4):
                 if o is not None: extra.append(o)
                 T.done("Read on-screen text")
             clips = analyze.find_moments(video, tr, info["duration"], st["mode"], int(st["count"]),
-                                         float(st["minlen"]), float(st["maxlen"]), log, extra, T, energy, job.get("brief"))
+                                         float(st["minlen"]), float(st["maxlen"]), log, extra, T, energy, job.get("brief"), job.get("project"), tr.get("language"))
             update(jid, lambda j: j.update(clips=clips))
         if stop <= 2: return _finish()
 
@@ -258,6 +258,7 @@ def run_job(jid, start=0, stop=4):
             except Exception as e: log(f"timeline export: {e}")
         T.finish_all()
         update(jid, lambda j: j.update(state="done"))
+        threading.Thread(target=learn.maybe_contribute, daemon=True).start()
     except Cancelled:
         update(jid, lambda j: j.update(state="cancelled", error="Cancelled"))
     except Exception as e:

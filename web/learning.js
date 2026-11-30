@@ -1,0 +1,61 @@
+/* Copyright (c) 2026 unlimitedera. All Rights Reserved. Learning from your choices + optional community model. */
+ICONS.thumbup='<path d="M7 11v9H3v-9zM7 11l4-8a2 2 0 0 1 2 2v4h6a2 2 0 0 1 2 2l-1.5 7A2 2 0 0 1 17.5 20H7"/>';
+ICONS.thumbdown='<g transform="rotate(180 12 12)"><path d="M7 11v9H3v-9zM7 11l4-8a2 2 0 0 1 2 2v4h6a2 2 0 0 1 2 2l-1.5 7A2 2 0 0 1 17.5 20H7"/></g>';
+ICONS.users='<circle cx="9" cy="8" r="4"/><path d="M1 21a8 8 0 0 1 16 0M17 4a4 4 0 0 1 0 8M23 21a7 7 0 0 0-5-6.7"/>';
+
+async function renderLearning(){
+ const host=$("learnHub");if(!host)return;
+ let st,cfg;
+ try{[st,cfg]=await Promise.all([jget("/api/learning"),jget("/api/settings").then(r=>r.settings.learning)])}catch(e){host.innerHTML='<div class="mu">Could not load learning status.</div>';return}
+ const pct=Math.min(100,Math.round(st.labeled/st.needed*100));
+ const wmax=Math.max(0.5,...(st.weights||[]).map(w=>Math.abs(w.w)));
+ host.innerHTML=`<div class="card"><h3>Learning from your choices</h3>
+  <p class="mu small">Clipsurge notices which clips you keep, trim, edit, upload, delete or rate with the thumbs, and learns what you like. It re-ranks future moments to match. This runs on your PC.</p>
+  <div class="mem"><div class="t"><span>Choices recorded</span><span class="mono">${st.labeled} <span class="mu">(${st.liked} liked, ${st.disliked} disliked)</span></span></div>
+   <div class="bar big"><b style="width:${pct}%"></b></div>
+   <div class="mu small">${st.labeled>=st.needed?(st.active?`Active: ranking uses ${st.source==="you+community"?"your choices tuned from the community model":st.source==="you"?"your choices":"the community model"} at ${Math.round((st.alpha||0)*100)}% weight${st.auc?` · estimated accuracy ${Math.round(st.auc*100)}%`:""}.`:"Needs both liked and disliked clips to start."):`Rate or edit ${st.needed-st.labeled} more clip${st.needed-st.labeled==1?"":"s"} and it starts learning from you.`}${!st.labeled&&st.community?" Until then the community model is used.":""}</div></div>
+  ${st.weights?`<div class="lweights"><div class="mu small" style="margin:12px 0 6px">What it has learned about your taste</div>${st.weights.slice().sort((a,b)=>Math.abs(b.w)-Math.abs(a.w)).map(w=>`<div class="lw"><span>${esc(w.label)}</span><div class="lwbar"><i class="${w.w<0?"neg":"pos"}" style="width:${Math.round(Math.abs(w.w)/wmax*50)}%;${w.w<0?"right:50%":"left:50%"}"></i></div><span class="mono small mu">${w.w>0?"+":""}${w.w}</span></div>`).join("")}</div>`:""}
+  <div class="row" style="justify-content:flex-start;gap:18px;flex-wrap:wrap;margin-top:14px">
+   <label class="chk"><input type="checkbox" id="lnOn" ${cfg.enabled?"checked":""}><span>Learn from my choices</span></label>
+   <label class="chk"><input type="checkbox" id="lnComm" ${cfg.use_community?"checked":""}><span>Start from the community model when I have little data</span></label>
+   <button class="g sm danger" id="lnReset">${withIco("trash","Forget what it learned",13)}</button></div></div>
+
+ <div class="card"><h3>Community model</h3>
+  <p class="mu small">Everyone who opts in adds anonymous numbers about which clips they liked. One shared model is trained from all of it, so new users get good ranking from day one. It is off until you turn it on.</p>
+  <div class="lbox"><b class="small">What is shared:</b> a handful of numbers per clip (loudness, pace, whether it had a strong opening, how well it matched your goals, and so on), a liked or disliked flag, the language and video type, and a random anonymous ID.<br>
+   <b class="small">Never shared:</b> video, audio, what was said, titles, links, file names, project names, or your goal text.<br>
+   <b class="small">Control:</b> you can preview the exact data first, and delete everything you shared at any time.</div>
+  <div class="two" style="margin-top:12px"><label>Community server address<input type="text" id="lnUrl" value="${esc(cfg.url||"")}" placeholder="https://your-community-server.example"></label>
+   <label>Server public key <span class="mu">(verifies the model is genuine)</span><input type="text" id="lnPk" value="${esc(cfg.pubkey||"")}" placeholder="optional, given by the server owner"></label></div>
+  <label class="chk" style="margin-top:12px"><input type="checkbox" id="lnShare" ${cfg.share?"checked":""}><span>Share my anonymous clip scores automatically after each video <small class="mu">needs an address above</small></span></label>
+  <div class="row" style="justify-content:flex-start;gap:8px;flex-wrap:wrap;margin-top:12px">
+   <button class="g sm" id="lnSave">Save</button><button class="g sm" id="lnPrev">${withIco("search","See exactly what would be shared",13)}</button>
+   <button class="g sm" id="lnSend">${withIco("upload","Share now",13)}</button><button class="g sm" id="lnPull">${withIco("download","Get the community model",13)}</button>
+   <button class="g sm danger" id="lnForget">${withIco("trash","Delete my shared data",13)}</button></div>
+  <div class="mu small" id="lnMsg" style="margin-top:10px">${st.community?`Community model in use: trained on ${st.community_info.n||"?"} clips from ${st.community_info.contributors||"?"} people (${esc(st.community_info.trained||"")}).`:"No community model downloaded yet."}</div></div>`;
+ const save=async()=>{const r=await post("/api/settings",{learning:{enabled:$("lnOn").checked,use_community:$("lnComm").checked,share:$("lnShare").checked,url:$("lnUrl").value.trim(),pubkey:$("lnPk").value.trim()}});return r.ok};
+ const msg=t=>$("lnMsg").textContent=t;
+ ["lnOn","lnComm"].forEach(i=>$(i).onchange=async()=>{await save();renderLearning()});
+ $("lnSave").onclick=async()=>{if(await save())toast("Saved")};
+ $("lnReset").onclick=async()=>{if(await confirmBox("Forget what it learned","Delete all recorded choices and the learned model on this PC? Data you already shared stays on the community server until you delete it there.","Forget")){await post("/api/learning/reset");toast("Cleared");renderLearning()}};
+ $("lnPrev").onclick=async()=>{await save();const p=await jget("/api/learning/preview");
+  const m=modal(`<h3>What would be shared</h3><p class="mu small">${p.count} clip${p.count==1?"":"s"} not shared yet. Each one is only this:</p>
+   <pre class="code">${esc(JSON.stringify(p.sample.length?p.sample[0]:{f:[0.7,0.5,0.3,0.6,1,0.4,0.2,0.5,0],y:1,w:3,lang:"en",mode:"gaming"},null,1))}</pre>
+   <p class="small mu">f = ${p.fields.map(esc).join(", ")} (each 0 to 1)<br>y = liked (1) or disliked (0) · w = how sure · plus your anonymous ID ${esc(p.owner)}</p>
+   <p class="small mu">Sent to: ${esc(p.url||"nothing yet: no server address set")}</p><div class="mfoot"><button data-x>Close</button></div>`);m.box.querySelector("[data-x]").onclick=()=>m.close()};
+ const run=async(btn,url,okmsg)=>{btn.disabled=true;await save();const r=await post(url);const j=await r.json().catch(()=>({}));btn.disabled=false;
+  if(!r.ok){msg(j.detail||"Failed");toast(j.detail||"Failed","err");return}msg(okmsg(j));toast(okmsg(j));renderLearning()};
+ $("lnSend").onclick=()=>run($("lnSend"),"/api/learning/contribute",j=>j.sent?`Shared ${j.sent} clip scores. Thank you.`:"Nothing new to share.");
+ $("lnPull").onclick=()=>run($("lnPull"),"/api/learning/pull",j=>j.updated?`Community model updated (${j.n} clips, ${j.contributors} people, ${j.trust}).`:(j.reason||"No update"));
+ $("lnForget").onclick=async()=>{if(await confirmBox("Delete my shared data","Ask the community server to delete everything this PC shared?","Delete"))run($("lnForget"),"/api/learning/forget",j=>`Deleted ${j.deleted} shared clip scores.`)}}
+
+async function voteClip(jid,cid,v){
+ const el=document.getElementById("clip"+cid);const cur=+(el&&el.dataset.vote||0);const nv=cur===v?0:v;
+ const r=await post(`/api/jobs/${jid}/clips/${cid}/vote`,{v:nv});if(!r.ok){toast("Could not save","err");return}
+ if(el){el.dataset.vote=nv;paintVote(el,nv)}if(nv)toast(nv>0?"Noted: more like this":"Noted: fewer like this")}
+function paintVote(el,v){el.querySelectorAll("[data-vote]").forEach(b=>{const on=(+b.dataset.vote===v);b.classList.toggle("votedon",on);b.setAttribute("aria-pressed",on)})}
+function paintWhy(el,c){
+ const w=el.querySelector(".why");if(!w)return;
+ const pos=((c.why&&c.why.items)||[]).filter(i=>i[1]>0).map(i=>i[0]);
+ const t=pos.length?`${c.why.source==="community"?"Community taste":"Your taste"}: ${pos.slice(0,2).join(", ")}`:"";
+ if(w.dataset.h!==t){w.dataset.h=t;w.textContent=t}}
