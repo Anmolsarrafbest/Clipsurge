@@ -94,6 +94,7 @@ SPEECH = [
  ("large-v3-turbo", "deepdml/faster-whisper-large-v3-turbo-ct2", 1.6, (1.8, 3.2), 4, 4, "Near large-v3 accuracy at about 3x the speed."),
  ("large-v2", "Systran/faster-whisper-large-v2", 3.1, (3.0, 5.0), 2, 5, "Often steadier than v3 on noisy Arabic."),
  ("large-v3", "Systran/faster-whisper-large-v3", 3.1, (3.0, 5.0), 2, 5, "Best accuracy. Needed for dialects like Egyptian Arabic."),
+ ("arabic-dialects", "SohailElsek/whisper-large-v3-arabic-dialectal-v2-ct2", 3.1, (3.0, 5.0), 2, 5, "Arabic dialects only (experimental). Fewer wrong words on Egyptian tests, but rougher word timing for captions. Third-party copy of oddadmix's model."),
 ]
 _SP = {s[0]: s for s in SPEECH}
 
