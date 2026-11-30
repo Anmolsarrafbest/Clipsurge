@@ -32,9 +32,9 @@ MODEL = DATA / "model.json"
 app = FastAPI(title="Clipsurge community")
 _hits = {}   # per-IP request counter (resets every minute): basic abuse limit; real protection is a WAF in front
 
-def _limit(req: Request, per_min=60):
+def _limit(req: Request, per_min=60, name=""):
     ip = (req.headers.get("x-forwarded-for") or (req.client.host if req.client else "?")).split(",")[0].strip()
-    k = (ip, int(time.time() // 60)); _hits[k] = _hits.get(k, 0) + 1
+    k = (ip, name, int(time.time() // 60)); _hits[k] = _hits.get(k, 0) + 1
     if len(_hits) > 5000: _hits.clear()
     if _hits[k] > per_min: raise HTTPException(429, "Too many requests")
 
@@ -59,7 +59,7 @@ def stats():
 
 @app.post("/v1/contribute")
 def contribute(b: Batch, request: Request):
-    _limit(request, 20)
+    _limit(request, 20, "contribute")
     if b.version != SCHEMA or b.features != FEATURES: raise HTTPException(400, "Unsupported schema: update Clipsurge")
     if len(b.owner) != 64 or not b.records or len(b.records) > 500: raise HTTPException(400, "Bad batch")
     day = int(time.time() // 86400)
@@ -78,7 +78,7 @@ class Who(BaseModel):
 
 @app.delete("/v1/mine")
 def delete_mine(w: Who, request: Request):
-    _limit(request, 10)
+    _limit(request, 10, "mine")
     with lock:
         n = db.execute("delete from rec where owner=?", (w.owner,)).rowcount; db.commit()
     return {"deleted": n}
@@ -119,7 +119,7 @@ def do_train(x_admin: str = Header("")):
 
 @app.get("/v1/model")
 def get_model(request: Request):
-    _limit(request, 60)
+    _limit(request, 60, "model")
     if not MODEL.exists(): return {"status": "not_ready", "reason": "No community model has been published yet"}
     return json.loads(MODEL.read_text("utf-8"))
 
