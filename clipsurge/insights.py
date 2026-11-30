@@ -98,16 +98,22 @@ def refresh(force=False):
             if ids and youtube.can_read():
                 try: got = youtube.videos_stats(ids)
                 except Exception as e: err = str(e)[:160]
+            api_ok = bool(ids) and youtube.can_read() and not err
             for v in ids:
                 if v not in got:
                     s = _ytdlp_stats(v)                           # works for public and unlisted videos
-                    got[v] = s if s else {"privacy": "unreadable"}
+                    # the API answered but does not list this video: it was deleted from the channel
+                    got[v] = s if s else {"privacy": "removed" if api_ok else "unreadable"}
+            try:
+                if youtube.can_read(): db["channel"] = {**(youtube.channel_stats() or {}), "fetched": time.time()}
+            except Exception: pass
             now = time.time()
             for v, s in got.items():
                 row = db["videos"].setdefault(v, {"history": []})
                 if s.get("views") is not None:
                     row.update(s); row["history"] = (row.get("history", []) + [[int(now), s["views"]]])[-60:]
-                else: row["privacy"] = s.get("privacy")
+                else:
+                    row["privacy"] = s.get("privacy"); row["views"] = row["likes"] = row["comments"] = None   # never show stale numbers
                 row["fetched"] = now
             db["fetched"] = now; db["error"] = err
             _save()
@@ -148,6 +154,7 @@ def board():
     db = _load(); tr = tracked(); rows = []
     for v, t in tr.items():
         s = db["videos"].get(v, {})
+        if s.get("privacy") == "removed": continue                # deleted on YouTube: not counted
         r = {**t, "views": s.get("views"), "likes": s.get("likes"), "comments": s.get("comments"),
              "privacy": s.get("privacy"), "published": s.get("published"), "fetched": s.get("fetched")}
         pub = None
@@ -177,6 +184,8 @@ def analyse():
     rated = [r for r in rows if r.get("views") is not None]
     out["totals"]["engagement"] = round((out["totals"]["likes"] + 2 * out["totals"]["comments"]) / max(out["totals"]["views"], 1) * 100, 2) if rated else None
     out["unreadable"] = sum(1 for r in rows if r.get("views") is None)
+    out["removed"] = sum(1 for v in tracked() if _load()["videos"].get(v, {}).get("privacy") == "removed")
+    out["channel"] = _load().get("channel")
     if rated: out["best"] = max(rated, key=lambda r: (r.get("perf") if r.get("perf") is not None else -1, r["views"]))
     n = len(ok)
     out["confidence"] = "none" if n < 3 else "early" if n < 8 else "fair" if n < 20 else "good"

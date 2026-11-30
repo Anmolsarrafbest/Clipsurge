@@ -4,7 +4,7 @@ import json, re, shutil, subprocess
 from pathlib import Path
 import numpy as np
 from .config import FFMPEG, FFPROBE, WHISPER_MODEL
-from . import llm, settings, learn
+from . import llm, settings, learn, semantic
 from .progress import fmt_time
 
 # ---------- 1. ingest ----------
@@ -271,7 +271,10 @@ def _pct(x):
         return np.ones(len(x))
     return x.argsort().argsort() / (len(x) - 1)
 
-def find_moments(video, tr, duration, mode, count, minlen, maxlen, log, extra=None, T=None, energy=None, brief=None, project=None, lang=None):
+_LAST = []
+
+def find_moments(video, tr, duration, mode, count, minlen, maxlen, log, extra=None, T=None, energy=None, brief=None, project=None, lang=None, opts=None):
+    opts = opts or {}
     if energy is None:
         T and T.set("Loudness map", None, "Measuring volume second by second")
         energy = audio_energy(video)
@@ -320,6 +323,22 @@ def find_moments(video, tr, duration, mode, count, minlen, maxlen, log, extra=No
         c["heur"] = 100 * (w[0] * cols[0][n] + w[1] * cols[1][n] + w[2] * cols[2][n]
                            + w[3] * cols[3][n] + w[4] * hooks[n])
     brief = brief or {}
+    sem_on = opts.get("semantic", settings.get()["features"].get("semantic", True))
+    sem_i = np.zeros(len(cands)); sem_g = np.zeros(len(cands))
+    if sem_on:                                          # what the words MEAN, in any language
+        try:
+            T and T.set("Score moments", 0.3, "Reading what each moment is about")
+            raw = semantic.interest([c["text"] for c in cands]) if any(c["text"] for c in cands) else np.zeros(len(cands))
+            sem_i = _pct(raw); sw = float(opts.get("sem_weight", settings.get()["features"].get("sem_weight", 0.0)))   # off: the benchmark found no gain
+            if sw > 0:
+                for n, c in enumerate(cands): c["heur"] = (1 - sw) * c["heur"] + sw * 100 * sem_i[n]
+            goals = list(brief.get("ideas", [])) + ([brief["prompt"]] if brief.get("prompt") else [])
+            if goals:
+                sem_g = semantic.goal_match([c["text"] for c in cands], goals)
+                avoid = semantic.goal_match([c["text"] for c in cands], list(brief.get("avoid", [])))
+                for n, c in enumerate(cands): c["heur"] = min(100, c["heur"] + 30 * sem_g[n]) - 35 * avoid[n]
+        except Exception as e:
+            log(f"Meaning scoring skipped: {type(e).__name__}"); sem_i = np.zeros(len(cands)); sem_g = np.zeros(len(cands))
     has_brief = bool(brief.get("ideas") or brief.get("avoid") or brief.get("prompt"))
     for c in cands: c["_bs"] = c["_po"] = 0.0
     if has_brief:
@@ -331,7 +350,9 @@ def find_moments(video, tr, duration, mode, count, minlen, maxlen, log, extra=No
     rngl = max(1.0, maxlen - minlen)
     for n, c in enumerate(cands):                      # the numbers the learner works with (all 0..1)
         c["feat"] = [round(float(v), 3) for v in (cols[0][n], cols[1][n], cols[2][n], cols[3][n], hooks[n], min(1, c["_bs"]),
-                                                   min(1, c["_po"] * 3), min(1, max(0, (c["len"] - minlen) / rngl)), min(1, max(0, c["ext"]) / 3))]
+                                                   min(1, c["_po"] * 3), min(1, max(0, (c["len"] - minlen) / rngl)), min(1, max(0, c["ext"]) / 3), round(float(sem_i[n]), 3), round(float(sem_g[n]), 3))]
+    for n, c in enumerate(cands): c["_si"] = float(sem_i[n])
+    _LAST[:] = cands                                    # kept so the benchmark can study every candidate
     lm = learn.apply(cands, project)
     if lm:
         log(f"Ranking with what Clipsurge learned from your choices ({lm['source']}, {int(lm['alpha']*100)}% weight)")

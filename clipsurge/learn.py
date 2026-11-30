@@ -11,11 +11,11 @@ import numpy as np
 from .config import DATA
 from . import settings
 
-FEATURES = ["loud_peak", "loud_mean", "hype_words", "speech_pace", "hook", "goal_tags", "goal_text", "length", "chat_ocr"]
+FEATURES = ["loud_peak", "loud_mean", "hype_words", "speech_pace", "hook", "goal_tags", "goal_text", "length", "chat_ocr", "sem_interest", "sem_goal"]
 PRETTY = {"loud_peak": "loud peaks", "loud_mean": "overall loudness", "hype_words": "excited words", "speech_pace": "fast talking",
           "hook": "a strong opening", "goal_tags": "matching your tags", "goal_text": "matching your description",
-          "length": "longer clips", "chat_ocr": "chat or on-screen action"}
-SCHEMA = 1
+          "length": "longer clips", "chat_ocr": "chat or on-screen action", "sem_interest": "what it is about", "sem_goal": "meaning close to your goals"}
+SCHEMA = 2
 DIR = Path(os.environ.get("CLIPSURGE_LEARN_DIR") or (DATA / "learning")); DIR.mkdir(parents=True, exist_ok=True)
 EVENTS, COMM, SHARED, TOKEN = DIR / "events.jsonl", DIR / "community_model.json", DIR / "shared.json", DIR / "token.txt"
 _lock = threading.Lock()
@@ -27,11 +27,16 @@ def cfg():
 # ------------------------------------------------------------------ events
 STRENGTH = {"up": 3.0, "down": -3.0, "delete": -2.0, "keep_off": -1.5, "keep_on": 0.5, "upload": 2.0, "schedule": 2.0, "edit": 1.0}
 
+def _pad(f):
+    """Clips made before the meaning signals existed have 9 numbers: the two new ones count as unknown (0)."""
+    f = list(f or [])
+    return f + [0.0] * (len(FEATURES) - len(f)) if 0 < len(f) <= len(FEATURES) else None
+
 def log_event(project, jid, clip, action):
     """Record one choice. Works even if the clip is deleted afterwards (the numbers are stored with it)."""
-    if not cfg()["enabled"] or not clip or not clip.get("feat") or len(clip["feat"]) != len(FEATURES):
+    if not cfg()["enabled"] or not clip or not _pad(clip.get("feat")):
         return
-    rec = {"t": int(time.time()), "p": project or "inbox", "j": jid, "c": clip["id"], "a": action, "f": clip["feat"],
+    rec = {"t": int(time.time()), "p": project or "inbox", "j": jid, "c": clip["id"], "a": action, "f": _pad(clip["feat"]),
            "lang": clip.get("lang", ""), "mode": clip.get("mode", "")}
     with _lock, open(EVENTS, "a", encoding="utf-8") as f:
         f.write(json.dumps(rec) + "\n")
@@ -85,9 +90,9 @@ def outcomes():
             except Exception: jobcache[jid] = None
         job = jobcache[jid]
         clip = next((c for c in (job or {}).get("clips", []) if str(c["id"]) == str(cid)), None)
-        if not clip or not clip.get("feat") or len(clip["feat"]) != len(FEATURES): out["stats"]["no_numbers"] += 1; continue
+        if not clip or not _pad(clip.get("feat")): out["stats"]["no_numbers"] += 1; continue
         views = max(0, int(st.get("views") or 0)); likes = max(0, int(st.get("likes") or 0))
-        rows.append({"jid": jid, "cid": cid, "project": (job or {}).get("project", "inbox"), "feat": clip["feat"], "score": clip.get("score"),
+        rows.append({"jid": jid, "cid": cid, "project": (job or {}).get("project", "inbox"), "feat": _pad(clip["feat"]), "score": clip.get("score"),
                      "lang": clip.get("lang", ""), "mode": clip.get("mode", ""), "views": views, "likes": likes, "age": round(age, 1),
                      "rate": np.log1p(views / min(age, 14.0)), "like_rate": (likes / views) if views >= 50 else None})
     out["stats"]["readable"] = len(rows)
@@ -110,6 +115,8 @@ def dataset(project=None, events=None):
     st = {}
     for e in (events if events is not None else _read()):
         if project and e["p"] != project:
+            continue
+        if len(e.get("f", [])) != len(FEATURES):          # recorded with an older set of signals
             continue
         s = st.setdefault((e["j"], e["c"]), {"f": e["f"], "vote": 0.0, "keep": 0.0, "acts": {}, "lang": e.get("lang", ""), "mode": e.get("mode", "")})
         a = e["a"]

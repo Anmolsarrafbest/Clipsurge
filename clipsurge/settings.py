@@ -10,7 +10,7 @@ DEFAULTS = {
     "defaults": {"mode": "auto", "count": 5, "minlen": 20, "maxlen": 55,
                  "layout": "auto", "captions": "pop"},
     "features": {"llm_rating": True, "ocr": True, "chat_replay": True,
-                 "webcam_detect": True, "loudness": True, "native_only": True},
+                 "webcam_detect": True, "loudness": True, "native_only": True, "semantic": True},
     "memory": {"mode": "auto", "vram_gb": 0, "ram_gb": 0},
     "transcribe": {"model": "auto", "language": "auto", "device": "auto"},
     "video": {"encoder": "auto", "lufs": -14, "caption_size": 84, "max_height": 1080},

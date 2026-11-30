@@ -90,6 +90,16 @@ def upload(path, title, description="", tags=None, privacy="private", prog=None)
         if st and prog: prog(st.progress())
     return f"https://youtube.com/shorts/{resp['id']}"
 
+def channel_stats():
+    """Whole-channel totals straight from YouTube: the numbers shown on the channel."""
+    from googleapiclient.discovery import build
+    yt = build("youtube", "v3", credentials=_creds())
+    it = (yt.channels().list(part="statistics,snippet", mine=True).execute().get("items") or [None])[0]
+    if not it: return None
+    s = it["statistics"]
+    return {"name": it["snippet"]["title"], "views": int(s.get("viewCount", 0)), "videos": int(s.get("videoCount", 0)),
+            "subs": None if s.get("hiddenSubscriberCount") else int(s.get("subscriberCount", 0))}
+
 def videos_stats(ids):
     """{video_id: {views, likes, comments, privacy, published}} for videos on the signed in channel (needs read permission)."""
     from googleapiclient.discovery import build
