@@ -1,6 +1,7 @@
 # Copyright (c) 2026 unlimitedera. All Rights Reserved.
 """Job runner: one job at a time (GPU). State lives in job.json; live progress in memory."""
 import json, os, threading, time, traceback, uuid
+import numpy as np
 from concurrent.futures import ThreadPoolExecutor
 from .config import JOBS
 from . import analyze, render, extras, settings, llm, projects, learn, censor
@@ -188,13 +189,26 @@ def _logger(jid):
 def run_job(jid, start=0, stop=4):
     T = PROG.setdefault(jid, Tracker(jid))
     log = _logger(jid)
+    _tm = {"i": None, "t": time.time()}
+    def _lap(final=False):
+        """Add the time spent in the stage that just ended to the job's record (kept across resumes)."""
+        now = time.time()
+        if _tm["i"] is not None and _tm["i"] < len(STAGES):
+            name = STAGES[_tm["i"]]
+            def f(j): d = j.setdefault("timings", {}); d[name] = round(d.get(name, 0) + now - _tm["t"], 1)
+            update(jid, f)
+        _tm["t"] = now
     def stage(i, names):
+        _lap(); _tm["i"] = i
         update(jid, lambda j: j.update(stage=i, state="running")); T.plan(names)
     try:
         job = load(jid); st = job["settings"]; jd = JOBS / jid
         feat = settings.get()["features"]
         is_url = job["source"].startswith(("http://", "https://"))
         def _finish():
+            _lap(); _tm["i"] = None
+            tm = (load(jid).get("timings") or {})
+            if tm: log("Time spent: " + " · ".join(f"{k} {int(v // 60)}m {int(v % 60):02d}s" for k, v in tm.items()))
             T.finish_all(); update(jid, lambda j: j.update(state="done"))
 
         if start <= 0:
@@ -226,6 +240,7 @@ def run_job(jid, start=0, stop=4):
             use_ocr = st["mode"] == "gaming" and feat["ocr"]
             use_ai = feat["llm_rating"] and bool(llm.model_id("rating"))
             names = (["Loudness map"] + (["Chat replay"] if use_chat else []) + (["Read on-screen text"] if use_ocr else [])
+                     + (["Sound events"] if feat.get("sounds", True) else []) + (["Picture motion"] if feat.get("motion") else [])
                      + ["Score moments"] + (["AI rating"] if use_ai else []) + ["Pick best"])
             stage(2, names)
             extra = []
@@ -242,8 +257,24 @@ def run_job(jid, start=0, stop=4):
                                       prog=lambda f, d="": T.set("Read on-screen text", f, d))
                 if o is not None: extra.append(o)
                 T.done("Read on-screen text")
+            sig = {}
+            if feat.get("sounds", True):
+                T.set("Sound events", None, "Listening for laughter, cheering and shouting")
+                try:
+                    from . import senses
+                    ev = senses.sounds(jd / "audio.wav", info["duration"]); sig["sound"] = np.max([ev[k] for k in ev], axis=0)
+                    T.done("Sound events", f"{int((sig['sound'] > 0.3).sum())} seconds with a notable sound")
+                except Exception as e: log(f"Sound events skipped ({type(e).__name__})"); T.done("Sound events", "skipped")
+            if feat.get("motion"):
+                T.set("Picture motion", None, "Measuring how much the picture changes")
+                try:
+                    from . import senses
+                    mf = jd / "motion.npy"
+                    sig["motion"] = np.load(mf) if mf.exists() else senses.motion(video, info["duration"])[0]; np.save(mf, sig["motion"])
+                    T.done("Picture motion")
+                except Exception as e: log(f"Picture motion skipped ({type(e).__name__})"); T.done("Picture motion", "skipped")
             clips = analyze.find_moments(video, tr, info["duration"], st["mode"], int(st["count"]),
-                                         float(st["minlen"]), float(st["maxlen"]), log, extra, T, energy, job.get("brief"), job.get("project"), tr.get("language"))
+                                         float(st["minlen"]), float(st["maxlen"]), log, extra, T, energy, job.get("brief"), job.get("project"), tr.get("language"), sig=sig)
             update(jid, lambda j: j.update(clips=clips))
         if stop <= 2: return _finish()
 
@@ -256,6 +287,9 @@ def run_job(jid, start=0, stop=4):
             stage(4, ["Write timeline"]); T.set("Write timeline", 0.3)
             try: extras.write_otio(load(jid), jd)
             except Exception as e: log(f"timeline export: {e}")
+        _lap(); _tm["i"] = None
+        tm = (load(jid).get("timings") or {})
+        if tm: log("Time spent: " + " · ".join(f"{k} {int(v // 60)}m {int(v % 60):02d}s" for k, v in tm.items()))
         T.finish_all()
         update(jid, lambda j: j.update(state="done"))
         threading.Thread(target=learn.maybe_contribute, daemon=True).start()

@@ -120,6 +120,30 @@ def refresh(force=False):
         finally: _busy["stats"] = False
     threading.Thread(target=run, daemon=True).start()
 
+def views_at(v, days):
+    """Views the clip had `days` after it was posted, estimated from the saved checks (straight line between them).
+    Lets old and new clips be compared on the same footing. None when there is nothing to go on."""
+    import calendar
+    row = _load()["videos"].get(v) or {}
+    try: pub = calendar.timegm(time.strptime(row["published"][:19], "%Y-%m-%dT%H:%M:%S"))
+    except Exception: return None
+    pts = [(0.0, 0.0)] + sorted(((t - pub) / 86400, float(x)) for t, x in row.get("history", []) if t > pub)
+    if len(pts) < 2: return None
+    if days >= pts[-1][0]: return pts[-1][1]
+    for (d0, v0), (d1, v1) in zip(pts, pts[1:]):
+        if d0 <= days <= d1: return v0 + (v1 - v0) * (days - d0) / max(1e-6, d1 - d0)
+    return None
+
+def start_background(every_hours=6):
+    """Keep checking the numbers of posted clips even when the page is closed, so there is a record for day 1, 3 and 7."""
+    def loop():
+        time.sleep(90)
+        while True:
+            try: refresh(force=True)
+            except Exception: pass
+            time.sleep(every_hours * 3600)
+    threading.Thread(target=loop, daemon=True, name="stats-collector").start()
+
 # ---------------------------------------------------------------- learning
 
 def _pct(vals):

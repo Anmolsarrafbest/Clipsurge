@@ -198,21 +198,42 @@ def transcribe(video, jobdir, log, T=None, duration=None, lang_req=None, model_r
     except Exception: pass
     import gc; gc.collect(); ACTIVE.pop("speech", None)                # hand the memory back as soon as the speech step is done
     segs, words = [], []
-    dropped = 0
+    dropped = repaired = 0
     for s in raw:
         bad = ((s.avg_logprob < -1.0 and s.no_speech_prob > 0.4) or s.compression_ratio > 2.4 or s.no_speech_prob > 0.85
-               or (s.avg_logprob < -1.4))
+               or (s.avg_logprob < -1.4) or looping(s.text))
         if bad:
             dropped += 1
             continue
         segs.append({"s": s.start, "e": s.end, "text": s.text.strip()})
-        for w in (s.words or []):
-            words.append({"w": w.word.strip() if (w.probability or 0) >= 0.15 else "", "s": w.start, "e": w.end})
+        ws, fixed = repair_word_times(s.start, s.end, [(w.word.strip() if (w.probability or 0) >= 0.15 else "", w.start, w.end) for w in (s.words or [])])
+        repaired += fixed
+        for t, a, b in ws: words.append({"w": t, "s": a, "e": b})
+    if repaired: log(f"Fixed the word timing in {repaired} phrases so captions stay in sync")
     if dropped:
         log(f"Skipped {dropped} unclear phrases (noise, music or overlapping voices)")
     out = {"language": info.language, "segments": segs, "words": words, "model": name, "lang_req": req}
     cache.write_text(json.dumps(out), "utf-8")
     return clean_transcript(out)
+
+def repair_word_times(seg_start, seg_end, words):
+    """Fix word timing inside one speech segment. Some speech models (the Arabic dialect ones especially) return many
+    zero-length words or one word stretched over seconds. When a segment looks like that, spread its words over the
+    segment by letter count. Segments with healthy timing are left exactly as they are. words: list of (text, start, end)."""
+    n = len(words)
+    if n < 3 or seg_end - seg_start < 0.3: return [(t, s, e) for t, s, e in words], False
+    zero = sum(1 for _, s, e in words if e - s < 0.02); long_ = any(e - s > max(2.5, (seg_end - seg_start) * 0.5) for _, s, e in words)
+    backwards = any(words[i + 1][1] < words[i][1] - 0.01 for i in range(n - 1))
+    if zero / n < 0.12 and not long_ and not backwards: return [(t, s, e) for t, s, e in words], False
+    wt = [max(1, len(t.strip(" ,.!?؟،")) ) for t, _, _ in words]; tot = float(sum(wt)); span = seg_end - seg_start; acc = 0.0; out = []
+    for (t, _, _), k in zip(words, wt):
+        out.append((t, round(seg_start + span * acc / tot, 3), round(seg_start + span * (acc + k) / tot, 3))); acc += k
+    return out, True
+
+def looping(text):
+    """True when a segment is the model stuck repeating itself ("خلصت. خلصت. خلصت.")."""
+    t = re.findall(r"\w+", text.lower())
+    return len(t) >= 6 and len(set(t)) / len(t) < 0.34
 
 # ---------- 3. find moments ----------
 def audio_energy(video):
@@ -273,7 +294,8 @@ def _pct(x):
 
 _LAST = []
 
-def find_moments(video, tr, duration, mode, count, minlen, maxlen, log, extra=None, T=None, energy=None, brief=None, project=None, lang=None, opts=None):
+def find_moments(video, tr, duration, mode, count, minlen, maxlen, log, extra=None, T=None, energy=None, brief=None, project=None, lang=None, opts=None, sig=None):
+    sig = sig or {}
     opts = opts or {}
     if energy is None:
         T and T.set("Loudness map", None, "Measuring volume second by second")
@@ -309,7 +331,10 @@ def find_moments(video, tr, duration, mode, count, minlen, maxlen, log, extra=No
         for ex in (extra or []):
             seg_ex = ex[int(s): int(e) + 1]
             if len(seg_ex): ext = max(ext, float(seg_ex.max()))
+        def _mx(a): seg_a = a[int(s): int(e) + 1] if a is not None else []; return float(np.max(seg_a)) if len(seg_a) else 0.0
+        def _mn(a): seg_a = a[int(s): int(e) + 1] if a is not None else []; return float(np.mean(seg_a)) if len(seg_a) else 0.0
         cands.append({"s": max(0, s - 0.15), "e": min(duration, e + 0.35), "text": text, "ext": ext, "len": e - s,
+                      "snd": _mx(sig.get("sound")), "mot": _mn(sig.get("motion")),
                       "peak": float(zz.max()), "mean": float(zz.mean()),
                       "kw": min(1.0, len(HYPE.findall(text)) / 3),
                       "wps": len(text.split()) / (e - s),
@@ -339,6 +364,11 @@ def find_moments(video, tr, duration, mode, count, minlen, maxlen, log, extra=No
                 for n, c in enumerate(cands): c["heur"] = min(100, c["heur"] + 30 * sem_g[n]) - 35 * avoid[n]
         except Exception as e:
             log(f"Meaning scoring skipped: {type(e).__name__}"); sem_i = np.zeros(len(cands)); sem_g = np.zeros(len(cands))
+    for key, col in (("snd", "snd_weight"), ("mot", "mot_weight")):       # sound events and picture motion, when the signal is available
+        ww = float(opts.get(col, settings.get()["features"].get(col, 0.0)))
+        if ww > 0 and any(c[key] for c in cands):
+            pc = _pct([c[key] for c in cands])
+            for n, c in enumerate(cands): c["heur"] = (1 - ww) * c["heur"] + ww * 100 * pc[n]
     has_brief = bool(brief.get("ideas") or brief.get("avoid") or brief.get("prompt"))
     for c in cands: c["_bs"] = c["_po"] = 0.0
     if has_brief:
@@ -350,7 +380,8 @@ def find_moments(video, tr, duration, mode, count, minlen, maxlen, log, extra=No
     rngl = max(1.0, maxlen - minlen)
     for n, c in enumerate(cands):                      # the numbers the learner works with (all 0..1)
         c["feat"] = [round(float(v), 3) for v in (cols[0][n], cols[1][n], cols[2][n], cols[3][n], hooks[n], min(1, c["_bs"]),
-                                                   min(1, c["_po"] * 3), min(1, max(0, (c["len"] - minlen) / rngl)), min(1, max(0, c["ext"]) / 3), round(float(sem_i[n]), 3), round(float(sem_g[n]), 3))]
+                                                   min(1, c["_po"] * 3), min(1, max(0, (c["len"] - minlen) / rngl)), min(1, max(0, c["ext"]) / 3), round(float(sem_i[n]), 3), round(float(sem_g[n]), 3),
+                                                   round(min(1.0, c["snd"]), 3), round(min(1.0, c["mot"] * 6), 3))]
     for n, c in enumerate(cands): c["_si"] = float(sem_i[n])
     _LAST[:] = cands                                    # kept so the benchmark can study every candidate
     lm = learn.apply(cands, project)
@@ -363,6 +394,15 @@ def find_moments(video, tr, duration, mode, count, minlen, maxlen, log, extra=No
             keep.append(c)
         if len(keep) >= min(24, max(count * 3, count)):
             break
+    if opts.get("snap", settings.get()["features"].get("snap_sentences", True)) and tr.get("words"):
+        W = tr["words"]; has_punct = sum(1 for w in W if _END.search(w["w"].strip())) > 0.01 * len(W)
+        bnd = _boundaries(W, []) if has_punct else _boundaries(W, tr["segments"]); moved = 0
+        for c in keep:
+            ns, ne, ch = snap_clip(c["s"] + 0.15, c["e"] - 0.35, tr["words"], tr["segments"], minlen, maxlen, duration, bnd)
+            if ch:
+                moved += 1; c["s"], c["e"] = max(0, ns - 0.15), min(duration, ne + 0.35)
+                c["text"] = " ".join(w["w"] for w in tr["words"] if ns - 0.01 <= w["s"] < ne).strip() or c["text"]
+        if moved: log(f"Tidied the start and end of {moved} clips so they begin and finish cleanly")
     T and T.done("Score moments", f"{len(cands)} candidates")
     if T and any(x["name"] == "AI rating" for x in T.subs): T.set("AI rating", None, "Waiting for the model")
     rated = _llm_rate(keep, mode, log, brief)
@@ -389,6 +429,63 @@ def find_moments(video, tr, duration, mode, count, minlen, maxlen, log, extra=No
                     "lang": lang or "", "mode": mode, "approved": True, "status": "pending"})
     T and T.done("Pick best", f"{len(out)} moments")
     return out
+
+_END = re.compile(r"[.!?؟…。]['\")\]]*$")
+_FILLER = {"um", "uh", "uhh", "umm", "erm", "er", "ehm", "hmm", "mm", "mmm", "ah", "eh", "اه", "امم", "ايه"}
+
+def _boundaries(words, segs):
+    """Times where a sentence or thought ends (end punctuation, a real pause, or the end of a speech segment) and where the next begins."""
+    ends = {round(sg["e"], 2) for sg in segs}
+    for i, w in enumerate(words):
+        nxt = words[i + 1]["s"] if i + 1 < len(words) else None
+        if _END.search(w["w"].strip()) or (nxt is not None and nxt - w["e"] >= 0.6): ends.add(round(w["e"], 2))
+    return sorted(ends)
+
+def snap_clip(s, e, words, segs, minlen, maxlen, duration, bounds=None):
+    """Move a clip so it starts at the beginning of a thought (no filler, no half sentence) and ends when a sentence is finished.
+    Only moves a little (start up to 3 s, end up to 4 s) and keeps the length allowed. Returns (start, end, changed)."""
+    if not words: return s, e, False
+    bounds = bounds if bounds is not None else _boundaries(words, segs)
+    import bisect
+    # start: the word that follows the closest finished sentence before (or just after) the current start
+    starts = [0.0] + [b for b in bounds]
+    cand = [b for b in starts if s - 3.0 <= b <= s + 2.0]
+    ws = None
+    if cand:
+        b0 = min(cand, key=lambda b: abs(b - s))
+        nxt = [w for w in words if w["s"] >= b0 - 0.05]
+        ws = nxt[0]["s"] if nxt else None
+    else:
+        near = [w for w in words if s - 0.4 <= w["s"] <= s + 1.5]
+        ws = near[0]["s"] if near else None
+    ns = ws if ws is not None else s
+    for w in words:                                   # skip filler words at the very start
+        if w["s"] >= ns - 0.01:
+            if w["w"].strip(" ,.!?؟…").lower() in _FILLER: ns = w["e"]
+            else: break
+    if ns >= e - minlen * 0.6: ns = s
+    # end: the closest finished sentence after the current end (preferred), else just before it
+    lo, hi = max(ns + minlen * 0.8, e - 3.0), min(ns + maxlen + 3.0, e + 4.0, duration)
+    ok = [b for b in bounds if lo <= b <= hi]
+    ne = min(ok, key=lambda b: (abs(b - e) + (0 if b >= e else 1.0))) if ok else e
+    ne = min(ne, duration)
+    return ns, ne, (abs(ns - s) > 0.05 or abs(ne - e) > 0.05)
+
+def clean_edges(clips, words, segs=()):
+    """Share of clips that start where a thought begins and end where a sentence finishes. Strict: end punctuation or a
+    real pause only (speech-segment edges do not count). Clip times include the small padding, which is removed here."""
+    import bisect
+    bnd = _boundaries(words, [])                                   # ends of sentences or thoughts
+    begin = sorted({words[0]["s"]} | {words[j + 1]["s"] for j, w in enumerate(words[:-1]) if any(abs(w["e"] - b) < 0.02 for b in bnd[bisect.bisect_left(bnd, w["e"] - 0.03): bisect.bisect_left(bnd, w["e"] + 0.03) + 1])})
+    def near(arr, t, tol):
+        i = bisect.bisect_left(arr, t); return any(abs(arr[j] - t) <= tol for j in (i - 1, i) if 0 <= j < len(arr))
+    n = max(1, len(clips)); st = en = 0
+    for s, e in clips:
+        s0, e0 = s + 0.15, e - 0.35
+        w0 = next((w for w in words if w["s"] >= s0 - 0.05), None)
+        st += near(begin, s0, 0.15) and not (w0 and w0["w"].strip(" ,.!?").lower() in _FILLER)
+        en += near(bnd, e0, 0.15)
+    return st / n, en / n
 
 def _title(c):
     t = c["text"].strip()

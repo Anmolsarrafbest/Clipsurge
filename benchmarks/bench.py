@@ -81,7 +81,11 @@ def run_variant(case, variant, rs):
         return out
     name, _, w = variant.partition("@")          # "semantic@0.6" = meaning scoring at 60% weight
     opts = {"semantic": name == "semantic", **({"sem_weight": float(w)} if w else {})}
-    ms = analyze.find_moments(None, tr, dur, case["mode"], COUNT, MINLEN, MAXLEN, lambda *_: None, energy=en, opts=opts)
+    if name == "nosnap": opts = {"semantic": False, "snap": False}
+    if name == "snap": opts = {"semantic": False, "snap": True}
+    if name in ("snd", "mot", "both"):                      # "snd@0.3" = sound events at 30% weight
+        ww = float(w or 0.3); opts = {"semantic": False, "snap": False, **({"snd_weight": ww} if name in ("snd", "both") else {}), **({"mot_weight": ww} if name in ("mot", "both") else {})}
+    ms = analyze.find_moments(None, tr, dur, case["mode"], COUNT, MINLEN, MAXLEN, lambda *_: None, energy=en, opts=opts, sig=sig_of(case))
     return [(m["start"], m["end"]) for m in ms]
 
 def spearman(a, b):
@@ -89,13 +93,27 @@ def spearman(a, b):
     if a.std() == 0 or b.std() == 0: return 0.0
     return float(np.corrcoef(a.argsort().argsort(), b.argsort().argsort())[0, 1])
 
+def sig_of(case, with_motion=True):
+    """Sound events (and picture motion) for a benchmark video, cached."""
+    from clipsurge import senses
+    d = ROOT / "data/jobs" / case["job"]; CACHE.mkdir(parents=True, exist_ok=True); f = CACHE / f"sig_{case['vid']}.npz"
+    if f.exists(): z = np.load(f); out = {k: z[k] for k in z.files}
+    else:
+        n = len(energy_of(case)); ev = senses.sounds(d / "audio.wav", n); out = {"sound": np.max([ev[k] for k in ev], axis=0), **{"s_" + k: v for k, v in ev.items()}}
+        np.savez(f, **out)
+    mf = CACHE / f"motion_{case['vid']}.npy"
+    if with_motion:
+        if not mf.exists(): np.save(mf, senses.motion(d / "source.mp4", len(energy_of(case)))[0])
+        out["motion"] = np.load(mf)
+    return out
+
 def signals(cases):
     """How well does each signal, on its own, predict where people replay? Rank correlation over EVERY candidate moment.
     'raw' compares with the whole video. 'local' removes the opening-minutes bias: is this moment above its own surroundings?"""
-    names = ["peak", "mean", "kw", "wps", "hook", "_si", "heur", "pos"]; R = {k: {n: [] for n in names} for k in ("raw", "local")}
+    names = ["peak", "mean", "kw", "wps", "hook", "_si", "snd", "mot", "heur", "pos"]; R = {k: {n: [] for n in names} for k in ("raw", "local")}
     for c in cases:
         d = ROOT / "data/jobs" / c["job"]; tr = analyze.load_transcript(d / "transcript.json"); en = energy_of(c); sec = heat_curve(c["vid"], len(en))
-        analyze.find_moments(None, tr, len(en), c["mode"], COUNT, MINLEN, MAXLEN, lambda *_: None, energy=en, opts={"semantic": True, "sem_weight": 0.0})
+        analyze.find_moments(None, tr, len(en), c["mode"], COUNT, MINLEN, MAXLEN, lambda *_: None, energy=en, opts={"semantic": True, "sem_weight": 0.0}, sig=sig_of(c))
         cs = list(analyze._LAST); skip = int(len(sec) * 0.03); yr, yl, keep = [], [], []
         nb = max(120, int(len(sec) * 0.08))
         for i, m in enumerate(cs):
@@ -111,12 +129,25 @@ def signals(cases):
         a, b = np.array(R["raw"][n]), np.array(R["local"][n]); se = lambda r: r.std(ddof=1) / np.sqrt(len(r))
         print(f"{n:<10}{a.mean():>10.3f}{se(a):>7.3f}{b.mean():>12.3f}{se(b):>7.3f}   local positive in {int((b > 0).sum())} of {len(b)}")
 
+def edges(cases):
+    """Do the picked clips start and end at natural points? (before vs after tidying)"""
+    print(f"{'video':<34}{'start ok':>16}{'end ok':>16}   (share of clips; without -> with tidying)")
+    tot = {"nosnap": [], "snap": []}
+    for c in cases:
+        tr = analyze.load_transcript(ROOT / "data/jobs" / c["job"] / "transcript.json"); row = []
+        for v in ("nosnap", "snap"):
+            pk = run_variant(c, v, None); r = analyze.clean_edges(pk, tr["words"], tr["segments"]); tot[v].append(r); row.append(r)
+        print(f"{c['title'][:33]:<34}{row[0][0]:>7.0%} ->{row[1][0]:>4.0%}{row[0][1]:>8.0%} ->{row[1][1]:>4.0%}")
+    a, b = np.array(tot["nosnap"]).mean(0), np.array(tot["snap"]).mean(0)
+    print(f"{'AVERAGE':<34}{a[0]:>7.0%} ->{b[0]:>4.0%}{a[1]:>8.0%} ->{b[1]:>4.0%}")
+
 def main():
     ap = argparse.ArgumentParser(); ap.add_argument("--fetch", action="store_true"); ap.add_argument("--variants", default="random,loudest,base,semantic")
-    ap.add_argument("--signals", action="store_true"); ap.add_argument("--out", default=""); a = ap.parse_args()
+    ap.add_argument("--signals", action="store_true"); ap.add_argument("--edges", action="store_true"); ap.add_argument("--out", default=""); a = ap.parse_args()
     if a.fetch: fetch(); return
     cases = json.loads(CASES.read_text("utf-8"))
     if a.signals: signals(cases); return
+    if a.edges: edges(cases); return
     vs = a.variants.split(","); res = {v: [] for v in vs}
     print(f"{'video':<34}{'lang':<5}{'min':>4}  " + "  ".join(f"{v[:9]:>9}" for v in vs) + "   (replay percentile, 0.50 = chance)")
     for c in cases:

@@ -16,7 +16,7 @@ async function renderLearning(){
    <div class="mu small">${st.labeled>=st.needed?(st.active?`Active: ranking uses ${st.source==="you+community"?"your choices tuned from the community model":st.source==="you"?"your choices":"the community model"} at ${Math.round((st.alpha||0)*100)}% weight${st.auc?` · estimated accuracy ${Math.round(st.auc*100)}%`:""}.`:"Needs both liked and disliked clips to start."):`Rate or edit ${st.needed-st.labeled} more clip${st.needed-st.labeled==1?"":"s"} and it starts learning from you.`}${!st.labeled&&st.community?" Until then the community model is used.":""}</div></div>
    ${(()=>{const r=st.results;if(!r||r.error)return"";const q=r.pick_quality||{};
    const line=r.off?"Turned off in YouTube settings (Learn from my results).":r.readable>=r.needed?`${r.used} of your posted clips are used as real examples of what worked and what did not.`:`Needs ${r.needed} posted clips with a few days of views. You have ${r.readable} ready${r.too_new?`, ${r.too_new} too new`:""}${r.private?`, ${r.private} private or unreadable`:""}.`;
-   return `<div class="lbox" style="margin-top:12px"><b class="small">Learning from your real results</b><br>${line}<br>${r.verdict?esc(r.verdict)+` (match ${r.rho}).<br>`:""}${q.recent!=null?`Clips you liked: ${Math.round(q.earlier*100)}% earlier, ${Math.round(q.recent*100)}% most recent.`:q.n?`So far you liked ${Math.round((q.overall||0)*100)}% of the ${q.n} clips you rated.`:""}</div>`})()}
+   return `<div class="lbox" style="margin-top:12px"><b class="small">Learning from your real results</b><br>${line}<br>${r.verdict?esc(r.verdict)+` (match ${r.rho}).<br>`:""}${(r.by_rank||[]).some(b=>b.n>=3)?`Liked by rank: ${r.by_rank.filter(b=>b.n).map(b=>`${b.band} ${Math.round(b.liked*100)}% (${b.n})`).join(", ")}.<br>`:""}${q.recent!=null?`Clips you liked: ${Math.round(q.earlier*100)}% earlier, ${Math.round(q.recent*100)}% most recent.`:q.n?`So far you liked ${Math.round((q.overall||0)*100)}% of the ${q.n} clips you rated.`:""}</div>`})()}
  ${st.weights?`<div class="lweights"><div class="mu small" style="margin:12px 0 6px">What it has learned about your taste</div>${st.weights.slice().sort((a,b)=>Math.abs(b.w)-Math.abs(a.w)).map(w=>`<div class="lw"><span>${esc(w.label)}</span><div class="lwbar"><i class="${w.w<0?"neg":"pos"}" style="width:${Math.round(Math.abs(w.w)/wmax*50)}%;${w.w<0?"right:50%":"left:50%"}"></i></div><span class="mono small mu">${w.w>0?"+":""}${w.w}</span></div>`).join("")}</div>`:""}
   <div class="row" style="justify-content:flex-start;gap:18px;flex-wrap:wrap;margin-top:14px">
    <label class="chk"><input type="checkbox" id="lnOn" ${cfg.enabled?"checked":""}><span>Learn from my choices</span></label>
@@ -62,3 +62,22 @@ function paintWhy(el,c){
  const pos=((c.why&&c.why.items)||[]).filter(i=>i[1]>0).map(i=>i[0]);
  const t=pos.length?`${c.why.source==="community"?"Community taste":"Your taste"}: ${pos.slice(0,2).join(", ")}`:"";
  if(w.dataset.h!==t){w.dataset.h=t;w.textContent=t}}
+
+/* Quick review: step through the clips of a video with one key each. Every answer teaches Clipsurge your taste. */
+async function reviewClips(jid){
+ let j;try{j=await jget("/api/jobs/"+jid)}catch(e){toast("Could not load clips","err");return}
+ const list=(j.clips||[]).filter(c=>c.status==="done"&&c.file);
+ if(!list.length){toast("No finished clips to review yet","err");return}
+ const order=[...list.filter(c=>!c.vote),...list.filter(c=>c.vote)];let i=0,voted=0;
+ const m=modal(`<h3>Quick review</h3><div class="rv"><div class="rvv"><video controls autoplay loop playsinline></video></div><div class="rvi"><div class="mu small" data-n></div><b data-t></b><div class="mu small" data-w></div>
+  <div class="row" style="gap:10px;margin-top:14px;flex-wrap:wrap"><button class="g" data-d title="Left arrow">${withIco("thumbdown","Not good",15)}</button><button class="g" data-s title="Space">Skip</button><button data-u title="Right arrow">${withIco("thumbup","Good clip",15)}</button></div>
+  <p class="mu small" style="margin-top:12px">Keys: right arrow = good, left arrow = not good, space = skip. Each answer helps Clipsurge pick better next time.</p></div></div><div class="mfoot"><button class="g" data-x>Done</button></div>`);
+ const q=x=>m.box.querySelector(x);const v=q("video");
+ const show=()=>{if(i>=order.length){q(".rv").innerHTML=`<div style="padding:30px 10px"><b>All done.</b><p class="mu">You rated ${voted} clip${voted==1?"":"s"}. Thank you.</p></div>`;q("[data-x]").textContent="Close";cleanup();return}
+  const c=order[i];v.src=`/files/${jid}/${c.file}?v=${c.rev||0}`;q("[data-n]").textContent=`Clip ${i+1} of ${order.length} · score ${c.score??"-"}`;q("[data-t]").textContent=c.title||"";
+  const w=((c.why&&c.why.items)||[]).filter(t=>t[1]>0).map(t=>t[0]).slice(0,2);q("[data-w]").textContent=w.length?"Why it was picked: "+w.join(", "):""};
+ const answer=async d=>{if(i>=order.length)return;if(d){const c=order[i];const r=await post(`/api/jobs/${jid}/clips/${c.id}/vote`,{v:d});if(r.ok){voted++;const el=document.getElementById("clip"+c.id);if(el){el.dataset.vote=d;paintVote(el,d)}}}i++;show()};
+ const key=e=>{if(e.key==="ArrowRight"){e.preventDefault();answer(1)}else if(e.key==="ArrowLeft"){e.preventDefault();answer(-1)}else if(e.key===" "&&e.target.tagName!=="BUTTON"){e.preventDefault();answer(0)}};
+ const cleanup=()=>document.removeEventListener("keydown",key);document.addEventListener("keydown",key);
+ q("[data-u]").onclick=()=>answer(1);q("[data-d]").onclick=()=>answer(-1);q("[data-s]").onclick=()=>answer(0);
+ q("[data-x]").onclick=()=>{cleanup();m.close()};show()}

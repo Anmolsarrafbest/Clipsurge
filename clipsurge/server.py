@@ -127,7 +127,9 @@ def api_del_local(r: RunIn): models.delete_gguf(r.path); return {"ok": True}
 def status():
     p = llm.provider("rating")
     busy = sum(1 for j in jobs.list_jobs() if j["state"] in ("running", "queued"))
-    return {"llm": llm.model_id("rating"), "provider": p["name"] if p else None, "busy": busy}
+    ms = models.local_status(); up = [u for u in transfers.list_uploads() if u.get("state") in ("queued", "running", "uploading")]
+    return {"llm": llm.model_id("rating"), "provider": p["name"] if p else None, "busy": busy,
+            "local_model": (Path(ms["file"]).stem if ms["running"] and ms["file"] else None), "uploads": len(up)}
 
 @app.get("/api/update")
 def update_check(force: bool = False):
@@ -147,6 +149,8 @@ def update_apply():
 def restart_service():
     """Starts a fresh server after this one exits. Jobs in progress become 'interrupted' (Resume)."""
     import os, subprocess, sys
+    try: models.stash_for_restart()
+    except Exception: pass
     subprocess.Popen([sys.executable, "-m", "clipsurge.relaunch"], cwd=str(ROOT), close_fds=True,
                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                      creationflags=0x08000000 | 0x00000200)      # CREATE_NO_WINDOW | NEW_PROCESS_GROUP
@@ -856,4 +860,8 @@ app.mount("/", _Fresh(directory=WEB, html=True), name="web")
 if __name__ == "__main__":
     import uvicorn
     import os
+    try: models.resume_after_restart()
+    except Exception: pass
+    try: insights.start_background()
+    except Exception: pass
     uvicorn.run(app, host="127.0.0.1", port=int(os.environ.get("CLIPSURGE_PORT") or 8420))

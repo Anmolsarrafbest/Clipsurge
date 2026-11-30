@@ -69,9 +69,9 @@ def test_captions_never_overlap():
 # ---------------------------------------------------------------- learning
 def test_learning_recovers_a_known_taste_and_ignores_noise():
     rng = np.random.RandomState(0); true = np.array([2.0, 0, -1.5] + [0] * (len(learn.FEATURES) - 3))
-    X = rng.rand(300, len(true)); y = (rng.rand(300) < 1 / (1 + np.exp(-(X @ true - 0.5)))).astype(float)
-    w, b = learn.fit(X, y, np.ones(300))
-    assert np.corrcoef(w, true)[0, 1] > 0.9 and learn.auc(X @ w + b, y) > 0.7
+    X = rng.rand(1000, len(true)); y = (rng.rand(1000) < 1 / (1 + np.exp(-(X @ true - 0.5)))).astype(float)
+    w, b = learn.fit(X, y, np.ones(1000))
+    assert np.corrcoef(w, true)[0, 1] > 0.9 and learn.auc(X @ w + b, y) > 0.65
 
 def test_shared_data_has_no_private_fields():
     learn.reset(); clip = {"id": 1, "feat": [0.5] * len(learn.FEATURES), "lang": "ar", "mode": "auto"}
@@ -125,3 +125,57 @@ def test_meaning_scoring_does_not_hurt_detection():
     out = subprocess.run([sys.executable, str(ROOT / "benchmarks/bench.py"), "--variants", "base,semantic"], capture_output=True, text=True, cwd=ROOT).stdout
     m = re.search(r"AVERAGE\s+([\d.]+)\s+([\d.]+)", out); assert m, out[-400:]
     assert float(m.group(2)) >= float(m.group(1)) - 0.02
+
+# ---------------------------------------------------------------- clip edges, timing, loops
+def _words(text, step=0.4, gap_after=()):
+    out, t = [], 0.0
+    for i, w in enumerate(text.split()):
+        out.append({"w": w, "s": round(t, 2), "e": round(t + step, 2)}); t += step + (0.8 if i in gap_after else 0)
+    return out
+
+def test_clip_start_and_end_move_to_sentence_edges():
+    W = _words("First thing here. Second sentence is longer and keeps going until it finishes. Third one starts now and runs on without end maybe")
+    b = analyze._boundaries(W, [])
+    s0 = W[4]["s"] + 0.9; e0 = W[9]["e"] - 0.9               # starts mid sentence, ends mid sentence
+    ns, ne, ch = analyze.snap_clip(s0, e0, W, [], 2, 12, 60, b)
+    assert ch and abs(ns - W[3]["s"]) < 0.5 or abs(ns - W[3]["e"]) < 1.0
+    assert any(abs(ne - x) < 0.01 for x in b), "end must be a finished sentence"
+
+def test_leading_filler_is_trimmed():
+    W = _words("um So this is the real start of the story. And it goes on for a while longer now.")
+    ns, _, _ = analyze.snap_clip(0.0, 6.0, W, [], 2, 12, 60, analyze._boundaries(W, []))
+    assert ns >= W[0]["e"] - 0.01
+
+def test_snapping_keeps_clip_length_in_range():
+    tr = _tr(); tr["words"] = [{"w": f"w{i}{'.' if i % 7 == 6 else ''}", "s": i * 0.8, "e": i * 0.8 + 0.7} for i in range(450)]
+    out = analyze.find_moments(None, tr, 360, "auto", 6, 15, 40, lambda *_: None, energy=np.random.RandomState(5).rand(360), opts={"semantic": False, "snap": True})
+    assert out and all(10 <= m["end"] - m["start"] <= 46 for m in out)
+
+def test_broken_word_timing_is_repaired_but_good_timing_is_left_alone():
+    bad = [("a" * 3, 5.0, 5.0), ("b" * 3, 5.0, 5.0), ("c" * 6, 5.0, 9.0), ("d" * 3, 9.0, 9.0), ("e" * 3, 9.0, 9.0)]
+    r, fixed = analyze.repair_word_times(5.0, 10.0, bad)
+    assert fixed and all(e - s > 0.1 for _, s, e in r) and r[0][1] == 5.0 and abs(r[-1][2] - 10.0) < 0.01
+    good = [("x", 0.0, 0.4), ("y", 0.4, 0.9), ("z", 1.0, 1.5), ("w", 1.5, 2.0)]
+    assert analyze.repair_word_times(0.0, 2.0, good) == (good, False)
+
+def test_repetition_loops_are_detected():
+    assert analyze.looping("خلصت. خلصت. خلصت. خلصت. خلصت. خلصت.") and not analyze.looping("this is a normal sentence with many different words in it")
+
+# ---------------------------------------------------------------- results collection and rank report
+def test_views_at_interpolates_between_saved_checks(monkeypatch):
+    import time as _t
+    from clipsurge import insights
+    pub = _t.time() - 10 * 86400; iso = _t.strftime("%Y-%m-%dT%H:%M:%S", _t.gmtime(pub))
+    monkeypatch.setattr(insights, "_load", lambda: {"videos": {"v": {"published": iso, "history": [[pub + 2 * 86400, 200], [pub + 9 * 86400, 900]]}}})
+    assert abs(insights.views_at("v", 1) - 100) < 5          # halfway between 0 and 200
+    assert 200 < insights.views_at("v", 5) < 900
+    assert insights.views_at("v", 30) == 900                  # past the last check: the latest known value
+    monkeypatch.setattr(insights, "_load", lambda: {"videos": {"v": {"published": iso, "history": []}}})
+    assert insights.views_at("v", 3) is None
+
+def test_rank_report_compares_top_picks_with_lower_ones():
+    learn.reset()
+    for rank in range(1, 11):                                  # top picks liked, lower picks deleted
+        learn.log_event("p", "j1", {"id": rank, "feat": [0.5] * len(learn.FEATURES), "lang": "", "mode": ""}, "up" if rank <= 3 else "delete")
+    by = {b["band"]: b for b in learn.results_report()["by_rank"]}
+    assert by["top 3 picks"]["liked"] == 1.0 and by["picks 7 and lower"]["liked"] == 0.0

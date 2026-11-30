@@ -596,3 +596,6 @@ ol.guide{margin:10px 0;padding-left:20px;display:grid;gap:7px}ol.guide code{padd
 .lwbar i{position:absolute;top:0;bottom:0;border-radius:2px}.lwbar i.pos{background:var(--lime)}.lwbar i.neg{background:var(--org)}
 .lbox{border:1px solid var(--ln);border-left:2px solid var(--lime);background:var(--s2);padding:12px 14px;border-radius:3px;line-height:1.7;font-size:13px;color:var(--mu)}
 .lbox b{color:var(--tx)}
+
+.rv{display:grid;grid-template-columns:240px 1fr;gap:18px;align-items:start}.rvv video{width:100%;aspect-ratio:9/16;background:#000;border-radius:4px;object-fit:cover}
+@media(max-width:560px){.rv{grid-template-columns:1fr}}

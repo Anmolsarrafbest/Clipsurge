@@ -25,7 +25,7 @@ async function restartServices(){
  const est=+(localStorage.getItem("ct_restart_ms")||9000);
  const m=modal(`<h3>Restart Clipsurge</h3><div data-body>
    <p class="mu">${busy?`<b class="lime">${busy}</b> video${busy>1?"s are":" is"} being processed. ${busy>1?"They":"It"} will pause and can be resumed afterwards. Finished work (downloads, transcripts, clips) is kept.`:"Nothing is being processed right now."}</p>
-   <p class="mu small">Usually takes about ${Math.round(est/1000)} seconds. The page reloads when the service is back.</p></div>
+   ${st.local_model?`<p class="mu small">The AI model <b>${esc(st.local_model)}</b> will stop and start again by itself after the restart.</p>`:""}${st.uploads?`<p class="mu small"><b class="lime">${st.uploads}</b> upload${st.uploads>1?"s are":" is"} in progress and will stop. Upload again afterwards.</p>`:""}<p class="mu small">Usually takes about ${Math.round(est/1000)} seconds. The page reloads when the service is back.</p></div>
   <div class="mfoot" data-foot><button class="g" data-x>Cancel</button><button data-go>${withIco("power","Restart now")}</button></div>`);
  const q=s=>m.box.querySelector(s);q("[data-x]").onclick=()=>m.close();
  q("[data-go]").onclick=async()=>{
@@ -298,7 +298,7 @@ async function videoView(pid,jid,focusClip){
  view="video";let P;try{P=await jget("/api/projects/"+pid)}catch(e){nav("/projects");return}
  app().innerHTML=`<nav class="crumbs2"><a href="#/projects">Projects</a><span>/</span><a href="#/p/${pid}">${esc(P.name)}</a><span>/</span><b id="vt">Video</b></nav>
  <div class="layout"><div class="card"><b>Pipeline</b><div id="pipe"></div><div class="mu" id="info" style="margin-top:10px"></div></div>
- <div><div class="card"><div class="row sp"><div><b id="jt"></b> <span id="jchips"></span></div><div class="row"><button class="g sm" id="refind">Re-find with current goals</button></div></div>
+ <div><div class="card"><div class="row sp"><div><b id="jt"></b> <span id="jchips"></span></div><div class="row"><button class="g sm" id="review" title="Rate the clips quickly with the arrow keys">Quick review</button><button class="g sm" id="refind">Re-find with current goals</button></div></div>
   <div id="goals" class="ideas"></div><div id="wcask"></div><div class="err" id="jerr"></div><div class="log" id="jlog"></div>
   <div style="margin-top:8px" class="row" ><button id="rbtn" class="hide" onclick="renderPending()">Render pending clips</button><button class="g sm" onclick="rerenderAll()">Re-render all clips</button><button class="g sm" id="wcbtn">${withIco("search","Choose webcam",13)}</button><button class="g sm" id="narbtn">${withIco("sliders","Narration for this video",13)}</button></div></div>
  <div class="card" id="vset"></div>
@@ -308,7 +308,7 @@ async function videoView(pid,jid,focusClip){
  window.cur=jid;window.curP=pid;window.focusClip=focusClip;
  $("narbtn").onclick=()=>narrationModal(jid);
  $("wcbtn").onclick=()=>webcamPicker(jid,()=>webcamChosen(jid));
- $("refind").onclick=async()=>{if(await confirmBox("Re-find moments","Pick moments again with the project's current goals? Edits on the old clips are replaced.","Re-find")){await api(`/api/jobs/${jid}/refind`,{method:"POST"});poll1()}};
+ $("review").onclick=()=>reviewClips(cur);$("refind").onclick=async()=>{if(await confirmBox("Re-find moments","Pick moments again with the project's current goals? Edits on the old clips are replaced.","Re-find")){await api(`/api/jobs/${jid}/refind`,{method:"POST"});poll1()}};
  vsetInit(pid,jid);vplayInit(jid);poll1()}
 async function narrationModal(jid){
  const [j,gs]=await Promise.all([jget("/api/jobs/"+jid),jget("/api/settings")]);

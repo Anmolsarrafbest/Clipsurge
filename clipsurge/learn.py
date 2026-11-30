@@ -11,11 +11,11 @@ import numpy as np
 from .config import DATA
 from . import settings
 
-FEATURES = ["loud_peak", "loud_mean", "hype_words", "speech_pace", "hook", "goal_tags", "goal_text", "length", "chat_ocr", "sem_interest", "sem_goal"]
+FEATURES = ["loud_peak", "loud_mean", "hype_words", "speech_pace", "hook", "goal_tags", "goal_text", "length", "chat_ocr", "sem_interest", "sem_goal", "sound_event", "motion"]
 PRETTY = {"loud_peak": "loud peaks", "loud_mean": "overall loudness", "hype_words": "excited words", "speech_pace": "fast talking",
           "hook": "a strong opening", "goal_tags": "matching your tags", "goal_text": "matching your description",
-          "length": "longer clips", "chat_ocr": "chat or on-screen action", "sem_interest": "what it is about", "sem_goal": "meaning close to your goals"}
-SCHEMA = 2
+          "length": "longer clips", "chat_ocr": "chat or on-screen action", "sem_interest": "what it is about", "sem_goal": "meaning close to your goals", "sound_event": "laughter, cheering or shouting", "motion": "a lot happening on screen"}
+SCHEMA = 3
 DIR = Path(os.environ.get("CLIPSURGE_LEARN_DIR") or (DATA / "learning")); DIR.mkdir(parents=True, exist_ok=True)
 EVENTS, COMM, SHARED, TOKEN = DIR / "events.jsonl", DIR / "community_model.json", DIR / "shared.json", DIR / "token.txt"
 _lock = threading.Lock()
@@ -92,9 +92,13 @@ def outcomes():
         clip = next((c for c in (job or {}).get("clips", []) if str(c["id"]) == str(cid)), None)
         if not clip or not _pad(clip.get("feat")): out["stats"]["no_numbers"] += 1; continue
         views = max(0, int(st.get("views") or 0)); likes = max(0, int(st.get("likes") or 0))
+        fixed = None
+        try: fixed = insights.views_at(v, min(age, 7.0))            # the same first-week yardstick for every clip
+        except Exception: pass
+        if fixed is not None: views = int(round(fixed))
         rows.append({"jid": jid, "cid": cid, "project": (job or {}).get("project", "inbox"), "feat": _pad(clip["feat"]), "score": clip.get("score"),
                      "lang": clip.get("lang", ""), "mode": clip.get("mode", ""), "views": views, "likes": likes, "age": round(age, 1),
-                     "rate": np.log1p(views / min(age, 14.0)), "like_rate": (likes / views) if views >= 50 else None})
+                     "rate": np.log1p(views / min(age, 7.0 if fixed is not None else 14.0)), "like_rate": (likes / views) if views >= 50 else None})
     out["stats"]["readable"] = len(rows)
     if len(rows) >= 3:
         pr = _pctl([r["rate"] for r in rows])
@@ -243,6 +247,13 @@ def results_report():
         ys = [y for _, y in items]; q["overall"] = round(float(np.mean(ys)), 2)
         if len(ys) >= 30: q["earlier"], q["recent"] = round(float(np.mean(ys[:-15])), 2), round(float(np.mean(ys[-15:])), 2)
     rep_["pick_quality"] = q
+    bands = {"top 3 picks": [0, 0], "picks 4 to 6": [0, 0], "picks 7 and lower": [0, 0]}      # clip id = rank at the time it was found
+    for (jid, cid), y in zip(d["keys"], d["y"]):
+        try: r = int(cid)
+        except Exception: continue
+        k = "top 3 picks" if r <= 3 else "picks 4 to 6" if r <= 6 else "picks 7 and lower"
+        bands[k][0] += 1; bands[k][1] += int(y)
+    rep_["by_rank"] = [{"band": k, "n": n, "liked": round(l / n, 2) if n else None} for k, (n, l) in bands.items()]
     return rep_
 
 def status(project=None):

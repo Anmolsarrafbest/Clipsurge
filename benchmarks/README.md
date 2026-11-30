@@ -9,6 +9,7 @@ Run from `F:\Cliptastic`:
 | Which signals predict replays | `.venv\Scripts\python.exe benchmarks\bench.py --signals` | 5 min |
 | Can a model learn it (held-out) | `.venv\Scripts\python.exe benchmarks\explore.py` | 10 min |
 | Arabic word error rate | `.venv\Scripts\python.exe benchmarks\arabic_wer.py` | 30+ min, downloads about 12 GB |
+| Do clips start and end cleanly | `.venv\Scripts\python.exe benchmarksench.py --edges` | 3 min |
 | Goal matching on your videos | `.venv\Scripts\python.exe benchmarks\goal_demo.py` | 1 min |
 
 Set `CLIPSURGE_SLOW=1` to include the detection guard inside pytest.
@@ -50,4 +51,23 @@ it does something old word matching cannot (an English goal now finds moments in
 
 The clips come from the same collection oddadmix trained on (a different split), so its lead is probably larger here than on your own videos.
 On a 2.5 minute piece of your real video it read some parts more cleanly than large-v3 (large-v3 printed stray words such as "moeten"),
-but it returned long blocks, about 15% of words had zero-length timing, and the last part differed from large-v3. Offered as an optional model, not the default.
+but it returned longer blocks and the last part differed from large-v3 (I cannot say which is right without a reference).
+Word timing: one run showed 60 of 388 words with zero length, a rerun on the same audio showed 2 of 377. Results on the GPU are not repeatable,
+so do not read one run as a fixed trait. Clipsurge now repairs a phrase's word timing only when that phrase looks broken.
+Offered as an optional model, not the default.
+
+## Clip start and end points
+Strict check (a sentence end or a real pause, filler words not allowed at the start), 7 videos, 10 clips each:
+clean starts 69% -> 91%, clean ends 66% -> 93% after tidying. The Arabic video has no punctuation or pauses in its word times,
+so its row is not reliable. Tidying moves a start up to 3 s and an end up to 4 s and keeps the clip length in range. On by default (`features.snap_sentences`).
+
+## Sound events and picture motion (new signals)
+Laughter, cheering, shouting and bangs come from YAMNet (Apache-2.0, 16 MB, 2 s for 21 minutes of audio). Motion reads the picture at 64x36
+(about 3 minutes per hour of video, so it is off by default).
+Alone, over every candidate: sound events +0.10 ± 0.08 and motion +0.07 ± 0.05 (local measure), positive in 6 of 7 videos each.
+As pick rules on the top-10 measure they did not help: 0.52 to 0.53 against 0.49 for today's scoring and 0.51 for chance.
+So both stay at weight 0. They are recorded as numbers for each clip, so your own learning can use them.
+
+## Honest summary
+Nothing tested so far predicts replay peaks well enough to change the default picks. The clean start/end work is the one
+change with a clear measured gain. The next real gains need your own labels (Quick review, thumbs, views of posted clips).

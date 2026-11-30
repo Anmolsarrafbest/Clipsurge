@@ -94,7 +94,7 @@ SPEECH = [
  ("large-v3-turbo", "deepdml/faster-whisper-large-v3-turbo-ct2", 1.6, (1.8, 3.2), 4, 4, "Near large-v3 accuracy at about 3x the speed."),
  ("large-v2", "Systran/faster-whisper-large-v2", 3.1, (3.0, 5.0), 2, 5, "Often steadier than v3 on noisy Arabic."),
  ("large-v3", "Systran/faster-whisper-large-v3", 3.1, (3.0, 5.0), 2, 5, "Best accuracy. Needed for dialects like Egyptian Arabic."),
- ("arabic-dialects", "SohailElsek/whisper-large-v3-arabic-dialectal-v2-ct2", 3.1, (3.0, 5.0), 2, 5, "Arabic dialects only (experimental). Fewer wrong words on Egyptian tests, but rougher word timing for captions. Third-party copy of oddadmix's model."),
+ ("arabic-dialects", "SohailElsek/whisper-large-v3-arabic-dialectal-v2-ct2", 3.1, (3.0, 5.0), 2, 5, "Arabic dialects only (experimental). Fewer wrong words on Egyptian tests. Third-party copy of oddadmix's model; check a clip before relying on it."),
 ]
 _SP = {s[0]: s for s in SPEECH}
 
@@ -439,6 +439,23 @@ def stop_local():
         try: p.wait(8)
         except Exception: p.kill()
     _proc.update(p=None, file=None, plan=None)
+
+RESTART = DATA / "restart_model.json"
+
+def stash_for_restart():
+    """Called before a restart: remember which local AI model was running, stop it cleanly (frees the GPU)."""
+    try:
+        if local_status()["running"] and _proc["file"]:
+            RESTART.write_text(json.dumps({"path": _proc["file"], "ctx": (_proc["plan"] or {}).get("ctx", 8192)}), "utf-8")
+    finally: stop_local()
+
+def resume_after_restart():
+    """Called on startup: bring back the local AI model that was running before the restart."""
+    if not RESTART.exists(): return
+    try:
+        d = json.loads(RESTART.read_text("utf-8")); RESTART.unlink(missing_ok=True)
+        if Path(d["path"]).exists(): threading.Thread(target=lambda: run_local(d["path"], d.get("ctx", 8192)), daemon=True).start()
+    except Exception: pass
 
 def run_local(path, ctx=8192, ngl=None):
     exe = runtime_exe()
