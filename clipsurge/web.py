@@ -8,7 +8,8 @@ UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.3
 _cache = {}
 
 def _get(url, timeout=10, limit=400000):
-    r = urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=timeout)
+    from . import netssl
+    r = urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=timeout, context=netssl.context())
     return r.read(limit).decode("utf-8", "replace")
 
 def _search_key():
@@ -37,7 +38,7 @@ def search(q, n=5):
     if key:                                                        # a real search API gives far better results than scraping
         try:
             r = urllib.request.urlopen(urllib.request.Request("https://api.search.brave.com/res/v1/web/search?count=" + str(n) + "&q=" + urllib.parse.quote_plus(q),
-                                       headers={"Accept": "application/json", "X-Subscription-Token": key}), timeout=12)
+                                       headers={"Accept": "application/json", "X-Subscription-Token": key}), timeout=12, context=__import__("clipsurge.netssl", fromlist=["x"]).context())
             for x in (json.loads(r.read().decode("utf-8", "replace")).get("web") or {}).get("results", [])[:n]:
                 out.append({"title": _html.unescape(re.sub(r"<.*?>", "", x.get("title", ""))), "url": x.get("url", ""), "snippet": _html.unescape(re.sub(r"<.*?>", "", x.get("description", "")))[:240]})
         except Exception: pass

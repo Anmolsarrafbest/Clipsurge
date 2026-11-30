@@ -15,9 +15,11 @@ _cache = {"t": 0, "v": None}
 _state = {"stage": "idle", "pct": 0, "error": "", "note": ""}
 _lock = threading.Lock()
 
+from . import netssl
+
 def _get(url, timeout=15):
     req = urllib.request.Request(url, headers={"User-Agent": "Clipsurge-updater", "Accept": "application/vnd.github+json"})
-    with urllib.request.urlopen(req, timeout=timeout) as r:
+    with urllib.request.urlopen(req, timeout=timeout, context=netssl.context()) as r:
         return r.read()
 
 def _git(*a):

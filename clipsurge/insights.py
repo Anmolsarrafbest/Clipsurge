@@ -316,7 +316,7 @@ def _fetch_trend(key):
         related = []
         try:
             u = "https://suggestqueries.google.com/complete/search?client=firefox&ds=yt&q=" + urllib.parse.quote(key)
-            related = [x for x in json.loads(urllib.request.urlopen(u, timeout=8).read().decode("utf-8", "replace"))[1] if x][:6]
+            related = [x for x in json.loads(urllib.request.urlopen(u, timeout=8, context=__import__("clipsurge.netssl", fromlist=["x"]).context()).read().decode("utf-8", "replace"))[1] if x][:6]
         except Exception: pass
         _load()["trends"][key] = {"t": time.time(), "tags": keep[:25], "related": related,
                                    "sources": [{"title": i.get("title"), "views": i.get("view_count"), "url": i.get("webpage_url")} for i in infos[:5]]}

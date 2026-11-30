@@ -179,3 +179,13 @@ def test_rank_report_compares_top_picks_with_lower_ones():
         learn.log_event("p", "j1", {"id": rank, "feat": [0.5] * len(learn.FEATURES), "lang": "", "mode": ""}, "up" if rank <= 3 else "delete")
     by = {b["band"]: b for b in learn.results_report()["by_rank"]}
     assert by["top 3 picks"]["liked"] == 1.0 and by["picks 7 and lower"]["liked"] == 0.0
+
+# ---------------------------------------------------------------- web requests
+def test_https_requests_use_the_system_certificates():
+    import urllib.request, urllib.error
+    from clipsurge import netssl
+    try: r = urllib.request.urlopen(urllib.request.Request("https://api.github.com", headers={"User-Agent": "t"}), timeout=10, context=netssl.context())
+    except urllib.error.URLError as e:
+        if "CERTIFICATE" in str(e).upper(): raise                     # the bug this guards against
+        pytest.skip("no internet")
+    assert r.status == 200

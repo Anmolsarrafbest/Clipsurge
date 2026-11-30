@@ -19,3 +19,4 @@ PyYAML
 onnxruntime
 pyclipper
 shapely
+truststore
