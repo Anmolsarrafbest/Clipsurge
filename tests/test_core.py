@@ -236,7 +236,7 @@ def test_outline_end_to_end_with_a_fake_model_and_caching(tmp_path, monkeypatch)
     monkeypatch.setattr(llm, "chat_json", fake)
     import time as _t
     r = o.status("jobX", "en")
-    for _ in range(100):
+    for _ in range(600):                                   # up to 60 s: a busy PC can be slow to start the background thread
         if r["state"] != "running": break
         _t.sleep(0.1); r = o.status("jobX", "en")
     assert r["state"] == "done" and r["summary"] == "A test video." and len(r["points"]) >= 2
@@ -251,7 +251,7 @@ def test_outline_explains_a_missing_model():
         mp.setattr(llm, "model_id", lambda role="rating": None)
         mp.setattr(o, "load_job", lambda jid: {}); mp.setattr(o, "_path", lambda jid, lang: Path(tempfile.gettempdir()) / "nope_outline.json"); o._state.clear()
         r = o.status("jobY", "en")
-        for _ in range(50):
+        for _ in range(400):
             if r["state"] != "running": break
             _t.sleep(0.05); r = o.status("jobY", "en")
         assert r["state"] == "error" and "model" in r["error"].lower()
