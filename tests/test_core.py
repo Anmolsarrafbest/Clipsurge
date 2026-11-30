@@ -189,3 +189,12 @@ def test_https_requests_use_the_system_certificates():
         if "CERTIFICATE" in str(e).upper(): raise                     # the bug this guards against
         pytest.skip("no internet")
     assert r.status == 200
+
+# ---------------------------------------------------------------- upload tags
+def test_trending_topic_ignores_links_and_file_names():
+    from clipsurge import insights
+    clip = {"title": "He robbed the watchers", "text": "something else entirely"}
+    assert insights.topic_for({"title": "https://www.youtube.com/watch?v=abc"}, clip) == insights._topic("He robbed the watchers")
+    assert insights.topic_for({"title": "F:/videos/my game.mp4"}, clip) == insights._topic("He robbed the watchers")
+    assert insights.topic_for({"title": "GTA 6 gameplay review"}, clip) == insights._topic("GTA 6 gameplay review")
+    assert insights.topic_for({"title": "x.mp4"}, {"title": "", "text": "the crazy chase through the city tonight"})

@@ -599,3 +599,10 @@ ol.guide{margin:10px 0;padding-left:20px;display:grid;gap:7px}ol.guide code{padd
 
 .rv{display:grid;grid-template-columns:240px 1fr;gap:18px;align-items:start}.rvv video{width:100%;aspect-ratio:9/16;background:#000;border-radius:4px;object-fit:cover}
 @media(max-width:560px){.rv{grid-template-columns:1fr}}
+
+/* trending tag picker */
+.trendbox{margin-top:12px;padding:12px;border:1px solid var(--ln);border-left:2px solid var(--vio);background:var(--s2);border-radius:3px}
+.tg.tr{cursor:pointer;background:var(--s3);border:1px solid var(--ln);color:var(--tx);padding:3px 9px;border-radius:12px;font-size:12.5px}
+.tg.tr:hover{border-color:var(--ln2)}.tg.tr.on{background:var(--lime);color:var(--ink);border-color:var(--lime)}.tg.tr small{opacity:.65;margin-left:3px}
+#uTrList,#uTrRel{max-height:128px;overflow:auto;gap:6px}
+.tg.tr{text-transform:none;letter-spacing:0;font-weight:500}

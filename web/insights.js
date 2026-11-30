@@ -66,6 +66,10 @@ async function uploadDialog(jid,cid,platform){
   <div class="two" style="margin-top:8px"><label>Visibility<select id="uPriv">${[["private","Private"],["unlisted","Unlisted"],["public","Public"]].map(([v,l])=>`<option value="${v}" ${S.privacy==v?"selected":""}>${l}</option>`).join("")}</select></label><div id="uPrivNote" class="mu small" style="align-self:end"></div></div>
   <div style="margin-top:12px"><div class="mu small">Tags <span id="uSt"></span></div><div class="chips2 tagedit" id="uTags"></div>
    <input id="uAdd" placeholder="Add a tag and press Enter" style="margin-top:8px"></div>
+  <div class="trendbox"><div class="row sp"><b class="small">Trending now</b><span class="mu small" id="uTrSt"></span></div>
+   <div class="row" style="gap:8px;margin:6px 0"><input id="uTrTopic" placeholder="Topic, for example gta 6" style="flex:1"><button class="g sm" id="uTrGo">Look up</button></div>
+   <div class="chips2" id="uTrList"></div><div class="mu small" id="uTrRelL" style="margin-top:8px"></div><div class="chips2" id="uTrRel"></div>
+   <p class="mu small" style="margin:6px 0 0">Click a tag to add it, click again to remove it. Numbers: how many channels use it, and their views.</p></div>
   <div class="legend small mu"><span><u class="dd dd-clip"></u>from this clip</span><span><u class="dd dd-yours"></u>from your best videos</span><span><u class="dd dd-trending"></u>trending on this topic</span><span><u class="dd dd-search"></u>people also search</span></div>
   <label style="margin-top:10px"><span id="uDescL">Description</span><textarea id="uDesc" rows="3"></textarea></label>
   <div id="uRisk"></div>
@@ -76,6 +80,25 @@ async function uploadDialog(jid,cid,platform){
  const desc=()=>{if(edited)return;const n=plat=="tiktok"?5:3;const hs=tags.slice(0,n).map(t=>"#"+t.tag.replace(/\s+/g,""));q("#uDesc").value=q("#uTitle").value+(hs.length?(plat=="tiktok"?" ":"\n\n")+hs.join(" "):"")};
  const draw=()=>{q("#uTags").innerHTML=tags.map((t,i)=>`<span class="tg"><u class="dd dd-${t.src}"></u>${esc(t.tag)}<button data-rm="${i}" title="Remove">×</button></span>`).join("")||`<span class="mu small">No tags</span>`;
   q("#uTags").querySelectorAll("[data-rm]").forEach(b=>b.onclick=()=>{gone.add(tags[+b.dataset.rm].tag);tags.splice(+b.dataset.rm,1);draw();desc()});desc()};
+ const shortN=n=>n>=1e9?(n/1e9).toFixed(1)+"B":n>=1e6?Math.round(n/1e6)+"M":n>=1e3?Math.round(n/1e3)+"K":String(n||0);
+ let trend={tags:[],related:[],error:"",topic:""};
+ const has=t=>tags.some(x=>x.tag==t);
+ const drawTrend=()=>{
+  const L=q("#uTrList");L.innerHTML=trend.tags.map(x=>`<button class="tg tr ${has(x.tag)?"on":""}" data-t="${esc(x.tag)}" title="${x.count} channel${x.count==1?"":"s"}, ${shortN(x.views)} views"><u class="dd dd-trending"></u>${esc(x.tag)} <small>${x.count}·${shortN(x.views)}</small></button>`).join("")||`<span class="mu small">${trend.error?"Could not look this up ("+esc(trend.error)+"). Try again in a few minutes.":trend.pending?"":"Nothing found for this topic. Try fewer words, for example gta 6."}</span>`;
+  const R=q("#uTrRel");R.innerHTML=trend.related.map(t=>`<button class="tg tr ${has(t)?"on":""}" data-t="${esc(t)}"><u class="dd dd-search"></u>${esc(t)}</button>`).join("");
+  q("#uTrRelL").textContent=trend.related.length?"People also search for":"";
+  B.querySelectorAll("#uTrList [data-t],#uTrRel [data-t]").forEach(b=>b.onclick=()=>{const t=b.dataset.t;
+   if(has(t)){const i=tags.findIndex(x=>x.tag==t);tags.splice(i,1)}else{tags.push({tag:t,src:b.closest("#uTrRel")?"search":"trending",added:true});gone.delete(t)}draw();drawTrend()})};
+ async function lookTrend(topic,force){
+  const my=++trendId;if(!topic.trim())return;q("#uTrSt").textContent="looking up...";const t0=Date.now();
+  for(let k=0;k<100;k++){let r;try{r=await jget("/api/insights/trending?topic="+encodeURIComponent(topic)+(force&&k==0?"&force=true":""))}catch(e){break}
+   if(!document.body.contains(B)||my!==trendId)return;trend={tags:r.tags||[],related:r.related||[],error:r.error||"",pending:!!r.pending,topic};drawTrend();
+   if(!r.pending){q("#uTrSt").textContent=trend.tags.length?trend.tags.length+" found":"";return}
+   q("#uTrSt").textContent=`looking up... ${Math.round((Date.now()-t0)/1000)} s`;await new Promise(x=>setTimeout(x,1500))}
+  if(my===trendId){trend.pending=false;drawTrend();q("#uTrSt").textContent="took too long, try again"}}
+ let trendId=0;
+ q("#uTrGo").onclick=()=>lookTrend(q("#uTrTopic").value,true);
+ q("#uTrTopic").onkeydown=e=>{if(e.key==="Enter"){e.preventDefault();lookTrend(q("#uTrTopic").value,false)}};
  q("#uDesc").oninput=()=>edited=true;q("#uTitle").oninput=desc;
  q("#uAdd").onkeydown=e=>{if(e.key=="Enter"||e.key==","){e.preventDefault();const v=e.target.value.trim().replace(/^#/,"").toLowerCase();if(v&&!tags.some(t=>t.tag==v)){tags.push({tag:v,src:"clip",added:true});gone.delete(v)}e.target.value="";draw()}};
  const ready=()=>{const go=q("[data-go]");let ok=conn(plat);
@@ -96,10 +119,12 @@ async function uploadDialog(jid,cid,platform){
  async function loadTags(){
   const my=++loadId;
   if(S.smart_tags===false){q("#uSt").textContent="";return}
-  q("#uSt").textContent="· looking up trending tags...";
+  q("#uSt").textContent="· looking up trending tags...";q("#uTrTopic").oninput=()=>{q("#uTrTopic").dataset.touched=1};
   for(let k=0;k<50;k++){let r;try{r=await jget(`/api/jobs/${jid}/clips/${cid}/tags`)}catch(e){break}
    if(!document.body.contains(B)||my!==loadId)return;
    const mine=tags.filter(t=>t.added);tags=[...r.tags.filter(t=>!gone.has(t.tag)),...mine.filter(t=>!r.tags.some(x=>x.tag==t.tag))];draw();
+   if(r.topic&&!q("#uTrTopic").dataset.touched){q("#uTrTopic").value=r.topic}
+   if(!trendId){trend={tags:r.trending||[],related:r.related||[],error:r.error||"",pending:!!r.pending,topic:r.topic};drawTrend();q("#uTrSt").textContent=r.pending?"looking up...":(trend.tags.length?trend.tags.length+" found":"")}
    if(!r.pending){q("#uSt").textContent=r.tags.length?"· "+r.tags.length+" suggested":"";return}await new Promise(x=>setTimeout(x,1500))}
   if(document.body.contains(B)&&my===loadId)q("#uSt").textContent=""}
  function setPlat(p){

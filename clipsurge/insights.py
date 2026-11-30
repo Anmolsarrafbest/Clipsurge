@@ -322,16 +322,24 @@ def _fetch_trend(key):
                                    "sources": [{"title": i.get("title"), "views": i.get("view_count"), "url": i.get("webpage_url")} for i in infos[:5]]}
         _save()
     except Exception as e:
-        _load()["trends"][key] = {"t": time.time() - 40000, "tags": [], "related": [], "error": str(e)[:120]}
+        _load()["trends"][key] = {"t": time.time() - 43200 + 300, "tags": [], "related": [], "error": str(e)[:120]}   # try again in 5 minutes
     finally: _busy["trend"].discard(key)
 
 # ---------------------------------------------------------------- tags for one clip
+
+def topic_for(j, c):
+    """What to search trending tags for. The video title when it is a real title, otherwise the clip's own words
+    (a link or a file name makes a useless search)."""
+    def real(t): return bool(t) and not re.search(r"https?:|www\.|[\/]|\.(mp4|mov|mkv|webm|avi)", t, re.I)
+    for t in (j.get("title"), c.get("title")):
+        if real(t) and _topic(t): return _topic(t)
+    return _topic(" ".join((c.get("text") or "").split()[:10]))
 
 def suggest(jid, cid, wait=True):
     from . import jobs
     j = jobs.load(jid); c = next((x for x in j["clips"] if str(x["id"]) == str(cid)), {})
     mine = _mine().get("reco", {}).get("tags", [])
-    topic = _topic(j.get("title") or "") or _topic(c.get("title") or "")
+    topic = topic_for(j, c)
     tr = trending(topic, wait=wait)
     words = set(re.findall(r"\w+", ((c.get("title") or "") + " " + (j.get("title") or "") + " " + (c.get("text") or "")).lower()))
     items, seen = [], set()
@@ -350,4 +358,5 @@ def suggest(jid, cid, wait=True):
     for i in items:
         if len(out) >= 12 or used + len(i["tag"]) + 3 > 450: continue
         out.append(i); used += len(i["tag"]) + 3
-    return {"tags": out, "pending": bool(tr.get("pending")), "topic": topic, "hashtags": ["#" + re.sub(r"\W", "", i["tag"]) for i in out[:3] if re.sub(r"\W", "", i["tag"])]}
+    return {"tags": out, "trending": tr.get("tags", [])[:40], "related": tr.get("related", []), "error": tr.get("error", ""),
+            "pending": bool(tr.get("pending")), "topic": topic, "hashtags": ["#" + re.sub(r"\W", "", i["tag"]) for i in out[:3] if re.sub(r"\W", "", i["tag"])]}
