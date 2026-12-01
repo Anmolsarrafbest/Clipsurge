@@ -2,7 +2,7 @@
 
 Clipsurge runs on Windows 10 and 11. The installer is a single PowerShell script.
 
-> Clipsurge is proprietary software. Installing and using it needs written permission from the author. See [LICENSE](../LICENSE).
+> Clipsurge is free to install and use, for personal or commercial work. Copying, reselling, hosting or modifying it is not allowed. See [LICENSE](../LICENSE).
 
 ## The one command
 

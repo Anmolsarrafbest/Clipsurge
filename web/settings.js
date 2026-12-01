@@ -118,9 +118,10 @@ function renderSettings(){
   <div class="sit" style="margin-top:10px"><div class="mu small">Version</div><div id="updver">${esc(window.updateVersionText?updateVersionText():"")}</div></div>
   <div class="row" style="justify-content:flex-start;margin-top:14px;gap:10px"><button class="g" onclick="creditsDialog()">Credits</button><button class="g" onclick="updateDialog(true)">Check for updates</button>
   <label class="chk" style="margin-left:6px"><input type="checkbox" ${localStorage.getItem("ct_upd_auto")==="0"?"":"checked"} onchange="localStorage.setItem('ct_upd_auto',this.checked?'1':'0');if(window.UPD&&window.UPD.available)document.getElementById('updb').hidden=!this.checked"><span>Tell me when an update is available</span></label></div></div>
- <div class="card sec" data-cat="about" data-sub="license" data-t="License all rights reserved copyright proprietary"><h3>License</h3>
+ <div class="card sec" data-cat="about" data-sub="license" data-t="License all rights reserved copyright free use commercial"><h3>License</h3>
   <p>Copyright (c) 2026 unlimitedera. All Rights Reserved.</p>
-  <p class="mu">Clipsurge and its source code are proprietary. No permission is granted to use, copy, modify, merge, publish, distribute, sublicense, sell or create derivative works of it, in whole or in part, without written permission from unlimitedera. Viewing the source on a hosting platform does not grant any license.</p>
+  <p class="mu">You may install and use Clipsurge for free, for personal or commercial work. The clips, captions and titles you make are yours.</p>
+  <p class="mu">Without written permission from unlimitedera you may not copy, share, sell, host, modify or create derivative works of Clipsurge or its source code, or remove its copyright and credits. Viewing the source on GitHub grants nothing more.</p>
   <p class="mu">Third-party tools used by Clipsurge stay under their own licenses and are not covered by this notice. See Credits.</p></div>
  <div class="card sec" data-cat="about" data-sub="terms" data-t="Terms of use responsibility content rights warranty privacy"><h3>Terms of use</h3>
   <ul class="terms"><li><b>Your content.</b> Only clip videos you own or have permission to use. You are responsible for what you download, edit and publish.</li>

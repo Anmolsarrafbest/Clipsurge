@@ -17,7 +17,7 @@
   <img src="docs/screenshots/01-projects.png" alt="Clipsurge projects page" width="90%">
 </p>
 
-> **Copyright (c) 2026 unlimitedera. All Rights Reserved.** Clipsurge is proprietary software. You may look at the source code on GitHub, but you may not use, copy, modify, share or sell it without written permission from the author. See [LICENSE](LICENSE) and [TERMS.md](TERMS.md).
+> **Copyright (c) 2026 unlimitedera. All Rights Reserved.** Clipsurge is free to download and use, for personal or commercial work, and the clips you make are yours. Copying, reselling, hosting or modifying the app needs written permission from the author. See [LICENSE](LICENSE) and [TERMS.md](TERMS.md).
 
 ## Install (one PowerShell command)
 
@@ -123,4 +123,4 @@ Created by **unlimitedera**.
 
 ## License
 
-Copyright (c) 2026 unlimitedera. All Rights Reserved. See [LICENSE](LICENSE). To ask for permission to use Clipsurge, open an issue on this repository or contact the author through GitHub.
+Copyright (c) 2026 unlimitedera. All Rights Reserved. See [LICENSE](LICENSE). Free to use; the clips you make are yours. To ask about anything the license does not allow, open an issue on this repository or contact the author through GitHub.

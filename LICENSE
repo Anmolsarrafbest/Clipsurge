@@ -1,21 +1,31 @@
 Clipsurge
 Copyright (c) 2026 unlimitedera. All Rights Reserved.
 
-This software, its source code, its documentation and its design are proprietary
-and are the exclusive property of unlimitedera.
+This software, its source code, its documentation and its design are the property of
+unlimitedera. This notice says what you may and may not do with it.
 
-NO PERMISSION IS GRANTED to use, run, install, copy, modify, merge, publish,
-distribute, sublicense, sell, host, reverse engineer, or create derivative works
-of this software, in whole or in part, without prior written permission from the
-copyright holder (unlimitedera).
+1. FREE USE. You may download, install and run unchanged copies of Clipsurge, free of
+   charge, on computers you own or control, for personal or commercial work. That
+   includes making clips for monetized channels, clients or a business.
 
-Viewing the source code on a hosting platform such as GitHub does not grant any
-license. Forking through the platform's own fork feature is allowed only as far as
-the platform's terms of service require it, and does not grant any right to use the
-software.
+2. YOUR OUTPUT IS YOURS. Clips, captions, titles and other files you make with Clipsurge
+   belong to you (or to whoever owns the source video). unlimitedera claims no rights in
+   them.
 
-Permission, if given, is given in writing by unlimitedera, applies only to the person
-or organisation named in it, and can be withdrawn.
+3. WHAT IS NOT ALLOWED without prior written permission from unlimitedera:
+   a. copying, publishing, sharing or distributing Clipsurge or its source code, in whole
+      or in part, other than linking to the official repository;
+   b. selling, renting, sublicensing or bundling Clipsurge, or charging for access to it;
+   c. offering Clipsurge, or a service built on it, to others over a network (hosting);
+   d. modifying it, merging it into other software, or creating derivative works,
+      except for changes on your own computer that you never share;
+   e. removing or changing this notice, the copyright lines, or the credits.
+
+4. Viewing the source code on a hosting platform such as GitHub, and forking it there as
+   far as that platform's terms require, does not grant any right beyond section 1.
+
+5. This permission ends automatically if you break these terms. unlimitedera may change
+   the terms for future versions; a version you already have keeps the terms it came with.
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED,
 INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
