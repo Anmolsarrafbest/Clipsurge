@@ -281,6 +281,13 @@ Defaults for all of these are in **Settings > Clipping > Clip style**.
 
 The **Cover** tab in the clip editor makes a thumbnail: a frame cropped to the clip's shape (around the biggest face), with a big title in a lime block or white with an outline. **Pick the best frame** chooses a sharp frame with a large face. Leave the title empty to use the hook or the start of the clip title. Arabic titles are shaped right to left. The cover is saved next to the clip and included in zip downloads.
 
+## 22. Long video tools
+
+On a video page, **Long video tools** has:
+
+- **Chapters:** a chapter list for the full video's description, made from the talking points (the AI model reads the video the first time, then it is saved). YouTube needs at least 3 chapters, each 10 seconds or longer, starting at 0:00; Clipsurge follows those rules. **Copy** puts them on the clipboard.
+- **Best-of video:** your kept clips cut from the original wide video and joined with short fades, in video order or best first, up to the length you pick. Overlapping clips become one part so nothing repeats. It comes with its own chapter list.
+
 ## Tips
 
 - Gaming videos: keep **Read on-screen text** on. It makes KILL, VICTORY and ACE moments score higher. It is slow on long videos if a model also uses your graphics card.

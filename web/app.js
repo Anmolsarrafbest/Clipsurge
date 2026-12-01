@@ -305,13 +305,14 @@ async function videoView(pid,jid,focusClip){
   <div style="margin-top:8px" class="row" ><button id="rbtn" class="hide" onclick="renderPending()">Render pending clips</button><button class="g sm" onclick="rerenderAll()">Re-render all clips</button><button class="g sm" id="wcbtn">${withIco("search","Choose webcam",13)}</button><button class="g sm" id="narbtn">${withIco("sliders","Narration for this video",13)}</button></div></div>
  <div class="card" id="vset"></div>
  <div class="card" id="vplay"></div>
+ <div class="card" id="lform"></div>
  <div class="card"><div class="row"><input type="text" id="q" placeholder='Find a moment: "the funny story about the server"' onkeydown="if(event.key==\'Enter\')search()"><button class="g" onclick="search()">${withIco("search","Search")}</button><span id="tl" class="hide"><a id="otio" download>Timeline (.otio)</a> &nbsp; <a id="edl" download>EDL</a></span></div><div id="hits"></div></div>
  <div id="bbar"></div><div class="grid" id="grid"></div></div></div>`;
  window.cur=jid;window.curP=pid;window.focusClip=focusClip;if(window.btReset)btReset();
  $("narbtn").onclick=()=>narrationModal(jid);
  $("wcbtn").onclick=()=>webcamPicker(jid,()=>webcamChosen(jid));
  $("review").onclick=()=>reviewClips(cur);$("refind").onclick=async()=>{if(await confirmBox("Re-find moments","Pick moments again with the project's current goals? Edits on the old clips are replaced.","Re-find")){await api(`/api/jobs/${jid}/refind`,{method:"POST"});poll1()}};
- vsetInit(pid,jid);vplayInit(jid);poll1()}
+ vsetInit(pid,jid);vplayInit(jid);if(window.lfInit)lfInit(jid);poll1()}
 async function narrationModal(jid){
  const [j,gs]=await Promise.all([jget("/api/jobs/"+jid),jget("/api/settings")]);
  const n=(j.settings&&j.settings.narration)||{},g=gs.settings.narration||{};

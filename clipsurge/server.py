@@ -504,6 +504,29 @@ def edit_clip(jid: str, cid: int, e: ClipEdit, render: bool = False):
     if render and _clip(job, cid)["status"] == "queued": jobs.rerender(jid, [cid])
     return _clip(job, cid)
 
+@app.get("/api/jobs/{jid}/chapters")
+def job_chapters(jid: str, lang: str = "en"):
+    """YouTube chapters for the full video, from the talking points (made first if needed, using the AI model)."""
+    from . import longform
+    try: return longform.chapters(jid, lang)
+    except FileNotFoundError: raise HTTPException(404, "No such video")
+
+class BestOfReq(BaseModel):
+    order: str = "time"             # time or score
+    max_secs: int = 600
+    ids: list[int] | None = None
+
+@app.post("/api/jobs/{jid}/bestof")
+def job_bestof(jid: str, b: BestOfReq):
+    from . import longform
+    try: return longform.bestof(jid, "score" if b.order == "score" else "time", max(60, min(3600, b.max_secs)), set(b.ids) if b.ids else None)
+    except ValueError as e: raise HTTPException(400, str(e))
+
+@app.get("/api/jobs/{jid}/bestof")
+def job_bestof_status(jid: str):
+    from . import longform
+    return longform.bestof_status(jid)
+
 class CoverReq(BaseModel):
     t: float | None = None          # frame time in the source video; None = pick the best frame
     text: str | None = None         # None = the hook or the start of the title

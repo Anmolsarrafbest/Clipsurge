@@ -700,3 +700,16 @@ def test_time_range_parsing_and_link_suffix():
     assert analyze.parse_range("10-15") is None and analyze.parse_range("abc") is None
     assert server._split_range("https://youtu.be/x 1:00:00-1:30:00") == ("https://youtu.be/x", [3600.0, 5400.0])
     assert server._split_range("C:/videos/my file.mp4") == ("C:/videos/my file.mp4", None)
+
+def test_chapters_follow_youtube_rules_and_bestof_merges_overlaps():
+    from clipsurge import longform
+    pts = [{"title": "Intro", "start": 4}, {"title": "Too close", "start": 9}, {"title": "Middle", "start": 200}, {"title": "End", "start": 600}]
+    ch = longform.chapter_list(pts, 700)
+    assert ch[0][0] == 0.0 and [t for _, t in ch] == ["Intro", "Middle", "End"]
+    assert longform.chapter_list(pts[:2], 700) == []                    # fewer than 3: YouTube shows none
+    assert longform.stamp(3725) == "1:02:05" and longform.stamp(65) == "1:05"
+    job = {"clips": [{"id": 1, "start": 10, "end": 40, "score": 50, "approved": True}, {"id": 2, "start": 30, "end": 60, "score": 90, "approved": True},
+                     {"id": 3, "start": 100, "end": 130, "score": 70, "approved": True}, {"id": 4, "start": 200, "end": 230, "score": 99, "approved": False}]}
+    plan = longform.bestof_plan(job, "time", 600)
+    assert [(p["start"], p["end"], p["ids"]) for p in plan] == [(10.0, 60.0, [1, 2]), (100.0, 130.0, [3])]
+    assert [p["ids"] for p in longform.bestof_plan(job, "score", 600)] == [[1, 2], [3]]
