@@ -243,7 +243,7 @@ function drawBrief(P){
   <p class="mu small" id="aihint"></p></div>
   <div><div class="card"><h3>Project</h3><div class="form"><label>Name<input type="text" id="bn" value="${esc(P.name)}"></label><label>Description<input type="text" id="bd" value="${esc(P.description||"")}"></label></div></div>
   <div class="card"><h3>Defaults for videos in this project</h3><div class="two"><label>Video type<select id="bm">${opt2(d.mode||"auto",MODES)}</select></label><label>Clips per video<input type="number" id="bc" min="1" max="20" value="${d.count||5}"></label>
-   <label>Crop<select id="bl">${opt2(d.layout||"auto",LAYOPT)}</select></label><label>Captions<select id="bk">${opt2(d.captions||"pop",[["pop","Pop"],["clean","Clean"],["fire","Fire"],["off","Off"]])}</select></label>
+   <label>Crop<select id="bl">${opt2(d.layout||"auto",LAYOPT)}</select></label><label>Captions<select id="bk">${opt2(d.captions||"pop",[["pop","Pop"],["bold","Bold"],["neon","Neon glow"],["box","Words on a box"],["clean","Clean"],["fire","Fire"],["off","Off"]])}</select></label>
    <label>Bad language<select id="bcs">${opt2(d.censor||"",[["","Follow the setting above"],["on","Hide curse words"],["off","Show as spoken"]])}</select></label><label>Spoken language<select id="blang">${opt2(d.language||"auto",LANGS)}</select></label><label>Speech model<select id="bwm">${opt2(d.whisper_model||"",[["","Use the Settings default"],["small","small (fast)"],["medium","medium"],["large-v3","large-v3 (best, use for Arabic)"]])}</select></label>
    <label>Shortest (s)<input type="number" id="bmin" value="${d.minlen||20}"></label><label>Longest (s)<input type="number" id="bmax" value="${d.maxlen||55}"></label></div></div>
   <div class="row" style="justify-content:flex-start;gap:10px"><button id="bsave">Save</button><button class="g" id="bapply">Save and re-find in all videos</button></div>
@@ -270,6 +270,7 @@ function addVideosModal(pid){
   <label>Paste links <span class="mu">one per line (YouTube, Twitch, and more)</span><textarea data-l rows="4" placeholder="https://www.youtube.com/watch?v=..." autofocus></textarea></label>
   <div class="row" style="justify-content:flex-start;gap:10px;margin-top:10px"><button class="g" data-browse>Browse this PC...</button><button class="g" data-up>Upload files...</button><input type="file" data-fi multiple accept="video/*" class="hide"></div>
   <div class="sel" data-sel></div>
+  <label style="margin-top:10px">Only use part of the video <span class="mu">optional, for long streams: 1:00:00-1:30:00. You can also put a part after a link on its line.</span><input type="text" data-rg placeholder="Whole video"></label>
   <div class="mfoot"><span class="mu" data-n></span><button class="g" data-x>Cancel</button><button data-ok disabled>Add videos</button></div>`,{wide:true});
  const q=s=>m.box.querySelector(s);
  const upd=()=>{const ls=q("[data-l]").value.split("\n").map(x=>x.trim()).filter(Boolean);
@@ -283,7 +284,7 @@ function addVideosModal(pid){
  q("[data-ok]").onclick=async()=>{
   const ls=q("[data-l]").value.split("\n").map(x=>x.trim()).filter(Boolean);q("[data-ok]").disabled=true;
   const src=[...ls,...files.keys()];let n=0;
-  if(src.length){const r=await post(`/api/projects/${pid}/videos`,{sources:src});if(r.ok)n+=src.length;else toast("Could not add some videos","err")}
+  if(src.length){const r=await post(`/api/projects/${pid}/videos`,{sources:src,range:q("[data-rg]").value.trim()||null});if(r.ok)n+=src.length;else{toast((await r.json().catch(()=>({}))).detail||"Could not add some videos","err");q("[data-ok]").disabled=false;return}}
   if(ups.length){const f=new FormData();ups.forEach(x=>f.append("files",x));const r=await api(`/api/projects/${pid}/upload`,{method:"POST",body:f});if(r.ok)n+=ups.length}
   m.close();toast(`${n} video${n==1?"":"s"} added`);nav("/p/"+pid)}}
 

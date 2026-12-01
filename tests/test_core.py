@@ -692,3 +692,11 @@ def test_cover_crop_keeps_the_shape_and_title_wraps():
     d = ImageDraw.Draw(Image.new("RGB", (10, 10)))
     lines = cover._wrap(d, "one two three four five six seven eight nine ten", cover._font(80), 500)
     assert len(lines) > 1 and " ".join(lines) == "one two three four five six seven eight nine ten"
+
+def test_time_range_parsing_and_link_suffix():
+    from clipsurge import analyze, server
+    assert analyze.parse_range("1:00:00-1:30:00") == [3600.0, 5400.0]
+    assert analyze.parse_range("5:00 to 9:00") == [300.0, 540.0]
+    assert analyze.parse_range("10-15") is None and analyze.parse_range("abc") is None
+    assert server._split_range("https://youtu.be/x 1:00:00-1:30:00") == ("https://youtu.be/x", [3600.0, 5400.0])
+    assert server._split_range("C:/videos/my file.mp4") == ("C:/videos/my file.mp4", None)

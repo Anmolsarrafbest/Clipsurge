@@ -50,7 +50,7 @@ function renderSettings(){
   <label>Crop<select id="d_layout">${opt(S.defaults.layout,[["auto","Auto"],["stack","Webcam + gameplay"],["game","Gameplay only (center)"],["fit","Whole screen + blur"],["follow","Follow face"],["speaker","Cut to speaker"]])}</select></label>
   <label>Shortest clip (s)<input type="number" id="d_minlen" value="${S.defaults.minlen}"></label>
   <label>Longest clip (s)<input type="number" id="d_maxlen" value="${S.defaults.maxlen}"></label>
-  <label>Captions<select id="d_captions">${opt(S.defaults.captions,[["pop","Pop"],["clean","Clean"],["fire","Fire"],["off","Off"]])}</select></label></div></div>
+  <label>Captions<select id="d_captions">${opt(S.defaults.captions,[["pop","Pop"],["bold","Bold"],["neon","Neon glow"],["box","Words on a box"],["clean","Clean"],["fire","Fire"],["off","Off"]])}</select></label></div></div>
 
  <div class="sec" data-cat="ai" data-sub="learn" data-t="Learning community model share taste train ranking thumbs feedback"><div id="learnHub"></div></div>
  <div class="card sec" data-cat="ai" data-sub="loaded" data-t="Loaded models memory offload unload vram running model"><h3>Loaded models</h3><div id="ldHost"></div></div>

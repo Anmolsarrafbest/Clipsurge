@@ -322,14 +322,42 @@ def del_project(pid: str):
 
 class AddVideos(BaseModel):
     sources: list[str]
+    range: str | None = None        # for every video: "1:00:00-1:30:00"
+
+def _split_range(src):
+    """A line like 'https://... 1:00:00-1:30:00' -> (link, [start, end])."""
+    from .analyze import parse_range
+    m = re.fullmatch(r"(.+?)\s+([\d:.]+\s*(?:-|\u2013|to)\s*[\d:.]+)\s*", src, re.I)
+    if m and parse_range(m.group(2)): return m.group(1).strip(), parse_range(m.group(2))
+    return src, None
 
 @app.post("/api/projects/{pid}/videos")
 def add_videos(pid: str, a: AddVideos):
+    from .analyze import parse_range
     projects.get(pid)
+    if a.range and a.range.strip() and not parse_range(a.range): raise HTTPException(400, "Write the part like 1:00:00-1:30:00 (at least 10 seconds)")
     made = []
-    for src in [x.strip() for x in a.sources if x.strip()]:
-        made.append({"id": jobs.create(src, {}, pid)["id"], "source": src})
+    for line in [x.strip() for x in a.sources if x.strip()]:
+        src, rg = _split_range(line); rg = rg or (parse_range(a.range) if a.range else None)
+        made.append({"id": jobs.create(src, {"range": rg} if rg else {}, pid)["id"], "source": src, "range": rg})
     return made
+
+class RangeReq(BaseModel):
+    range: str = ""                 # "" = the whole video
+
+@app.post("/api/jobs/{jid}/range")
+def set_range(jid: str, r: RangeReq):
+    """Only look for moments inside part of the video. Takes effect on the next Find moments."""
+    from .analyze import parse_range
+    rg = parse_range(r.range) if r.range.strip() else None
+    if r.range.strip() and not rg: raise HTTPException(400, "Write the part like 1:00:00-1:30:00 (at least 10 seconds)")
+    dur = (jobs.load(jid).get("info") or {}).get("duration")
+    if rg and dur and rg[0] >= dur: raise HTTPException(400, "That start is after the end of the video")
+    def f(j):
+        if rg: j["settings"]["range"] = rg
+        else: j["settings"].pop("range", None)
+    jobs.update(jid, f)
+    return {"range": rg}
 
 @app.post("/api/projects/{pid}/upload")
 async def upload_videos(pid: str, files: list[UploadFile] = File(...)):

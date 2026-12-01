@@ -282,7 +282,10 @@ def run_job(jid, start=0, stop=4):
                     T.done("Picture motion")
                 except Exception as e: log(f"Picture motion skipped ({type(e).__name__})"); T.done("Picture motion", "skipped")
             clips = analyze.find_moments(video, tr, info["duration"], st["mode"], int(st["count"]),
-                                         float(st["minlen"]), float(st["maxlen"]), log, extra, T, energy, job.get("brief"), job.get("project"), tr.get("language"), sig=sig)
+                                         float(st["minlen"]), float(st["maxlen"]), log, extra, T, energy, job.get("brief"), job.get("project"), tr.get("language"),
+                                         opts={"range": st.get("range")} if st.get("range") else None, sig=sig)
+            rg = st.get("range")
+            if rg: clips = [c for c in clips if c["start"] >= rg[0] - 3 and c["end"] <= rg[1] + 8]   # a sentence may finish just after the end
             update(jid, lambda j: j.update(clips=clips))
         if stop <= 2: return _finish()
 

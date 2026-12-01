@@ -29,6 +29,8 @@ Press **Add video** on a project card (or **Add videos** inside the project). Yo
 - **Upload files** from anywhere,
 - record from OBS with **Record (OBS)** (turn on the WebSocket server in OBS first, see Settings > Accounts > OBS).
 
+**Only part of a long video:** in **Add videos**, fill in **Only use part of the video** (for example `1:00:00-1:30:00`), or put the part after a link on its own line: `https://... 1:00:00-1:30:00`. On a video page you can change it later under **Only look in part of the video**; moments are then found again.
+
 ## 3. Watch the pipeline
 
 Open the video. The left side shows five steps with live progress:

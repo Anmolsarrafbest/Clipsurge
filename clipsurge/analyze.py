@@ -294,9 +294,29 @@ def _pct(x):
 
 _LAST = []
 
+def parse_time(s):
+    """'1:02:03', '62:03', '3723' or '3723.5' -> seconds, else None."""
+    s = str(s or "").strip()
+    if not re.fullmatch(r"\d+(?:\.\d+)?|\d+(?::\d{1,2}){1,2}(?:\.\d+)?", s): return None
+    v = 0.0
+    for part in s.split(":"): v = v * 60 + float(part)
+    return v
+
+def parse_range(s):
+    """'1:00:00-1:30:00' or '1:00:00 to 1:30:00' -> [start, end] seconds, else None."""
+    m = re.fullmatch(r"\s*([\d:.]+)\s*(?:-|\u2013|to)\s*([\d:.]+)\s*", str(s or ""), re.I)
+    if not m: return None
+    a, b = parse_time(m.group(1)), parse_time(m.group(2))
+    return [a, b] if a is not None and b is not None and b - a >= 10 else None
+
 def find_moments(video, tr, duration, mode, count, minlen, maxlen, log, extra=None, T=None, energy=None, brief=None, project=None, lang=None, opts=None, sig=None):
     sig = sig or {}
     opts = opts or {}
+    rng = opts.get("range")
+    if rng and len(rng) == 2 and rng[1] > rng[0]:          # only look inside this part of the video
+        tr = dict(tr, segments=[s for s in tr.get("segments", []) if s["s"] >= rng[0] - 1 and s["e"] <= rng[1] + 1],
+                  words=[w for w in tr.get("words", []) if rng[0] - 1 <= w["s"] <= rng[1] + 1])
+        log(f"Looking only between {int(rng[0]) // 60}:{int(rng[0]) % 60:02d} and {int(rng[1]) // 60}:{int(rng[1]) % 60:02d}")
     if energy is None:
         T and T.set("Loudness map", None, "Measuring volume second by second")
         energy = audio_energy(video)
