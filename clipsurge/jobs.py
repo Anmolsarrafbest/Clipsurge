@@ -352,14 +352,14 @@ def render_all(jid, tr, log, only=None):
             T.set(name, f, f"{int(f * 100)}% · {c['note']}")
         out = jd / "clips" / f"clip{cid}.mp4"; out.parent.mkdir(exist_ok=True)
         try:
+            oi = {}
             used = render.render_clip(video, job["info"], tr, clip, out, st["layout"],
                                       clip.get("caption_style") or st["captions"],
                                       st["captions"] != "off", log, cprog, st["mode"], job.get("webcam"),
-                                      st.get("narration"), st.get("censor"))
-            extras.write_srt(out.with_suffix(".srt"), tr["words"], clip["start"], clip["end"],
-                             censor.enabled((clip.get("edit") or {}).get("censor"), st.get("censor")))
+                                      st.get("narration"), st.get("censor"), out_info=oi)
+            extra = {k: oi[k] for k in ("hook", "hook_src") if k in oi}
             setc(cid, status="done", file=f"clips/{out.name}", layout_used=used,
-                 rev=clip.get("rev", 0) + 1)
+                 rev=clip.get("rev", 0) + 1, fx={k: v for k, v in oi.items() if k not in ("hook", "hook_src")}, **extra)
             T.done(name, f"layout: {used}")
         except Cancelled:
             setc(cid, status="pending"); raise

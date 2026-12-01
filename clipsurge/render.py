@@ -211,11 +211,15 @@ def _ts(t):
     t = max(0, t)
     return f"{int(t // 3600)}:{int(t % 3600 // 60):02d}:{t % 60:05.2f}"
 
-STYLES = {  # font, size, text BGR, highlight BGR, outline
+STYLES = {  # font, size, text BGR, highlight BGR, outline [, outline BGR, border style, extra tags]
     "pop":   ("Arial", 84, "FFFFFF", "3DFFC6", 6),
     "clean": ("Arial", 70, "FFFFFF", "FFFFFF", 4),
     "fire":  ("Arial", 90, "FFFFFF", "3D8AFF", 7),
+    "bold":  ("Arial Black", 92, "FFFFFF", "00D7FF", 8, "000000", 1, ""),          # big, yellow active word
+    "neon":  ("Arial", 86, "FFFFFF", "3DFFC6", 5, "3DFFC6", 1, "\\blur3"),         # glowing green edge
+    "box":   ("Arial", 74, "FFFFFF", "3DFFC6", 14, "000000", 3, ""),               # words on a dark box
 }
+EMPH_BGR = "00D7FF"          # stand-out words: yellow
 POS = {"bottom": (2, 420), "middle": (5, 0), "top": (8, 260)}
 
 def _bgr(hexrgb):
@@ -224,34 +228,48 @@ def _bgr(hexrgb):
 
 def write_ass(path, words, start, end, style="pop", opts=None):
     opts = opts or {}
-    font, size, col, hi, ol = STYLES.get(style, STYLES["pop"])
+    W, H = opts.get("W") or globals()["W"], opts.get("H") or globals()["H"]
+    st = STYLES.get(style, STYLES["pop"]); font, size, col, hi, ol = st[:5]
+    olc, bstyle, xtags = (st[5], st[6], st[7]) if len(st) > 5 else ("000000", 1, "")
     base = settings.get()["video"]["caption_size"]
     size = int((opts.get("size") or size * base / 84))
     hi = _bgr(opts.get("hi") or "") or hi
     per = max(1, min(6, int(opts.get("per") or 3)))
-    align, mv = POS.get(opts.get("pos") or "bottom", POS["bottom"])
+    align, mv = POS.get(opts.get("pos") or "bottom", POS["bottom"]); mv = int(mv * H / 1920)
     upper = opts.get("upper", True)
     edits = opts.get("edits") or {}
     cens = bool(opts.get("censor"))
     tt = opts.get("title")          # {"text", "t0", "t1"}: separate on-screen title while it is narrated
-    tmv, tal = (180, 8) if (opts.get("pos") or "bottom") != "top" else (760, 2)
+    tmv, tal = (180, 8) if (opts.get("pos") or "bottom") != "top" else (760, 2); tmv = int(tmv * H / 1920)
+    hk = opts.get("hook")           # {"text", "t0", "t1"}: hook headline in the first seconds
+    hstyle = (f"Style: Hook,Arial Black,{int(size * 1.0)},&H00000000,&H00000000,&H0000FFC6,&H0000FFC6,-1,0,0,0,"
+              f"100,100,0,0,3,18,0,{tal},80,80,{tmv},1\n")
     tstyle = (f"Style: Title,{font},{int(size * 0.9)},&H00FFFFFF,&H00FFFFFF,&H00000000,&H96000000,-1,0,0,0,"
               f"100,100,0,0,3,16,0,{tal},90,90,{tmv},1\n")
     head = (f"[Script Info]\nScriptType: v4.00+\nPlayResX: {W}\nPlayResY: {H}\n\n"
             "[V4+ Styles]\nFormat: Name,Fontname,Fontsize,PrimaryColour,SecondaryColour,"
             "OutlineColour,BackColour,Bold,Italic,Underline,StrikeOut,ScaleX,ScaleY,Spacing,"
             "Angle,BorderStyle,Outline,Shadow,Alignment,MarginL,MarginR,MarginV,Encoding\n"
-            f"Style: Default,{font},{size},&H00{col},&H00{col},&H00000000,&H80000000,-1,0,0,0,"
-            f"100,100,0,0,1,{ol},2,{align},60,60,{mv},1\n{tstyle}\n[Events]\nFormat: Layer,Start,End,Style,"
+            f"Style: Default,{font},{size},&H00{col},&H00{col},&H00{olc},{'&H60000000' if bstyle == 3 else '&H80000000'},-1,0,0,0,"
+            f"100,100,0,0,{bstyle},{ol},{0 if bstyle == 3 else 2},{align},60,60,{mv},1\n{tstyle}{hstyle}\n[Events]\nFormat: Layer,Start,End,Style,"
             "Name,MarginL,MarginR,MarginV,Effect,Text\n")
-    ws = [dict(w, i=i) for i, w in enumerate(words) if w["s"] >= start - 0.05 and w["e"] <= end + 0.3]
+    ws = [dict(w, i=w.get("i", i)) for i, w in enumerate(words) if w["s"] >= start - 0.05 and w["e"] <= end + 0.3]
     ws = [w for w in ws if str(edits.get(str(w["i"]), w["w"])).strip()]   # cleaned-out words
     for i in range(1, len(ws)):               # starts must increase
         ws[i]["s"] = max(ws[i]["s"], ws[i - 1]["s"] + 0.06)
     lines = []
-    for g in range(0, len(ws), per):
-        grp = ws[g:g + per]
-        nxt = ws[g + per]["s"] if g + per < len(ws) else None
+    starts = []                                # a new line after `per` words, or after a pause longer than 1 s
+    for i in range(len(ws)):
+        if i == 0 or i - starts[-1] >= per or ws[i]["s"] - ws[i - 1]["e"] > 1.0: starts.append(i)
+    bounds = list(zip(starts, starts[1:] + [len(ws)]))
+    emph = set()
+    if opts.get("emph"):
+        from . import fx
+        emph = fx.emph_ids(ws, per, bounds)
+    bounce = "\\fscx70\\fscy70\\t(0,90,\\fscx108\\fscy108)\\t(90,160,\\fscx100\\fscy100)" if style == "bold" else "\\fscx92\\fscy92\\t(0,80,\\fscx100\\fscy100)"
+    for g, g2 in bounds:
+        grp = ws[g:g2]
+        nxt = ws[g2]["s"] if g2 < len(ws) else None
         for k, w in enumerate(grp):
             s0 = w["s"] - start
             if k + 1 < len(grp):
@@ -267,18 +285,30 @@ def write_ass(path, words, start, end, style="pop", opts=None):
                 txt = str(edits.get(str(x["i"]), x["w"])).replace("{", "").replace("}", "")
                 if cens: txt = censor.mask_word(txt)
                 txt = txt.upper() if upper else txt
-                parts.append(("{\\c&H%s&}%s{\\c&H%s&}" % (hi, txt, col)) if m == k else txt)
+                if g + m in emph and m != k: parts.append("{\\c&H%s&\\fscx112\\fscy112}%s{\\c&H%s&\\fscx100\\fscy100}" % (EMPH_BGR, txt, col))
+                elif g + m in emph: parts.append("{\\c&H%s&\\fscx112\\fscy112}%s{\\c&H%s&\\fscx100\\fscy100}" % (hi, txt, col))
+                else: parts.append(("{\\c&H%s&}%s{\\c&H%s&}" % (hi, txt, col)) if m == k else txt)
+            if any("\u0590" <= ch <= "\u08ff" for p in parts for ch in p):
+                # libass lays out each colour run left to right, so a right-to-left line with a highlighted word comes out
+                # scrambled. Give every word its own run and put the runs in reverse order (measured on rendered frames).
+                parts = [p if p.startswith("{") else "{\\c&H%s&}%s" % (col, p) for p in reversed(parts)]
             line = " ".join(parts)
             if any("\u0590" <= ch <= "\u08ff" for ch in line):   # Arabic/Hebrew: force right-to-left
                 line = "\u202b" + line + "\u202c"
-            lines.append(f"Dialogue: 0,{_ts(s0)},{_ts(e)},Default,,0,0,0,,{{\\fscx92\\fscy92"
-                         f"\\t(0,80,\\fscx100\\fscy100)}}{line}")
+            anim = bounce if k == 0 else ""
+            lines.append(f"Dialogue: 0,{_ts(s0)},{_ts(e)},Default,,0,0,0,,{{{anim}{xtags}}}{line}")
     if tt and tt.get("text"):
         line = str(tt["text"]).replace("{", "").replace("}", "")
         if cens: line = censor.mask_text(line)
         if any("\u0590" <= ch <= "\u08ff" for ch in line):
             line = "\u202b" + line + "\u202c"
         lines.append(f"Dialogue: 1,{_ts(tt['t0'])},{_ts(tt['t1'])},Title,,0,0,0,,{{\\fad(250,350)}}{line}")
+    if hk and hk.get("text") and not (tt and tt.get("text")):
+        line = str(hk["text"]).replace("{", "").replace("}", "")
+        if cens: line = censor.mask_text(line)
+        line = line.upper() if upper else line
+        if any("\u0590" <= ch <= "\u08ff" for ch in line): line = "\u202b" + line + "\u202c"
+        lines.append(f"Dialogue: 2,{_ts(hk['t0'])},{_ts(hk['t1'])},Hook,,0,0,0,,{{\\fad(120,300)\\fscx80\\fscy80\\t(0,140,\\fscx100\\fscy100)}}{line}")
     Path(path).write_text(head + "\n".join(lines) + "\n", "utf-8")
     return len(lines)
 
@@ -479,16 +509,33 @@ def _plan_speaker(video, start, end, fw, fh, tr, prog, log, clip):
         return None
 
 def render_clip(video, info, tr, clip, out_path, layout="auto", cap_style="pop",
-                captions=True, log=print, prog=None, mode="auto", webcam=None, narr=None, censor_job=None):
+                captions=True, log=print, prog=None, mode="auto", webcam=None, narr=None, censor_job=None, out_info=None):
+    from . import fx, extras
     ed = clip.get("edit") or {}
     layout = ed.get("layout") or layout
     cp = ed.get("captions") or {}
     cap_style = cp.get("style") or cap_style
     if cap_style == "off": captions = False
     start, end = float(clip["start"]), float(clip["end"])
-    dur = end - start
+    start0, end0 = start, end
     out_path = Path(out_path)
     work = out_path.parent
+    info_out = out_info if out_info is not None else {}
+    lk = fx.look(ed); shape = lk["shape"]; W, H = fx.SHAPES[shape]; info_out["shape"] = shape
+    if shape == "16:9" and layout != "manual": layout = "fit"          # a wide clip shows the whole frame
+    elif shape != "9:16" and layout == "speaker": layout = "auto"
+    if lk["jumpcut"]:
+        plan = fx.jumpcut_plan(tr["words"], start, end, float(lk["jc_gap"] or 0.45), bool(lk["jc_fillers"]))
+        if plan:
+            if prog: prog(0.01, "Cutting out pauses")
+            try:
+                jc = fx.build_jumpcut(video, plan, start, work / f"clip{clip['id']}_jc.mp4", _enc())
+                video, start, end = jc, 0.0, plan["dur"]; tr = dict(tr, words=plan["words"])
+                info_out["jumpcut"] = {"saved": plan["saved"], "cuts": len(plan["segs"]) - 1, "fillers": plan["fillers"]}
+                log(f"clip {clip['id']}: jump cuts took out {plan['saved']:.1f} s ({len(plan['segs']) - 1} cuts, {plan['fillers']} with filler words)")
+            except Exception as e:
+                log(f"clip {clip['id']}: jump cuts skipped ({type(e).__name__}: {str(e)[:120]})")
+    dur = end - start
     raw = work / f"clip{clip['id']}_raw.mp4"
     ass_name = f"clip{clip['id']}.ass"
     cens = censor.enabled(ed.get("censor"), censor_job)
@@ -501,9 +548,44 @@ def render_clip(video, info, tr, clip, out_path, layout="auto", cap_style="pop",
     if tts and nr["caption"]:
         sp = float((ed.get("video") or {}).get("speed") or 1.0)
         title_ev = {"text": nr["text"], "t0": 0.15 / sp, "t1": (0.3 + tts[1] + 0.5) / sp}
-    n_cap = write_ass(work / ass_name, tr["words"] if captions else [], start, end, cap_style,
-                      {**cp, "edits": ed.get("word_edits"), "title": title_ev, "censor": cens}) if (captions or title_ev) else 0
-    ass = f",ass={ass_name}" if n_cap else ""
+    cap_words = tr["words"]
+    want = (lk.get("cap_lang") or "").strip().lower()
+    if captions and want and want[:2] != str(tr.get("language") or "")[:2]:
+        if prog: prog(0.015, "Translating captions")
+        ws = [w for w in tr["words"] if w["s"] >= start - 0.05 and w["e"] <= end + 0.3 and str(w["w"]).strip()]
+        tw = fx.translate_words(ws, want, work / "translations", log)
+        if tw: cap_words = tw; info_out["cap_lang"] = want; log(f"clip {clip['id']}: captions translated to {fx.LANGS.get(want, want)}")
+    per = max(1, min(6, int(cp.get("per") or 3)))
+    hook = None
+    if lk["hook"] != "off" and not title_ev:
+        if lk["hook"] == "text": htxt = (lk.get("hook_text") or "").strip()
+        elif clip.get("hook") and clip.get("hook_src") == [round(start0, 2), round(end0, 2)]: htxt = clip["hook"]
+        else:
+            if prog: prog(0.018, "Writing the hook")
+            said = " ".join(str(w["w"]) for w in tr["words"] if w["s"] >= start - 0.05 and w["e"] <= end + 0.3)
+            htxt, by_ai = fx.make_hook(said, clip.get("title") or "", tr.get("language"))
+            info_out["hook"] = htxt; info_out["hook_src"] = [round(start0, 2), round(end0, 2)]
+            if not by_ai: log(f"clip {clip['id']}: hook uses the clip title (the AI model gave no usable hook)")
+        if htxt: hook = {"text": htxt, "t0": 0.05, "t1": min(2.8, max(1.0, dur - 0.2))}
+    broll = []
+    if lk["broll"]:
+        if prog: prog(0.02, "Finding B-roll")
+        ws = [w for w in tr["words"] if w["s"] >= start - 0.05 and w["e"] <= end + 0.3 and str(w["w"]).strip()]
+        broll = fx.broll_sources([dict(b, t=b["t"] - start) for b in fx.broll_plan(ws, log)], shape, log)
+        broll = [b for b in broll if b["t"] + 0.5 < dur]
+        if broll: info_out["broll"] = [{"t": b["t"], "q": b["q"], "credit": b.get("credit")} for b in broll]
+    emojis = []
+    if captions and lk["emoji"]:
+        cw_ = [w for w in cap_words if w["s"] >= start - 0.05 and w["e"] <= end + 0.3 and str(w["w"]).strip()]
+        for k, (t0, t1, ch) in enumerate(fx.emoji_plan(cw_, per)):
+            png = fx.emoji_png(ch, work / f"clip{clip['id']}_emo{k}.png", int(150 * W / 1080))
+            if png: emojis.append((t0 - start, t1 - start, png))
+        if emojis: info_out["emoji"] = len(emojis)
+    n_cap = write_ass(work / ass_name, cap_words if captions else [], start, end, cap_style,
+                      {**cp, "edits": ed.get("word_edits"), "title": title_ev, "censor": cens, "W": W, "H": H,
+                       "emph": lk["emph"], "hook": hook}) if (captions or title_ev or hook) else 0
+    decor = bool(broll or emojis)
+    ass = f",ass={ass_name}" if n_cap and not decor else ""
     fw, fh = info["width"], info["height"]
     ts = xs = cam = spk = None
     used = layout
@@ -528,7 +610,7 @@ def render_clip(video, info, tr, clip, out_path, layout="auto", cap_style="pop",
                 used = "fit"        # gameplay is the content: never zoom on faces
             else:
                 used = "follow" if ratio >= 0.4 else "fit"
-                if used == "follow":    # two or more people on screen: cut to whoever is talking
+                if used == "follow" and shape == "9:16":    # two or more people on screen: cut to whoever is talking
                     spk = _plan_speaker(video, start, end, fw, fh, tr, prog, log, clip)
                     if spk and spk["people"] >= 2 and spk["segments"]:
                         used = "speaker"
@@ -538,7 +620,7 @@ def render_clip(video, info, tr, clip, out_path, layout="auto", cap_style="pop",
     if used == "follow":
         cap = cv2.VideoCapture(str(video))
         fps = cap.get(cv2.CAP_PROP_FPS) or 30
-        cw = min(fw, int(fh * 9 / 16))
+        cw = min(fw, int(fh * W / H))
         n = int(dur * fps)
         path = smooth_path(ts, xs, fps, n)
         cap.set(cv2.CAP_PROP_POS_MSEC, start * 1000)
@@ -566,7 +648,7 @@ def render_clip(video, info, tr, clip, out_path, layout="auto", cap_style="pop",
     else:
         if used == "stack":     # webcam on top, gameplay below (gameplay slice avoids the webcam)
             bx1, by1, bx2, by2 = cam
-            top_h = 700
+            top_h = int(700 * H / 1920)
             cropw = (bx2 - bx1) * fw
             croph = cropw * top_h / W
             if croph < (by2 - by1) * fh:
@@ -606,7 +688,7 @@ def render_clip(video, info, tr, clip, out_path, layout="auto", cap_style="pop",
         elif used == "manual":  # user-placed crop box, optional pan to a second position
             m = ed.get("manual") or {}
             ch = int(max(0.25, min(1.0, float(m.get("zoom", 1.0)))) * fh) // 2 * 2
-            cw = int(ch * 9 / 16) // 2 * 2
+            cw = min(fw, int(ch * W / H)) // 2 * 2
             def px(c): return int(np.clip(float(c) * fw - cw / 2, 0, fw - cw))
             x0 = px(m.get("cx", 0.5))
             x1 = px(m["cx2"]) if m.get("cx2") not in (None, "") else x0
@@ -614,7 +696,7 @@ def render_clip(video, info, tr, clip, out_path, layout="auto", cap_style="pop",
             xe = f"{x0}+({x1}-{x0})*t/{dur:.3f}" if x1 != x0 else str(x0)
             fc = f"[0:v]crop={cw}:{ch}:x='{xe}':y={y0},scale={W}:{H}:flags=lanczos,format=yuv420p{ass}[v]"
         elif used == "game":    # gameplay only, centered 9:16 crop
-            fc = f"[0:v]crop=ih*9/16:ih,scale={W}:{H},format=yuv420p{ass}[v]"
+            fc = f"[0:v]crop='min(iw,ih*{W}/{H})':'min(ih,iw*{H}/{W})',scale={W}:{H},format=yuv420p{ass}[v]"
         else:                   # fit: full frame over a blurred copy
             fc = (f"[0:v]split[a][b];[a]scale={W}:{H}:force_original_aspect_ratio=increase,"
                   f"crop={W}:{H},boxblur=30:5[bg];[b]scale={W}:-2[fg];"
@@ -623,6 +705,24 @@ def render_clip(video, info, tr, clip, out_path, layout="auto", cap_style="pop",
                "-filter_complex", fc, "-map", "[v]", "-map", "0:a?", *_enc(),
                "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", raw.name]
         _run_ffmpeg(cmd, work, dur, prog, 0.08, 0.9)
+    if decor:
+        if prog: prog(0.9, "Adding B-roll and emoji")
+        dec = work / f"clip{clip['id']}_dec.mp4"
+        pos = cp.get("pos") or "bottom"; size = int(cp.get("size") or 84); eh = int(150 * W / 1080)
+        mv = int({"bottom": 420, "middle": 0, "top": 260}[pos] * H / 1920)
+        ey = {"bottom": H - mv - size * 1.5 - eh, "middle": H / 2 - size - eh - 10, "top": mv + size * 1.6 + 10}[pos]
+        try:
+            fx.decorate(raw, dec, W, H, ass_name if n_cap else None, broll, emojis, max(10, ey), dur, work, _enc())
+            raw.unlink(missing_ok=True); dec.replace(raw)
+            if broll: log(f"clip {clip['id']}: B-roll " + ", ".join(f"\"{b['q']}\" at {b['t']:.1f} s ({b.get('credit')})" for b in broll))
+        except Exception as e:
+            log(f"clip {clip['id']}: B-roll/emoji pass failed, captions added without them ({str(e)[:120]})")
+            dec.unlink(missing_ok=True)
+            if n_cap:
+                fb = work / f"clip{clip['id']}_cap.mp4"
+                try: fx._run(["-i", raw.name, "-vf", f"ass={ass_name}", "-map", "0:v", "-map", "0:a?", "-c:a", "copy"] + _enc() + [fb.name], cwd=work); raw.unlink(missing_ok=True); fb.replace(raw)
+                except Exception: fb.unlink(missing_ok=True)
+        for _, _, png in emojis: Path(png).unlink(missing_ok=True)
     if prog: prog(0.93, "Balancing loudness")
     if ed.get("audio") or ed.get("video"):
         if prog: prog(0.9, "Applying sound and video effects")
@@ -638,6 +738,9 @@ def render_clip(video, info, tr, clip, out_path, layout="auto", cap_style="pop",
     else:
         shutil.copy2(raw, out_path); ok = True
     raw.unlink(missing_ok=True)
+    for f in work.glob(f"clip{clip['id']}_jc.mp4"): f.unlink(missing_ok=True)
+    try: extras.write_srt(out_path.with_suffix(".srt"), cap_words, start, end, cens)      # before branding, which shifts it
+    except Exception as e: log(f"clip {clip['id']}: subtitle file skipped ({type(e).__name__})")
     try:
         from . import brand
         if brand.active():

@@ -257,6 +257,20 @@ When a new version is on GitHub, an **Update** button appears in the top bar. Cl
 
 **Settings > About** shows your version and has **Check for updates** and a switch to stop the prompt. The check only asks GitHub which version is newest. Nothing about you or your videos is sent.
 
+## 20. Shape and extras
+
+In the clip editor, the **Shape and extras** tab has:
+
+- **Shape:** vertical 9:16, portrait 4:5, square 1:1 or wide 16:9. Wide clips always show the whole picture. Cut to speaker only works for vertical clips; other shapes follow the face.
+- **Jump cuts:** cut pauses longer than the limit you set, and optionally filler words (um, uh, erm). The clip gets shorter; the log says how many seconds were taken out.
+- **Hook:** a big headline over the first seconds. Let the AI write it from the clip, or type your own. It is hidden when the narrated title is shown.
+- **B-roll:** the AI picks up to 3 things that are said and shows a short matching video over them. Videos come from your own folder (named like `city traffic.mp4`) or, with a free key, from Pexels. Set the source in **Settings > Clipping > Clip style**.
+- **Use these for every clip in this video** copies these choices and the caption extras to every clip, with or without re-rendering them.
+
+The **Captions** tab adds new styles (bold, neon, words on a box), **Make key words stand out**, **Add emoji** and **Caption language** (translated captions). Translation, AI hooks and B-roll need a connected AI model; without one the clip is made without them and the log says so.
+
+Defaults for all of these are in **Settings > Clipping > Clip style**.
+
 ## Tips
 
 - Gaming videos: keep **Read on-screen text** on. It makes KILL, VICTORY and ACE moments score higher. It is slow on long videos if a model also uses your graphics card.

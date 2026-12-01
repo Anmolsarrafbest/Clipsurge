@@ -626,3 +626,57 @@ def test_title_questions_and_idea_requests_never_rename(monkeypatch):
     assert "called" in assist.existing_command(j, "rename clip 3 please") and done == []
     assist.LAST.put("JT", pending=None, pending_rename=None)
     assist.existing_command(j, "rename clip 3 to Robots attack"); assert done == ["Robots attack"]
+
+# ---------------------------------------------------------------- clip extras (fx)
+def _w(seq):
+    out, t = [], 0.0
+    for tok in seq:
+        if isinstance(tok, (int, float)): t += tok; continue
+        out.append({"w": tok, "s": round(t, 2), "e": round(t + 0.3, 2)}); t += 0.35
+    return out
+
+def test_jump_cuts_shorten_long_pauses_and_drop_filler_words():
+    from clipsurge import fx
+    ws = _w(["so", "this", "is", 1.5, "the", "um", "plan", "for", "today", 0.1, "okay"])
+    p = fx.jumpcut_plan(ws, 0.0, ws[-1]["e"] + 0.5, gap=0.45, fillers=True)
+    assert p and p["saved"] > 1.0 and len(p["segs"]) >= 2
+    assert "um" not in [w["w"] for w in p["words"]]
+    ts = [w["s"] for w in p["words"]]; assert ts == sorted(ts) and p["words"][-1]["e"] <= p["dur"] + 0.01
+    assert fx.jumpcut_plan(_w(["no", "pauses", "here", "at", "all"]), 0, 2.0) is None     # nothing worth cutting
+
+def test_arabic_highlighted_line_puts_runs_in_reverse_order(tmp_path):
+    from clipsurge import render
+    ws = [{"w": w, "s": 0.5 * i, "e": 0.5 * i + 0.4} for i, w in enumerate(["بدأ", "المحرك", "الرئيسي"])]
+    render.write_ass(tmp_path / "a.ass", ws, 0, 2, "pop", {"per": 3, "upper": False})
+    ev = [l for l in (tmp_path / "a.ass").read_text("utf-8").splitlines() if l.startswith("Dialogue")]
+    first = ev[0].split(",,", 1)[1]
+    assert first.index("الرئيسي") < first.index("المحرك") < first.index("بدأ")   # libass lays runs out left to right
+
+def test_caption_lines_break_at_long_pauses(tmp_path):
+    from clipsurge import render, extras
+    ws = _w(["one", "two", 3.0, "three", "four"])
+    render.write_ass(tmp_path / "a.ass", ws, 0, 6, "pop", {"per": 4})
+    ev = [l for l in (tmp_path / "a.ass").read_text("utf-8").splitlines() if l.startswith("Dialogue")]
+    assert not any("ONE" in l and "THREE" in l for l in ev)
+    extras.write_srt(tmp_path / "a.srt", ws, 0, 6)
+    assert (tmp_path / "a.srt").read_text("utf-8").count("-->") == 2
+
+def test_key_words_emoji_and_look_resolution():
+    from clipsurge import fx
+    ws = _w(["he", "made", "a", "million", "dollars", "money"])
+    assert fx.emoji_plan(_w(["she", "made", "it"]), 3) == []      # "made" is not "mad"
+    assert fx.emph_ids(ws, 3)                                    # "million" stands out
+    assert fx.emoji_plan(ws, 3)[0][2] == "\U0001F4B0"
+    lk = fx.look({"look": {"shape": "1:1", "jumpcut": True}, "captions": {"emoji": True}})
+    assert lk["shape"] == "1:1" and lk["jumpcut"] and lk["emoji"] and fx.look({"look": {"shape": "bad"}})["shape"] == "9:16"
+
+def test_translated_words_stay_inside_the_time_someone_speaks(monkeypatch, tmp_path):
+    from clipsurge import fx, llm
+    ws = _w(["hello", "there", 4.0, "friend."])
+    monkeypatch.setattr(llm, "chat_json", lambda *a, **k: {"lines": ["hola ahí", "amigo mío"]})
+    out = fx.translate_words(ws, "es", tmp_path)
+    assert [w["w"] for w in out] == ["hola", "ahí", "amigo", "mío"]
+    for w in out:                       # nothing lands in the 4 s pause
+        assert not (ws[1]["e"] + 0.05 < w["s"] < ws[2]["s"] - 0.05)
+    monkeypatch.setattr(llm, "chat_json", lambda *a, **k: None)
+    assert fx.translate_words(_w(["new", "text"]), "es", tmp_path) is None

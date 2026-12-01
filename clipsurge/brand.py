@@ -155,11 +155,16 @@ def shift_srt(srt, changes):
         return f"{fmt(move(a))} --> {fmt(move(a) + (e - a) if e != b else move(b))}"
     srt.write_text(pat.sub(sub, srt.read_text("utf-8")), "utf-8")
 
+def _size(path):
+    r = subprocess.run([FFMPEG, "-hide_banner", "-i", str(path)], capture_output=True, text=True, env=_env())
+    m = re.search(r"Video:.*?(\d{3,5})x(\d{3,5})", r.stderr)
+    return (int(m.group(1)), int(m.group(2))) if m else None
+
 def intro_len():
     c = cfg(); return c["intro"] if c["enabled"] and (DIR / "intro.mp4").exists() else 0.0
 
-def _overlay(c):
-    return f"scale={int(W * c['size'] / 100)}:-1,format=rgba,colorchannelmixer=aa={c['opacity'] / 100:.2f}", POS[c["pos"]]
+def _overlay(c, w=None):
+    return f"scale={int((w or W) * c['size'] / 100)}:-1,format=rgba,colorchannelmixer=aa={c['opacity'] / 100:.2f}", POS[c["pos"]]
 
 def apply(path, work, log=print):
     """Brand the finished clip in place. Any failure leaves the clip untouched."""
@@ -175,18 +180,22 @@ def apply(path, work, log=print):
     if outro: cmd += ["-i", str(outro)]; idx["o"] = n; n += 1
     if adf: cmd += ["-i", str(adf)]; idx["a"] = n; n += 1
     if not has_a: cmd += ["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo"]; idx["s"] = n; n += 1
-    fc = [f"[0:v]scale={W}:{H}:force_original_aspect_ratio=decrease,pad={W}:{H}:(ow-iw)/2:(oh-ih)/2,fps=30,setsar=1,format=yuv420p[m0]"]
+    cw, ch = _size(path) or (W, H)                       # the clip's own shape (9:16, 1:1, 4:5 or 16:9)
+    fit = lambda i, lab: f"[{i}:v]scale={cw}:{ch}:force_original_aspect_ratio=decrease,pad={cw}:{ch}:(ow-iw)/2:(oh-ih)/2,fps=30,setsar=1,format=yuv420p[{lab}]"
+    fc = [f"[0:v]scale={cw}:{ch}:force_original_aspect_ratio=decrease,pad={cw}:{ch}:(ow-iw)/2:(oh-ih)/2,fps=30,setsar=1,format=yuv420p[m0]"]
+    for k, lab in (("i", "iv"), ("o", "ov"), ("a", "av")):
+        if k in idx: fc.append(fit(idx[k], lab))
     if mark:
-        f, xy = _overlay(c); fc.append(f"[{idx['m']}:v]{f}[wm]"); fc.append(f"[m0][wm]overlay={xy}:format=auto,format=yuv420p[mv]")
+        f, xy = _overlay(c, cw); fc.append(f"[{idx['m']}:v]{f}[wm]"); fc.append(f"[m0][wm]overlay={xy}:format=auto,format=yuv420p[mv]")
     else: fc.append("[m0]null[mv]")
     a_in = f"[{idx['s']}:a]atrim=0:{_probe(path)[0]:.2f}," if not has_a else "[0:a]"
     fc.append(f"{a_in}aresample=48000,aformat=channel_layouts=stereo[ma]")
     if adf:                                              # the ad goes in at the middle: first half, ad, second half
         fc.append(f"[mv]split=2[mva][mvb];[ma]asplit=2[maa][mab];[mva]trim=0:{cut:.3f},setpts=PTS-STARTPTS[v1];[maa]atrim=0:{cut:.3f},asetpts=PTS-STARTPTS[a1];"
                   f"[mvb]trim=start={cut:.3f},setpts=PTS-STARTPTS[v2];[mab]atrim=start={cut:.3f},asetpts=PTS-STARTPTS[a2]")
-        mid = f"[v1][a1][{idx['a']}:v][{idx['a']}:a][v2][a2]"
+        mid = f"[v1][a1][av][{idx['a']}:a][v2][a2]"
     else: mid = "[mv][ma]"
-    parts = ([f"[{idx['i']}:v][{idx['i']}:a]"] if intro else []) + [mid] + ([f"[{idx['o']}:v][{idx['o']}:a]"] if outro else [])
+    parts = ([f"[iv][{idx['i']}:a]"] if intro else []) + [mid] + ([f"[ov][{idx['o']}:a]"] if outro else [])
     nseg = len(parts) + (2 if adf else 0)
     fc.append("".join(parts) + f"concat=n={nseg}:v=1:a=1[v][a]")
     from .render import _enc

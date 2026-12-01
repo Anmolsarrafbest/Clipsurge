@@ -144,9 +144,11 @@ def _srt_time(t):
 
 def write_srt(path, words, start, end, censor_on=False):
     ws = [w for w in words if w["s"] >= start - 0.05 and w["e"] <= end + 0.3]
-    out = []
-    for n, g in enumerate(range(0, len(ws), 4), 1):
-        grp = ws[g:g + 4]
+    out = []; starts = []
+    for i in range(len(ws)):                    # 4 words a line, and a new line after a pause longer than 1 s
+        if i == 0 or i - starts[-1] >= 4 or ws[i]["s"] - ws[i - 1]["e"] > 1.0: starts.append(i)
+    for n, (g, g2) in enumerate(zip(starts, starts[1:] + [len(ws)]), 1):
+        grp = ws[g:g2]
         out.append(f"{n}\n{_srt_time(grp[0]['s'] - start)} --> {_srt_time(grp[-1]['e'] - start)}\n"
                    + " ".join(__import__("clipsurge.censor", fromlist=["x"]).mask_word(w["w"]) if censor_on else w["w"] for w in grp) + "\n")
     Path(path).write_text("\n".join(out), "utf-8")

@@ -707,3 +707,6 @@ ol.guide{margin:10px 0;padding-left:20px;display:grid;gap:7px}ol.guide code{padd
 .ttabs{flex-wrap:nowrap;overflow-x:auto}.ttabs button{white-space:nowrap;padding:12px 14px;letter-spacing:.09em;font-size:11.5px}
 
 .brad{grid-column:1/-1;border-top:1px solid var(--ln);margin-top:18px;padding-top:6px}
+/* checkboxes inside two/three-column forms: box left of the text (the column rule for .two label used to stack them) */
+.two label.chk,.three label.chk,.edpanel label.chk,#settingsView .two label.chk,#settingsView .three label.chk{flex-direction:row!important;align-items:flex-start;gap:10px;color:var(--tx)}
+.two label.chk>input[type=checkbox],.three label.chk>input[type=checkbox],.edpanel label.chk>input[type=checkbox]{width:auto;flex:none;margin:2px 0 0}

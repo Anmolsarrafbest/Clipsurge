@@ -1,10 +1,14 @@
 /* Copyright (c) 2026 unlimitedera. All Rights Reserved. Clip editor: timing, crop, captions, sound, look. */
 let GN={enabled:false,title_caption:false};const loadGN=()=>jget("/api/settings").then(r=>{GN={...GN,...(r.settings.narration||{})}}).catch(()=>{});loadGN();
+let GL={shape:"9:16",jumpcut:false,jc_gap:0.45,jc_fillers:true,hook:"off",hook_text:"",emph:false,emoji:false,cap_lang:"",broll:false};
+const loadGL=()=>jget("/api/settings").then(r=>{GL={...GL,...(r.settings.look||{})}}).catch(()=>{});loadGL();
+const SHAPES=[["9:16","Vertical 9:16","Shorts, TikTok, Reels",9/16],["4:5","Portrait 4:5","Instagram and Facebook feed",4/5],["1:1","Square 1:1","Feeds, X, LinkedIn",1],["16:9","Wide 16:9","YouTube, X, websites",16/9]];
+const CAP_LANGS=[["","Same as spoken"],["en","English"],["ar","Arabic"],["es","Spanish"],["fr","French"],["de","German"],["pt","Portuguese"],["it","Italian"],["tr","Turkish"],["ru","Russian"],["hi","Hindi"],["id","Indonesian"],["ja","Japanese"],["ko","Korean"],["zh","Chinese"],["nl","Dutch"],["pl","Polish"],["ur","Urdu"],["fa","Persian"]];
 const VOICES=[["","None"],["deep","Deep"],["high","High"],["chipmunk","Chipmunk"],["monster","Monster"],["robot","Robot"],["radio","Radio"],["telephone","Telephone"],["megaphone","Megaphone"],["echo","Echo"],["stadium","Stadium"]];
 const LAYOUTS=[["","Project default","Uses the crop chosen for the video"],["auto","Auto","Finds the webcam, else follows the action"],["stack","Webcam + gameplay","Webcam on top, game below"],["game","Gameplay only","Centered vertical slice of the screen"],["fit","Whole screen","Full frame over a blurred copy"],["follow","Follow face","Keeps one face in frame"],["speaker","Cut to speaker","Hard cuts to whoever is talking, no camera movement"],["manual","Manual crop","You place the crop box, optionally pan across the clip"]];
 
 async function openEditor(jid,cid,onSaved){
- loadGN();
+ loadGN();await loadGL();
  let job;try{job=await jget("/api/jobs/"+jid)}catch(e){toast("Cannot open editor","err");return}
  const clip=job.clips.find(c=>c.id==cid);if(!clip)return;
  const S={jid,cid,job,start:clip.start,end:clip.end,dur:job.info?.duration||clip.end+60,tab:"timing",
@@ -14,7 +18,7 @@ async function openEditor(jid,cid,onSaved){
  const m=modal(`<div class="ed"><div class="edhead"><div><b>Edit clip</b> <span class="mu">${esc(clip.title||"")}</span></div><button class="g sm" data-close>Close</button></div>
   <div class="edbody"><aside class="edprev"><div class="phone sm"><video controls loop playsinline preload="metadata"></video><div class="ph hide"><span class="pt"></span><div class="bar"><b></b></div></div></div>
    <div class="mu small" data-status></div><div class="mu small" data-len></div></aside>
-  <section class="edmain"><div class="tabs" role="tablist">${[["timing","Timing"],["crop","Crop"],["captions","Captions"],["sound","Sound"],["look","Look"]].map(([k,t])=>`<button role="tab" data-t="${k}">${t}</button>`).join("")}</div><div class="edpanel" data-panel></div></section></div>
+  <section class="edmain"><div class="tabs" role="tablist">${[["timing","Timing"],["crop","Crop"],["captions","Captions"],["sound","Sound"],["look","Look"],["extras","Shape and extras"]].map(([k,t])=>`<button role="tab" data-t="${k}">${t}</button>`).join("")}</div><div class="edpanel" data-panel></div></section></div>
   <div class="mfoot"><button class="g" data-reset>Reset edits</button><span class="grow"></span><button class="g" data-save>Save</button><button data-render>Save and render</button></div></div>`,{full:true,sticky:true});
  const q=s=>m.box.querySelector(s);
  q("[data-close]").onclick=()=>m.close();
@@ -32,7 +36,9 @@ async function openEditor(jid,cid,onSaved){
  async function panel(){
   m.box.querySelectorAll(".tabs button").forEach(b=>{b.classList.toggle("on",b.dataset.t==S.tab);b.setAttribute("aria-selected",b.dataset.t==S.tab)});
   const P=q("[data-panel]");
-  if(S.tab=="timing")await timing(P);else if(S.tab=="crop")crop(P);else if(S.tab=="captions")await captions(P);else if(S.tab=="sound")sound(P);else look(P)}
+  if(S.tab=="timing")await timing(P);else if(S.tab=="crop")crop(P);else if(S.tab=="captions")await captions(P);else if(S.tab=="sound")sound(P);else if(S.tab=="extras")extras(P);else look(P)}
+ const lv=k=>(ed().look||{})[k]??GL[k];
+ const ratio=()=>(SHAPES.find(s=>s[0]==lv("shape"))||SHAPES[0])[3];
 
  async function timing(P){
   await loadWords();
@@ -96,7 +102,7 @@ async function openEditor(jid,cid,onSaved){
   P.querySelector("[data-mt]").oninput=e=>{P.querySelector('[data-v=mt]').textContent=fmt(+e.target.value)};
   P.querySelector("[data-mt]").onchange=loadImg;
   function place(){
-   const iw=img.clientWidth,ih=img.clientHeight;if(!iw)return;const z=mn.zoom??1,h=z*ih,w=h*9/16;
+   const iw=img.clientWidth,ih=img.clientHeight;if(!iw)return;const z=mn.zoom??1;let h=z*ih,w=h*ratio();if(w>iw){w=iw;h=w/ratio()}
    const set=(el,cx,cy)=>{el.style.height=h+"px";el.style.width=w+"px";el.style.left=Math.min(iw-w,Math.max(0,cx*iw-w/2))+"px";el.style.top=Math.min(ih-h,Math.max(0,cy*ih-h/2))+"px"};
    set(A,mn.cx??0.5,mn.cy??0.5);const pan=mn.cx2!=null;B.classList.toggle("hide",!pan);if(pan)set(B,mn.cx2,mn.cy??0.5);
    A.classList.toggle("act",!pan||S.mWhich=="a");B.classList.toggle("act",pan&&S.mWhich=="b")}
@@ -113,12 +119,15 @@ async function openEditor(jid,cid,onSaved){
  async function captions(P){
   await loadWords();const c=sub("captions");const edits=ed().word_edits||{};
   P.innerHTML=`<div class="two">
-   <label>Style<select data-c="style">${[["","Project default"],["pop","Pop (word highlight)"],["clean","Clean"],["fire","Fire"],["off","No captions"]].map(([k,t])=>`<option value="${k}" ${(c.style||"")==k?"selected":""}>${t}</option>`).join("")}</select></label>
+   <label>Style<select data-c="style">${[["","Project default"],["pop","Pop (word highlight)"],["bold","Bold (big, bouncy)"],["neon","Neon glow"],["box","Words on a box"],["clean","Clean"],["fire","Fire"],["off","No captions"]].map(([k,t])=>`<option value="${k}" ${(c.style||"")==k?"selected":""}>${t}</option>`).join("")}</select></label>
    <label>Position<select data-c="pos">${[["bottom","Bottom"],["middle","Middle"],["top","Top"]].map(([k,t])=>`<option value="${k}" ${(c.pos||"bottom")==k?"selected":""}>${t}</option>`).join("")}</select></label>
    ${sl("Size","size",40,140,2,c.size||84)}${sl("Words per line","per",1,6,1,c.per||3)}
    <label>Highlight color<input type="color" data-c="hi" value="${c.hi||"#c6ff3d"}"></label>
    <label>Bad language<select data-cs>${[["","Follow the setting above"],["on","Hide curse words"],["off","Show as spoken"]].map(([k,t])=>`<option value="${k}" ${(ed().censor||"")==k?"selected":""}>${t}</option>`).join("")}</select></label>
-   <label class="chk"><input type="checkbox" data-c="upper" ${c.upper===false?"":"checked"}><span>ALL CAPS</span></label></div>
+   <label class="chk"><input type="checkbox" data-c="upper" ${c.upper===false?"":"checked"}><span>ALL CAPS</span></label>
+   <label class="chk"><input type="checkbox" data-c="emph" ${(c.emph??GL.emph)?"checked":""}><span>Make key words stand out <small class="mu">(one bigger yellow word per line, like numbers and strong words)</small></span></label>
+   <label class="chk"><input type="checkbox" data-c="emoji" ${(c.emoji??GL.emoji)?"checked":""}><span>Add emoji <small class="mu">(a matching emoji pops up above some lines, a few per clip)</small></span></label>
+   <label>Caption language<select data-c="cap_lang">${CAP_LANGS.map(([k,t])=>`<option value="${k}" ${(c.cap_lang??GL.cap_lang??"")==k?"selected":""}>${t}</option>`).join("")}</select><small class="mu">Translating needs a connected AI model. Each sentence is translated whole and shown while it is spoken.</small></label></div>
    <div class="capprev"><div class="capmock ${c.pos||"bottom"}" style="font-size:${Math.round((c.size||84)/5)}px"><span>${(c.upper===false?"this is":"THIS IS")}</span> <b style="color:${c.hi||"#c6ff3d"}">${c.upper===false?"your caption":"YOUR CAPTION"}</b></div></div>
    <div class="wordsbar"><b>Fix wording</b><span class="mu small">edit any misheard word</span></div>
    <div class="words edit">${S.words.filter(w=>w.s>=S.start-0.05&&w.e<=S.end+0.3).map(w=>`<input dir="auto" data-wi="${w.i}" value="${esc(edits[w.i]??w.w)}" size="${Math.max(3,(edits[w.i]??w.w).length)}" aria-label="word at ${fmt(w.s)}">`).join("")||'<span class="mu">No speech in this clip.</span>'}</div>`;
@@ -153,6 +162,32 @@ async function openEditor(jid,cid,onSaved){
   P.querySelector("[data-music]").onclick=async()=>{const r=await pickFiles({kind:"audio",multi:false,title:"Choose background music",okLabel:"Use"});if(r&&r[0]){a.music=r[0];sound(P)}};
   const nm=P.querySelector("[data-nomusic]");if(nm)nm.onclick=()=>{delete a.music;sound(P)}}
 
+ function extras(P){
+  const L=(ed().look=ed().look||{});const sh=lv("shape"),hk=lv("hook");
+  P.innerHTML=`<b>Shape</b><div class="cards">${SHAPES.map(([k,t,d])=>`<label class="card2 ${sh==k?"on":""}"><input type="radio" name="shape" value="${k}" ${sh==k?"checked":""}><b>${t}</b><span class="mu small">${d}</span></label>`).join("")}</div>
+   <p class="mu small">Wide clips always show the whole picture. Cut to speaker works for vertical clips only; other shapes follow the face instead.</p>
+   <b>Jump cuts</b><div class="two"><label class="chk"><input type="checkbox" data-l="jumpcut" ${lv("jumpcut")?"checked":""}><span>Cut out pauses <small class="mu">(shorter, faster clip; the timing tab still sets where it starts and ends)</small></span></label>
+    <label class="chk"><input type="checkbox" data-l="jc_fillers" ${lv("jc_fillers")?"checked":""} ${lv("jumpcut")?"":"disabled"}><span>Also cut filler words <small class="mu">(um, uh, erm)</small></span></label>
+    ${sl("Longest pause kept","jc_gap",0.2,1.5,0.05,lv("jc_gap")," s")}</div>
+   <b>Hook</b><p class="mu small">Big headline over the first seconds, so people keep watching. Hidden when the narrated title is shown.</p>
+   <div class="two"><label>Hook<select data-l="hook">${[["off","None"],["auto","Written by the AI from the clip"],["text","My own words"]].map(([k,t])=>`<option value="${k}" ${hk==k?"selected":""}>${t}</option>`).join("")}</select></label>
+    <label>Hook words<input type="text" dir="auto" data-l="hook_text" maxlength="70" value="${esc(lv("hook_text")||"")}" placeholder="He did not see this coming" ${hk=="text"?"":"disabled"}></label></div>
+   ${hk=="auto"&&S.job.clips.find(c=>c.id==S.cid)?.hook?`<p class="mu small">Last hook: "${esc(S.job.clips.find(c=>c.id==S.cid).hook)}"</p>`:""}
+   <b>B-roll</b><label class="chk"><input type="checkbox" data-l="broll" ${lv("broll")?"checked":""}><span>Add B-roll <small class="mu">(the AI picks up to 3 things that are said and shows a short matching video over them, from your folder or Pexels; set the source in Settings, Clipping, Clip style)</small></span></label>
+   <div class="trow" style="margin-top:14px"><button class="g" data-allsave>Use these for every clip in this video</button><button class="g" data-allrender>Use for every clip and re-render all</button></div>
+   <p class="mu small">Shape, jump cuts, hook, B-roll and the caption extras (style, key words, emoji, language) are copied. Timing and crop stay per clip. New videos follow Settings.</p>`;
+  P.querySelectorAll("[name=shape]").forEach(r=>r.onchange=()=>{L.shape=r.value;extras(P)});
+  P.querySelectorAll("[data-l]").forEach(el=>el.onchange=()=>{const k=el.dataset.l;L[k]=el.type=="checkbox"?el.checked:el.value;if(k=="jumpcut"||k=="hook")extras(P)});
+  P.querySelectorAll("[data-k=jc_gap]").forEach(el=>el.oninput=()=>{L.jc_gap=+el.value;P.querySelector("[data-v=jc_gap]").textContent=el.value+" s"});
+  const all=async(render)=>{const c=ed().captions||{},ids=S.job.clips.map(x=>x.id);
+   const cap={};for(const k of ["style","emph","emoji","cap_lang"])if(c[k]!==undefined)cap[k]=c[k];
+   if(!await save(false))return;
+   const r=await post(`/api/jobs/${jid}/batch`,{ids,action:"look",look:ed().look||{},captions:cap,render});
+   const j=await r.json();if(!r.ok){toast(j.detail||"Could not apply","err");return}
+   toast(render?`Re-rendering ${j.done} clips`:`Saved for ${ids.length} clips. Re-render them to see it.`);onSaved&&onSaved()};
+  P.querySelector("[data-allsave]").onclick=()=>all(false);
+  P.querySelector("[data-allrender]").onclick=async()=>{if(await confirmBox("Re-render every clip","Apply these choices to every clip in this video and render them all again? Hand-edited timing and crop are kept.","Re-render all"))all(true)}}
+
  function look(P){
   const v=sub("video");
   P.innerHTML=`<div class="two">${sl("Speed","speed",0.5,2,0.05,v.speed||1,"x")}${sl("Fade in","fade_in",0,3,0.1,v.fade_in||0," s")}${sl("Fade out","fade_out",0,3,0.1,v.fade_out||0," s")}
@@ -163,7 +198,7 @@ async function openEditor(jid,cid,onSaved){
  /* ---------------- save / render ---------------- */
  function payload(){
   const e=JSON.parse(JSON.stringify(S.ed));
-  for(const k of ["captions","audio","video","manual","narration"]){if(e[k]&&!Object.keys(e[k]).length)delete e[k]}
+  for(const k of ["captions","audio","video","manual","narration","look"]){if(e[k]&&!Object.keys(e[k]).length)delete e[k]}
   if(e.layout!="manual")delete e.manual;
   return {start:S.start,end:S.end,edit:e}}
  async function save(render){

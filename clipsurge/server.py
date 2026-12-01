@@ -1,6 +1,6 @@
 # Copyright (c) 2026 unlimitedera. All Rights Reserved.
 """Clipsurge web server: python -m clipsurge.server"""
-import datetime, json, shutil, threading
+import datetime, json, re, shutil, threading
 from pathlib import Path
 from fastapi import FastAPI, UploadFile, File, Form, HTTPException, Request
 from fastapi.responses import FileResponse, StreamingResponse
@@ -475,6 +475,80 @@ def edit_clip(jid: str, cid: int, e: ClipEdit, render: bool = False):
     for a in set(acts): learn.log_event(job.get("project"), jid, _clip(job, cid), a)
     if render and _clip(job, cid)["status"] == "queued": jobs.rerender(jid, [cid])
     return _clip(job, cid)
+
+class ClipBatch(BaseModel):
+    ids: list[int]
+    action: str                      # keep, unkeep, render, delete, look
+    look: dict | None = None         # for "look": shape, jumpcut, jc_gap, jc_fillers, hook, hook_text, broll
+    captions: dict | None = None     # for "look": style, emph, emoji, cap_lang
+    render: bool = False             # for "look": re-render afterwards
+
+LOOK_KEYS = ("shape", "jumpcut", "jc_gap", "jc_fillers", "hook", "hook_text", "broll")
+CAP_KEYS = ("style", "emph", "emoji", "cap_lang")
+
+@app.post("/api/jobs/{jid}/batch")
+def clip_batch(jid: str, b: ClipBatch):
+    """One action on many clips at once. Returns how many clips it touched."""
+    job = jobs.load(jid); have = {c["id"] for c in job["clips"]}
+    ids = [i for i in dict.fromkeys(b.ids) if i in have]
+    if not ids: raise HTTPException(400, "No clips selected")
+    if b.action == "delete":
+        done = 0
+        for cid in ids:
+            try: delete_clip(jid, cid); done += 1
+            except HTTPException: pass
+        return {"done": done, "of": len(ids)}
+    if b.action in ("keep", "unkeep"):
+        on = b.action == "keep"
+        def f(j):
+            for c in j["clips"]:
+                if c["id"] in ids: c["approved"] = on
+        job = jobs.update(jid, f)
+        for cid in ids: learn.log_event(job.get("project"), jid, _clip(job, cid), "keep_on" if on else "keep_off")
+        return {"done": len(ids), "of": len(ids)}
+    if b.action == "look":
+        lk = {k: v for k, v in (b.look or {}).items() if k in LOOK_KEYS}
+        cp = {k: v for k, v in (b.captions or {}).items() if k in CAP_KEYS}
+        def f(j):
+            for c in j["clips"]:
+                if c["id"] not in ids: continue
+                ed = c.setdefault("edit", {})
+                if lk: ed["look"] = {**(ed.get("look") or {}), **lk}
+                if cp: ed["captions"] = {**(ed.get("captions") or {}), **cp}
+        jobs.update(jid, f)
+        if not b.render: return {"done": len(ids), "of": len(ids)}
+    if b.action in ("render", "look"):
+        if jobs.load(jid)["state"] in ("running", "queued"): raise HTTPException(400, "Wait for the video to finish first")
+        q = []
+        def f(j):
+            for c in j["clips"]:
+                if c["id"] in ids and c.get("approved", True) and c["status"] not in ("queued", "rendering"):
+                    c["status"] = "queued"; q.append(c["id"])
+        jobs.update(jid, f)
+        if q: jobs.rerender(jid, q)
+        return {"done": len(q), "of": len(ids)}
+    raise HTTPException(400, "Unknown action")
+
+@app.get("/api/jobs/{jid}/zip")
+def clips_zip(jid: str, ids: str = ""):
+    """The chosen rendered clips (and their subtitle files) as one zip download."""
+    import io, zipfile
+    from fastapi.responses import StreamingResponse
+    job = jobs.load(jid); want = {int(x) for x in ids.split(",") if x.strip().isdigit()}
+    buf = io.BytesIO(); n = 0
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_STORED) as z:
+        for c in job["clips"]:
+            if want and c["id"] not in want: continue
+            if c.get("status") != "done" or not c.get("file"): continue
+            f = jobs.JOBS / jid / c["file"]
+            if not f.exists(): continue
+            safe = re.sub(r"[^\w\- ]+", "", (c.get("title") or "")).strip()[:50] or f"clip{c['id']}"
+            z.write(f, f"{c['id']:02d} {safe}.mp4"); n += 1
+            if f.with_suffix(".srt").exists(): z.write(f.with_suffix(".srt"), f"{c['id']:02d} {safe}.srt")
+    if not n: raise HTTPException(400, "None of these clips is rendered yet")
+    buf.seek(0)
+    name = re.sub(r"[^\w\- ]+", "", job.get("title") or "clips").strip()[:40] or "clips"
+    return StreamingResponse(buf, media_type="application/zip", headers={"Content-Disposition": f'attachment; filename="{name} clips.zip"'})
 
 @app.delete("/api/jobs/{jid}/clips/{cid}")
 def delete_clip(jid: str, cid: int):

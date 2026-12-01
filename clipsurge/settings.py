@@ -14,6 +14,8 @@ DEFAULTS = {
     "memory": {"mode": "auto", "vram_gb": 0, "ram_gb": 0},
     "transcribe": {"model": "auto", "language": "auto", "device": "auto"},
     "video": {"encoder": "auto", "lufs": -14, "caption_size": 84, "max_height": 1080},
+    "look": {"shape": "9:16", "jumpcut": False, "jc_gap": 0.45, "jc_fillers": True, "hook": "off", "hook_text": "",
+             "emph": False, "emoji": False, "cap_lang": "", "broll": False, "pexels_key": "", "broll_dir": ""},
     "ai": {
         "providers": [{"id": "lmstudio", "name": "LM Studio (local)", "kind": "lmstudio",
                        "base_url": "http://127.0.0.1:1234/v1", "api_key": "", "model": "",
@@ -55,6 +57,7 @@ def save(new):
     if new.get("obs", {}).get("password") == MASK:
         new["obs"]["password"] = cur["obs"]["password"]
     if new.get("surgeai", {}).get("search_key") == MASK: new["surgeai"]["search_key"] = cur.get("surgeai", {}).get("search_key", "")
+    if new.get("look", {}).get("pexels_key") == MASK: new["look"]["pexels_key"] = cur.get("look", {}).get("pexels_key", "")
     merged = _merge(cur, new)
     with _lock:
         FILE.write_text(json.dumps(merged, indent=1), "utf-8")
@@ -69,4 +72,5 @@ def public():
     if s["obs"]["password"]:
         s["obs"]["password"] = MASK
     if s.get("surgeai", {}).get("search_key"): s["surgeai"]["search_key"] = MASK
+    if s.get("look", {}).get("pexels_key"): s["look"]["pexels_key"] = MASK
     return s

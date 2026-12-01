@@ -58,7 +58,13 @@ Full guide, options and troubleshooting: [docs/INSTALL.md](docs/INSTALL.md)
 | **Find the best moments** | Reads the speech, loudness, on-screen text and YouTube chat spikes. An optional local AI model rates the moments and writes titles. |
 | **Projects with goals** | Tell it what to look for ("clutch plays", "funny reactions") and what to skip. Every video in the project follows those goals. |
 | **Smart vertical crop** | Webcam on top with gameplay below, centre slice, whole screen with blur, follow a face, **cut to whoever is speaking**, or place the crop yourself. |
-| **Captions** | Word by word captions in several styles, in any language, including Arabic and other right to left languages. |
+| **Captions** | Word by word captions in several styles (pop, bold, neon, on a box and more), in any language, including Arabic and other right to left languages. Key words can stand out in yellow and matching emoji can pop up. |
+| **Translated captions** | Show the captions in another language, for example English captions on an Arabic video. Uses your AI model. |
+| **Any shape** | Vertical 9:16, portrait 4:5, square 1:1 or wide 16:9, per clip or as the default. |
+| **Jump cuts** | Cut long pauses and filler words (um, uh) out of a clip so it moves faster. |
+| **Hook text** | A big headline over the first seconds, written by the AI from the clip or by you. |
+| **B-roll** | The AI picks things that are said and shows a short matching video over them, from your own folder or free Pexels videos. |
+| **Batch actions** | Keep, render, restyle or download many clips at once, as one zip. |
 | **Title narration** | A voice reads the clip title at the start, with the title shown on screen if you like. |
 | **Manual clipping** | Watch the full video and mark your own clips on a loudness timeline. |
 | **Editor** | Timing, crop, captions, sound (noise reduction, voice effects, music with ducking), look (speed, fades, colour). |

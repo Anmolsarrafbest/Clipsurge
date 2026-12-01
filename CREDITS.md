@@ -22,6 +22,8 @@ It is built on the work of many open source projects. Each one stays under its o
 | [llama.cpp](https://github.com/ggml-org/llama.cpp) | Runs local language models | MIT |
 | [Hugging Face](https://huggingface.co) | Hosts the speech and language models | Various |
 | [edge-tts](https://github.com/rany2/edge-tts) | Title narration voices | LGPL-3.0 |
+| [Pexels](https://www.pexels.com/api/) | Optional free stock videos for B-roll (your own API key) | Pexels License |
+| Segoe UI Emoji | Colour emoji in captions (font that comes with Windows) | Microsoft |
 
 ## Vision
 | Project | Used for | License |
