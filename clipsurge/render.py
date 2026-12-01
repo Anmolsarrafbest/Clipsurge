@@ -617,35 +617,26 @@ def render_clip(video, info, tr, clip, out_path, layout="auto", cap_style="pop",
         log(f"clip {clip['id']}: webcam {'yes' if cam else 'no'} -> {used}")
     if prog: prog(0.08, "Encoding video")
 
-    if used == "follow":
-        cap = cv2.VideoCapture(str(video))
-        fps = cap.get(cv2.CAP_PROP_FPS) or 30
-        cw = min(fw, int(fh * W / H))
-        n = int(dur * fps)
+    if used == "follow":       # one ffmpeg pass: the crop position is sent to ffmpeg as timed commands (was a Python frame loop)
+        cap = cv2.VideoCapture(str(video)); fps = cap.get(cv2.CAP_PROP_FPS) or 30; cap.release()
+        cw = min(fw, int(fh * W / H)) // 2 * 2
+        n = max(1, int(dur * fps))
         path = smooth_path(ts, xs, fps, n)
-        cap.set(cv2.CAP_PROP_POS_MSEC, start * 1000)
-        cmd = [FFMPEG, "-y", "-v", "error", "-f", "rawvideo", "-pix_fmt", "bgr24",
-               "-s", f"{W}x{H}", "-r", str(fps), "-i", "-",
-               "-ss", str(start), "-t", str(dur), "-i", str(video),
-               "-map", "0:v", "-map", "1:a?", "-vf", "format=yuv420p" + ass,
-               *_enc(), "-c:a", "aac", "-b:a", "192k", "-shortest",
-               "-movflags", "+faststart", raw.name]
-        pr = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, cwd=work, env=_ENV)
-        for i in range(n):
-            ok, fr = cap.read()
-            if not ok:
-                break
-            x0 = int(np.clip(path[i] * fw - cw / 2, 0, fw - cw))
-            pr.stdin.write(cv2.resize(fr[:, x0:x0 + cw], (W, H),
-                                      interpolation=cv2.INTER_AREA).tobytes())
-            if prog and i % 15 == 0:
-                prog(0.08 + 0.82 * i / n)
-        pr.stdin.close()
-        pr.wait()
-        cap.release()
-        if pr.returncode:
-            raise RuntimeError("ffmpeg failed (follow layout)")
+        cmdf = work / f"clip{clip['id']}_follow.cmd"
+        xs_ = [int(np.clip(path[i] * fw - cw / 2, 0, fw - cw)) for i in range(n)]
+        with open(cmdf, "w", encoding="ascii") as fh_:
+            last = None
+            for i in range(0, n, 2):
+                if xs_[i] != last: fh_.write(f"{i / fps:.3f} crop x {xs_[i]};\n"); last = xs_[i]
+        fc = (f"[0:v]sendcmd=f={cmdf.name},crop=w={cw}:h={fh}:x={xs_[0]}:y=0,scale={W}:{H}:flags=lanczos,"
+              f"format=yuv420p{ass}[v]")
+        cmd = [FFMPEG, "-y", "-v", "error", "-ss", str(start), "-t", str(dur), "-i", str(video),
+               "-filter_complex", fc, "-map", "[v]", "-map", "0:a?", *_enc(),
+               "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", raw.name]
+        try: _run_ffmpeg(cmd, work, dur, prog, 0.08, 0.9)
+        finally: cmdf.unlink(missing_ok=True)
     else:
+        fc = None
         if used == "stack":     # webcam on top, gameplay below (gameplay slice avoids the webcam)
             bx1, by1, bx2, by2 = cam
             top_h = int(700 * H / 1920)
@@ -697,9 +688,11 @@ def render_clip(video, info, tr, clip, out_path, layout="auto", cap_style="pop",
             fc = f"[0:v]crop={cw}:{ch}:x='{xe}':y={y0},scale={W}:{H}:flags=lanczos,format=yuv420p{ass}[v]"
         elif used == "game":    # gameplay only, centered 9:16 crop
             fc = f"[0:v]crop='min(iw,ih*{W}/{H})':'min(ih,iw*{H}/{W})',scale={W}:{H},format=yuv420p{ass}[v]"
-        else:                   # fit: full frame over a blurred copy
-            fc = (f"[0:v]split[a][b];[a]scale={W}:{H}:force_original_aspect_ratio=increase,"
-                  f"crop={W}:{H},boxblur=30:5[bg];[b]scale={W}:-2[fg];"
+        else:                   # fit: full frame over a blurred copy (blurred small, then scaled up: same look, about 8x faster)
+            bw, bh = W // 4 // 2 * 2, H // 4 // 2 * 2
+            fit = f"scale={W}:-2" if W / H <= info["width"] / info["height"] else f"scale=-2:{H}"
+            fc = (f"[0:v]split[a][b];[a]scale={bw}:{bh}:force_original_aspect_ratio=increase,"
+                  f"crop={bw}:{bh},boxblur=8:2,scale={W}:{H}:flags=bilinear[bg];[b]{fit}[fg];"
                   f"[bg][fg]overlay=(W-w)/2:(H-h)/2,format=yuv420p{ass}[v]")
         cmd = [FFMPEG, "-y", "-v", "error", "-ss", str(start), "-t", str(dur), "-i", str(video),
                "-filter_complex", fc, "-map", "[v]", "-map", "0:a?", *_enc(),
