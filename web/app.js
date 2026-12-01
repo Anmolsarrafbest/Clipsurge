@@ -9,7 +9,7 @@ const LAYOPT=[["auto","Auto"],["stack","Webcam + gameplay"],["game","Gameplay on
 const opt2=(v,l)=>l.map(([k,t])=>`<option value="${k}" ${String(v)===String(k)?"selected":""}>${t}</option>`).join("");
 const app=()=>$("app");
 function initChrome(){
- $("nv_projects").innerHTML=withIco("grid","Projects",15);$("nv_settings").innerHTML=withIco("sliders","Settings",15);$("nv_transfers").innerHTML=withIco("download","Transfers",15);
+ $("nv_overview").innerHTML=withIco("chart","Overview",15);$("nv_projects").innerHTML=withIco("grid","Projects",15);$("nv_settings").innerHTML=withIco("sliders","Settings",15);$("nv_transfers").innerHTML=withIco("download","Transfers",15);
  const br=document.querySelector(".brand");br.setAttribute("role","link");br.tabIndex=0;br.title="Overview";br.onclick=()=>nav("/overview");br.onkeydown=e=>{if(e.key=="Enter")nav("/overview")};
  const r=$("restart");r.innerHTML=withIco("power","Restart",13);r.onclick=restartServices}
 function setTheme(t){document.documentElement.dataset.theme=t;try{localStorage.setItem("ct_theme",t)}catch(e){}
@@ -79,7 +79,7 @@ function route(){
  $("settingsView").classList.add("hide");app().classList.remove("hide");
  document.querySelectorAll(".nav button").forEach(b=>b.classList.remove("on"));
  if(path=="/settings"){app().classList.add("hide");$("settingsView").classList.remove("hide");$("nv_settings").classList.add("on");loadSettings();return}
- if(path=="/overview")return overviewView();
+ if(path=="/overview"){$("nv_overview").classList.add("on");return overviewView()}
  if(path=="/transfers"){$("nv_transfers").classList.add("on");return transfersView()}
  $("nv_projects").classList.add("on");
  if(m=path.match(/^\/p\/([^/]+)\/v\/([^/]+)$/))return videoView(m[1],m[2],q.get("clip"));
