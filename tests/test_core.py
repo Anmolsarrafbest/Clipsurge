@@ -495,3 +495,18 @@ def test_watcher_ignores_videos_from_before_you_followed(tmp_path, monkeypatch):
     now = _t.time(); monkeypatch.setattr(watcher, "feed", lambda c: ([("older", "Older", now - 5 * 86400)], "C")); monkeypatch.setattr(watcher, "_info", lambda v: {"dur": 3000, "live": False, "shorts": False})
     it = {"id": "w", "channel": "UC" + "b" * 22, "name": "C", "project": "inbox", "min_min": 5, "max_h": 4, "since": now - 3600, "seen": [], "paused": False, "queued": 0}
     assert watcher.check_one({"items": [it], "log": []}, it) == [] and not made
+
+# ---------------------------------------------------------------- title lab
+def test_title_checks_flag_titles_that_do_not_fit_the_clip():
+    from clipsurge import titles
+    c = {"text": "He explains why the housing market is broken for young families", "title": "housing"}
+    ok = titles._check("Why housing is broken for families #Shorts", c, {"keywords": ["housing"]})
+    assert ok["grounded"] and ok["keywords"] == ["housing"] and ok["len"] <= 60 and not ok["notes"]
+    bad = titles._check("You will not BELIEVE what happens next " + "x" * 40, c, {})
+    assert not bad["grounded"] and any("long" in n for n in bad["notes"]) and any("word from the clip" in n for n in bad["notes"])
+    assert titles._clean("A  title   #shorts") == "A title"
+
+def test_title_lab_says_so_when_no_ai_model_is_connected(monkeypatch):
+    from clipsurge import titles, jobs
+    monkeypatch.setattr(jobs, "load", lambda jid: {"title": "V", "settings": {}, "clips": [{"id": 1, "text": "hello there everyone", "title": "t"}]})
+    r = titles.suggest("J", 1); assert r["ai"] is False and r["titles"] == [] and "No AI model" in r["message"]

@@ -11,11 +11,11 @@ async function toolsView(){
  app().innerHTML=`<div class="phead"><div><h1>Tools</h1><p class="mu">Helpers around your clips.</p></div></div>
  <div class="card" style="border-left:3px solid var(--org);margin-bottom:16px"><b>Experimental and still a work in progress.</b>
   <span class="mu"> These tools are new. They can be incomplete, change from one version to the next, and sometimes get things wrong. Check what they do before you rely on them.</span></div>
- <div class="tabs" role="tablist">${[["sched","Upload scheduler"],["comp","Competitor checker"],["watch","Source watcher"]].map(([k,t])=>`<button role="tab" data-tt="${k}" class="${toolsTab==k?"on":""}">${t}</button>`).join("")}</div>
+ <div class="tabs" role="tablist">${[["sched","Upload scheduler"],["comp","Competitor checker"],["watch","Source watcher"],["title","Title lab"]].map(([k,t])=>`<button role="tab" data-tt="${k}" class="${toolsTab==k?"on":""}">${t}</button>`).join("")}</div>
  <div id="toolsBody"></div>`;
  app().querySelectorAll("[data-tt]").forEach(b=>b.onclick=()=>{toolsTab=b.dataset.tt;toolsView()});
  clearTimeout(toolsTimer);
- if(toolsTab=="sched")schedLoad();else if(toolsTab=="watch")watchLoad();else compLoad()}
+ if(toolsTab=="sched")schedLoad();else if(toolsTab=="watch")watchLoad();else if(toolsTab=="title")titleLoad();else compLoad()}
 
 /* ---------------- scheduler ---------------- */
 const SCH={proj:null,vid:null,sel:[],q:"",mode:"gap",when:null,gap:3,per:3,from:9,to:21,d:null,busy:false};
@@ -226,3 +226,37 @@ async function watchLoad(){
   host.querySelectorAll("[data-wp]").forEach(b=>b.onclick=async()=>{await post(`/api/tools/watch/${b.dataset.wp}/pause`,{paused:b.dataset.on=="1"});watchLoad()});
   host.querySelectorAll("[data-wd]").forEach(b=>b.onclick=async()=>{if(!await confirmBox("Stop following","Clips already made stay in your project.","Stop following"))return;await api("/api/tools/watch/"+b.dataset.wd,{method:"DELETE"});watchLoad()})}
  toolsTimer=setTimeout(watchLoad,d.busy?2000:20000)}
+
+/* ---------------- title lab ---------------- */
+const TL={tree:null,p:null,v:null,c:null,res:null,busy:false};
+async function titleLoad(){
+ if(view!="tools"||toolsTab!="title")return;
+ if(!TL.tree){try{TL.tree=(await jget("/api/tools/clips")).projects}catch(e){return}}
+ const host=$("toolsBody");if(!host)return;
+ const T=TL.tree;if(!T.length){host.innerHTML=`<div class="card"><p class="mu">No finished clips yet. Make clips first.</p></div>`;return}
+ if(!T.some(p=>p.id==TL.p))TL.p=T[0].id;const P=T.find(p=>p.id==TL.p);
+ if(!P.videos.some(v=>v.id==TL.v))TL.v=P.videos[0].id;const V=P.videos.find(v=>v.id==TL.v);
+ if(!V.clips.some(c=>c.id==TL.c))TL.c=V.clips[0].id;const C=V.clips.find(c=>c.id==TL.c),R=TL.res&&TL.res.key==TL.v+"|"+TL.c?TL.res.d:null;
+ const chip=(t,on)=>`<span class="chip ${on?"idea":""}">${esc(t)}</span>`;
+ const html=`<div class="card"><h3>Title lab</h3>
+  <p class="mu small">Pick a clip and the connected AI model writes title options for it. It reads what the clip says, your own best titles, the titles of standout shorts from channels you track (Competitor checker) and the tags trending now. Each option is checked against the clip's words. Run the Competitor checker first to give it more to work from.</p>
+  <div class="tlsel"><div><label class="schl">Project</label><select id="tlP">${T.map(p=>`<option value="${esc(p.id)}"${p.id==TL.p?" selected":""}>${esc(p.name)}</option>`).join("")}</select></div>
+   <div><label class="schl">Video</label><select id="tlV">${P.videos.map(v=>`<option value="${esc(v.id)}"${v.id==TL.v?" selected":""}>${esc(v.title.slice(0,60))}</option>`).join("")}</select></div>
+   <div><label class="schl">Clip</label><select id="tlC">${V.clips.map(c=>`<option value="${c.id}"${c.id==TL.c?" selected":""}>#${c.id} · ${c.dur}s · ${esc(c.title.slice(0,40))}</option>`).join("")}</select></div></div>
+  <div class="tlpre"><img alt="" src="/api/jobs/${esc(TL.v)}/clips/${TL.c}/poster" onerror="this.style.visibility='hidden'"><div><div class="mu small">Current title</div><b>${esc(C.title)}</b>
+   <div style="margin-top:12px"><button id="tlGo" ${TL.busy?"disabled":""}>${TL.busy?"Writing...":R?"Write new options":"Suggest titles"}</button></div></div></div></div>
+  ${R?(R.titles.length?`<div class="card" style="margin-top:14px"><h3>Options</h3>${R.titles.map((t,i)=>`<div class="trow"><div class="grow"><div class="utt" style="white-space:normal">${esc(t.title)}</div>
+    <div class="mu small">${esc(t.why)}</div><div class="tlchk">${chip(t.check.len+" characters",t.check.len<=60)}${chip(t.check.grounded?"matches the clip":"check it matches the clip",t.check.grounded)}${t.check.question?chip("question",1):""}${t.check.number?chip("number",1):""}${t.check.keywords.map(k=>chip("uses \""+k+"\"",1)).join("")}${t.check.notes.map(n=>chip(n,0)).join("")}</div></div>
+    <button class="g sm" data-tcopy="${i}">Copy</button><button class="sm" data-tuse="${i}">Use this title</button></div>`).join("")}</div>
+   ${R.description||(R.hashtags||[]).length?`<div class="card" style="margin-top:14px"><h3>Description and hashtags</h3><p>${esc(R.description||"")}</p><p class="mu">${(R.hashtags||[]).map(h=>"#"+esc(h)).join(" ")}</p>
+    <button class="g sm" id="tlCopyD">Copy both</button> <span class="mu small">${R.has_reference?"Written with your competitor and trend data.":"No competitor or trend data yet, so this is based on the clip alone."}</span></div>`:""}`
+   :`<div class="card" style="margin-top:14px"><p class="mu">${esc(R.message||"No suggestions came back.")}</p></div>`):""}`;
+ const host2=$("toolsBody");if(host2.dataset.h!==html){host2.dataset.h=html;host2.innerHTML=html;
+  $("tlP").onchange=e=>{TL.p=e.target.value;TL.v=null;TL.c=null;titleLoad()};$("tlV").onchange=e=>{TL.v=e.target.value;TL.c=null;titleLoad()};$("tlC").onchange=e=>{TL.c=+e.target.value;titleLoad()};
+  $("tlGo").onclick=async()=>{TL.busy=true;titleLoad();const key=TL.v+"|"+TL.c;
+   try{const r=await post("/api/tools/titles",{job:TL.v,clip:TL.c});const d=await r.json();if(r.ok)TL.res={key,d};else toast(d.detail||"Failed","err")}catch(e){toast("Failed","err")}
+   TL.busy=false;titleLoad()};
+  host2.querySelectorAll("[data-tcopy]").forEach(b=>b.onclick=()=>{navigator.clipboard.writeText(R.titles[+b.dataset.tcopy].title);b.textContent="Copied"});
+  host2.querySelectorAll("[data-tuse]").forEach(b=>b.onclick=async()=>{const t=R.titles[+b.dataset.tuse].title;
+   const r=await post(`/api/jobs/${TL.v}/clips/${TL.c}`,{title:t});if(r.ok){toast("Title saved on the clip");C.title=t;TL.tree=null;TL.res.d.clip.title=t;titleLoad()}else toast("Could not save","err")});
+  const cd=$("tlCopyD");if(cd)cd.onclick=()=>{navigator.clipboard.writeText((R.description||"")+"\n\n"+(R.hashtags||[]).map(h=>"#"+h).join(" "));cd.textContent="Copied"}}}

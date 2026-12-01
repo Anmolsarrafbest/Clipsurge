@@ -718,6 +718,29 @@ def tools_sched_del(sid: str):
     except KeyError: raise HTTPException(404, "Not found")
     except ValueError as e: raise HTTPException(400, str(e))
 
+# ---- Tools: clip browser + title lab (experimental)
+@app.get("/api/tools/clips")
+def tools_clips():
+    names = {p["id"]: p.get("name") or p["id"] for p in projects.all_projects()}; tree = {}
+    for j in jobs.list_jobs():
+        cl = [{"id": c["id"], "title": c.get("title") or f"Clip #{c['id']}", "dur": round(c["end"] - c["start"])} for c in j.get("clips", []) if c.get("status") == "done" and c.get("file")]
+        if not cl: continue
+        pid = j.get("project") or "inbox"
+        tree.setdefault(pid, {"id": pid, "name": names.get(pid, pid), "videos": []})["videos"].append({"id": j["id"], "title": j.get("title") or j["id"], "clips": cl})
+    return {"projects": sorted(tree.values(), key=lambda p: p["name"].lower())}
+
+class TitleIn(BaseModel):
+    job: str
+    clip: int
+    n: int = 6
+
+@app.post("/api/tools/titles")
+def tools_titles(b: TitleIn):
+    from . import titles
+    try: return titles.suggest(b.job, b.clip, max(3, min(10, b.n)))
+    except KeyError: raise HTTPException(404, "Clip not found")
+    except Exception as e: raise HTTPException(500, f"Could not make suggestions: {str(e)[:100]}")
+
 # ---- Tools: source watcher (experimental)
 @app.get("/api/tools/watch")
 def watch_view():
