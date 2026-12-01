@@ -694,3 +694,8 @@ ol.guide{margin:10px 0;padding-left:20px;display:grid;gap:7px}ol.guide code{padd
 .calh{display:flex;justify-content:space-between;font-size:11.5px;color:var(--mu);margin-bottom:3px}.calh i{font-style:normal;color:var(--org);font-size:10px;text-transform:uppercase;letter-spacing:.08em}
 .calc{font-size:11px;line-height:1.3;padding:2px 5px;margin-bottom:2px;border-left:3px solid var(--lime);background:rgba(255,255,255,.05);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .calc b{font-family:var(--f-mono,monospace)}.calc.waiting{cursor:grab}.calc.done{border-left-color:var(--vio,#8b5cf6);opacity:.7}.calc.error{border-left-color:var(--red)}.calc.uploading{border-left-color:var(--org)}.calm{font-size:10.5px;color:var(--mu)}
+
+.restab{border:1px solid var(--ln)}.resh,.resr{display:grid;grid-template-columns:minmax(0,1fr) 70px 70px 60px 70px 80px 60px;gap:10px;padding:9px 12px;align-items:center;border-bottom:1px solid var(--ln);font-size:13px}
+.resh{font:700 10.5px var(--f-display);letter-spacing:.12em;text-transform:uppercase;color:var(--mu);background:var(--s2,#12151a)}.resr:last-child{border-bottom:0}
+.resr .rt a{color:var(--tx);text-decoration:none;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.resr .rt i{font-style:normal;font-size:11px;color:var(--mu)}
+.rup{color:var(--lime);font-weight:700}.rdn{color:var(--org)}mark{background:rgba(190,255,0,.28);color:inherit;padding:0 2px}

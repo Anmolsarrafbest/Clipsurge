@@ -11,11 +11,11 @@ async function toolsView(){
  app().innerHTML=`<div class="phead"><div><h1>Tools</h1><p class="mu">Helpers around your clips.</p></div></div>
  <div class="card" style="border-left:3px solid var(--org);margin-bottom:16px"><b>Experimental and still a work in progress.</b>
   <span class="mu"> These tools are new. They can be incomplete, change from one version to the next, and sometimes get things wrong. Check what they do before you rely on them.</span></div>
- <div class="tabs" role="tablist">${[["sched","Upload scheduler"],["comp","Competitor checker"],["watch","Source watcher"],["title","Title lab"]].map(([k,t])=>`<button role="tab" data-tt="${k}" class="${toolsTab==k?"on":""}">${t}</button>`).join("")}</div>
+ <div class="tabs" role="tablist">${[["sched","Upload scheduler"],["comp","Competitor checker"],["watch","Source watcher"],["title","Title lab"],["res","Results"],["kit","Cross-post kit"],["trend","Trend match"]].map(([k,t])=>`<button role="tab" data-tt="${k}" class="${toolsTab==k?"on":""}">${t}</button>`).join("")}</div>
  <div id="toolsBody"></div>`;
  app().querySelectorAll("[data-tt]").forEach(b=>b.onclick=()=>{toolsTab=b.dataset.tt;toolsView()});
  clearTimeout(toolsTimer);
- if(toolsTab=="sched")schedLoad();else if(toolsTab=="watch")watchLoad();else if(toolsTab=="title")titleLoad();else compLoad()}
+ if(toolsTab=="sched")schedLoad();else if(toolsTab=="watch")watchLoad();else if(toolsTab=="title")titleLoad();else if(toolsTab=="res")resLoad();else if(toolsTab=="kit")kitLoad();else if(toolsTab=="trend")trendLoad();else compLoad()}
 
 /* ---------------- scheduler ---------------- */
 const SCH={view:"list",month:null,proj:null,vid:null,sel:[],q:"",mode:"gap",when:null,gap:3,per:3,from:9,to:21,d:null,busy:false};
@@ -285,3 +285,68 @@ async function titleLoad(){
   host2.querySelectorAll("[data-tuse]").forEach(b=>b.onclick=async()=>{const t=R.titles[+b.dataset.tuse].title;
    const r=await post(`/api/jobs/${TL.v}/clips/${TL.c}`,{title:t});if(r.ok){toast("Title saved on the clip");C.title=t;TL.tree=null;TL.res.d.clip.title=t;titleLoad()}else toast("Could not save","err")});
   const cd=$("tlCopyD");if(cd)cd.onclick=()=>{navigator.clipboard.writeText((R.description||"")+"\n\n"+(R.hashtags||[]).map(h=>"#"+h).join(" "));cd.textContent="Copied"}}}
+
+/* ---------------- results ---------------- */
+async function resLoad(){
+ if(view!="tools"||toolsTab!="res")return;
+ let d;try{d=await jget("/api/tools/results")}catch(e){return}
+ const host=$("toolsBody");if(!host)return;const F=d.findings;
+ const html=`<div class="card"><h3>How your posted clips did</h3>
+  <p class="mu small">Views per day of every clip you posted with Clipsurge, compared with your own usual. A clip must be at least 3 days old and public or unlisted to be compared. Numbers refresh by themselves every few hours.</p>
+  <div class="lw3"><div><b>${d.rows.length}</b><span>posted clips</span></div><div><b>${tnum(d.total_views)}</b><span>views in total</span></div><div><b>${d.median_vpd!=null?d.median_vpd:"-"}</b><span>your usual views per day</span></div><div><b>${d.n_ok}</b><span>old enough to compare</span></div></div></div>
+  <div class="card" style="margin-top:14px"><h3>What the better half has in common</h3>
+   ${F.enough?`<ul style="margin:6px 0 0 18px;line-height:1.7">${F.lines.map(l=>`<li>${esc(l)}</li>`).join("")}</ul><p class="mu small" style="margin-top:8px">${esc(F.caveat)}</p>`
+    :`<p class="mu">Not enough yet: it needs ${F.need} clips that are old enough, and you have ${F.have}. Post more and check back.</p>`}</div>
+  <div class="card" style="margin-top:14px"><h3>Every clip</h3>${d.rows.length?`<div class="restab"><div class="resh"><span>Clip</span><span>Posted</span><span>Views</span><span>Likes</span><span>Per day</span><span>vs usual</span><span>Length</span></div>
+   ${d.rows.map(r=>`<div class="resr"><span class="rt"><a href="${esc(r.url||"#")}" target="_blank" rel="noopener">${esc((r.title||"").slice(0,60))}</a><i>${esc(r.privacy||"")}</i></span><span>${r.published?new Date(r.published).toLocaleDateString(undefined,{day:"numeric",month:"short"}):"-"}</span><span>${tnum(r.views)}</span><span>${tnum(r.likes)}</span><span>${r.vpd!=null?r.vpd:"-"}</span>
+    <span class="${r.ratio==null?"":r.ratio>=1.5?"rup":r.ratio<0.6?"rdn":""}">${r.ratio!=null?r.ratio+"x":"too new"}</span><span>${r.dur?Math.round(r.dur)+"s":"-"}</span></div>`).join("")}</div>`:`<p class="mu small">No posted clips with numbers yet.</p>`}</div>`;
+ if(host.dataset.h!==html){host.dataset.h=html;host.innerHTML=html}
+ toolsTimer=setTimeout(resLoad,60000)}
+
+/* ---------------- cross-post kit ---------------- */
+const KT={tree:null,p:null,v:null,sel:[],res:null,busy:false};
+async function kitLoad(){
+ if(view!="tools"||toolsTab!="kit")return;
+ if(!KT.tree){try{KT.tree=(await jget("/api/tools/clips")).projects}catch(e){return}}
+ const host=$("toolsBody");if(!host)return;const T=KT.tree;
+ if(!T.length){host.innerHTML=`<div class="card"><p class="mu">No finished clips yet.</p></div>`;return}
+ if(!T.some(p=>p.id==KT.p))KT.p=T[0].id;const P=T.find(p=>p.id==KT.p);
+ if(!P.videos.some(v=>v.id==KT.v)){KT.v=P.videos[0].id;KT.sel=[]}const V=P.videos.find(v=>v.id==KT.v);
+ const html=`<div class="card"><h3>Cross-post kit</h3>
+  <p class="mu small">TikTok and Instagram can only be posted to by approved apps, so Clipsurge cannot upload there for you. This makes a folder for each clip with the video, the cover image, the captions file and ready-to-paste captions for TikTok, Instagram Reels and YouTube Shorts. Then you post them yourself.</p>
+  <div class="tlsel" style="grid-template-columns:repeat(2,minmax(0,1fr))"><div><label class="schl">Project</label><select id="ktP">${T.map(p=>`<option value="${esc(p.id)}"${p.id==KT.p?" selected":""}>${esc(p.name)}</option>`).join("")}</select></div>
+   <div><label class="schl">Video</label><select id="ktV">${P.videos.map(v=>`<option value="${esc(v.id)}"${v.id==KT.v?" selected":""}>${esc(v.title.slice(0,60))}</option>`).join("")}</select></div></div>
+  <div class="row sp" style="margin:14px 0 6px"><span class="mu small">${KT.sel.length} of ${V.clips.length} clips picked</span><span><button class="g sm" id="ktAll">Select all</button> <button class="g sm" id="ktNone">None</button></span></div>
+  <div class="pkgrid" style="padding:0">${V.clips.map(c=>{const on=KT.sel.includes(c.id);return `<button class="pkt${on?" on":""}" data-kc="${c.id}" title="${esc(c.title)}"><img alt="" loading="lazy" src="/api/jobs/${esc(V.id)}/clips/${c.id}/poster" onerror="this.style.visibility='hidden'"><span class="pkb">${c.dur}s</span>${on?`<span class="pkck">✓</span>`:""}<em>${esc(c.title.slice(0,46))}</em></button>`}).join("")}</div>
+  <div style="margin-top:14px"><button id="ktGo" ${KT.sel.length&&!KT.busy?"":"disabled"}>${KT.busy?"Building...":`Build kit for ${KT.sel.length} clip${KT.sel.length==1?"":"s"}`}</button></div></div>
+  ${KT.res?`<div class="card" style="margin-top:14px"><h3>Ready</h3><p class="mu small" style="word-break:break-all">${esc(KT.res.folder)}</p>
+   ${KT.res.clips.map(c=>`<div class="trow"><div class="grow"><div class="utt">${esc(c.title)}</div><div class="mu small">${esc(c.folder)} · ${c.files.join(", ")}</div></div></div>`).join("")}
+   <div style="margin-top:12px"><button id="ktOpen">Open the folder</button></div></div>`:""}`;
+ if(host.dataset.h!==html){host.dataset.h=html;host.innerHTML=html;
+  $("ktP").onchange=e=>{KT.p=e.target.value;KT.v=null;KT.sel=[];kitLoad()};$("ktV").onchange=e=>{KT.v=e.target.value;KT.sel=[];kitLoad()};
+  host.querySelectorAll("[data-kc]").forEach(b=>b.onclick=()=>{const id=+b.dataset.kc,i=KT.sel.indexOf(id);i<0?KT.sel.push(id):KT.sel.splice(i,1);kitLoad()});
+  $("ktAll").onclick=()=>{KT.sel=V.clips.map(c=>c.id);kitLoad()};$("ktNone").onclick=()=>{KT.sel=[];kitLoad()};
+  $("ktGo").onclick=async()=>{KT.busy=true;kitLoad();const r=await post("/api/tools/crosspost",{job:KT.v,clips:KT.sel});const j=await r.json().catch(()=>({}));KT.busy=false;
+   if(r.ok){KT.res=j;toast("Kit ready")}else toast(j.detail||"Could not build","err");kitLoad()};
+  const o=$("ktOpen");if(o)o.onclick=()=>post("/api/tools/open",{path:KT.res.folder})}}
+
+/* ---------------- trend match ---------------- */
+const TM={words:null,from:[],res:null,busy:false};
+async function trendLoad(){
+ if(view!="tools"||toolsTab!="trend")return;
+ const host=$("toolsBody");if(!host)return;
+ if(TM.words==null){try{const w=await jget("/api/tools/trend/words");TM.words=w.words.join(", ");TM.from=w.from}catch(e){TM.words=""}}
+ const hl=(t,ws)=>{let h=esc(t);ws.forEach(w=>{h=h.replace(new RegExp("("+w.replace(/[.*+?^${}()|[\]\\]/g,"\\$&")+")","ig"),"<mark>$1</mark>")});return h};
+ const html=`<div class="card"><h3>Trend match</h3>
+  <p class="mu small">Type the words or topics that are trending in your niche. Clipsurge searches the transcripts of all your finished videos for 20 to 45 second stretches that talk about them, and skips parts you already clipped. The starting words come from ${TM.from.length?TM.from.join(" and "):"nothing yet (run the Competitor checker)"}.</p>
+  <div class="row" style="gap:8px;justify-content:flex-start;align-items:center"><input type="text" id="tmW" value="${esc(TM.words)}" placeholder="for example: gta 6, trailer, money, kids" style="flex:1;min-width:300px"><button id="tmGo" ${TM.busy?"disabled":""}>${TM.busy?"Searching...":"Find moments"}</button></div></div>
+  ${TM.res?(TM.res.hits.length?`<div class="card" style="margin-top:14px"><h3>${TM.res.hits.length} moments in ${TM.res.searched} videos</h3>${TM.res.hits.map((h,i)=>`<div class="trow"><div class="grow"><div class="utt">${esc(h.title.slice(0,70))} <span class="mono small mu">${Math.floor(h.start/60)}:${String(Math.floor(h.start%60)).padStart(2,"0")} to ${Math.floor(h.end/60)}:${String(Math.floor(h.end%60)).padStart(2,"0")}</span></div>
+    <div class="small" style="margin:4px 0">${hl(h.text,h.terms)}</div><div class="tlchk">${h.terms.map(t=>`<span class="chip idea">${esc(t)}</span>`).join("")}</div></div>
+    <a class="btn g sm" href="#/p/${esc(h.project||"inbox")}/v/${esc(h.job)}">Open video</a><button class="sm" data-mk="${i}">Make clip</button></div>`).join("")}</div>`
+   :`<div class="card" style="margin-top:14px"><p class="mu">No moments matched in ${TM.res.searched} videos. Try other or fewer words.</p></div>`):""}`;
+ if(host.dataset.h!==html){const q=$("tmW")&&document.activeElement===$("tmW")?$("tmW").value:null;host.dataset.h=html;host.innerHTML=html;if(q!=null)$("tmW").value=q;
+  $("tmW").oninput=e=>{TM.words=e.target.value};$("tmW").onkeydown=e=>{if(e.key=="Enter")$("tmGo").click()};
+  $("tmGo").onclick=async()=>{TM.busy=true;trendLoad();const r=await post("/api/tools/trend",{words:(TM.words||"").split(/[,\n;]/).map(x=>x.trim()).filter(Boolean)});if(r.ok)TM.res=await r.json();else toast("Search failed","err");TM.busy=false;trendLoad()};
+  host.querySelectorAll("[data-mk]").forEach(b=>b.onclick=async()=>{const h=TM.res.hits[+b.dataset.mk];b.disabled=true;
+   const r=await post(`/api/jobs/${h.job}/clips`,{start:h.start,end:h.end,title:h.text.slice(0,60)});
+   if(r.ok){toast("Clip is being made in the project");b.textContent="Added"}else{toast("Could not make the clip","err");b.disabled=false}})}}

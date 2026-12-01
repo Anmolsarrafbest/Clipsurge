@@ -741,6 +741,44 @@ def tools_titles(b: TitleIn):
     except KeyError: raise HTTPException(404, "Clip not found")
     except Exception as e: raise HTTPException(500, f"Could not make suggestions: {str(e)[:100]}")
 
+# ---- Tools: results, cross-post kit, trend match (experimental)
+@app.get("/api/tools/results")
+def tools_results():
+    from . import toolsx; return toolsx.results()
+
+class KitIn(BaseModel):
+    job: str
+    clips: list[int]
+
+@app.post("/api/tools/crosspost")
+def tools_crosspost(b: KitIn):
+    from . import toolsx
+    if not b.clips: raise HTTPException(400, "Pick at least one clip")
+    r = toolsx.build(b.job, b.clips[:30])
+    if not r["clips"]: raise HTTPException(400, "None of those clips has a finished video file")
+    return r
+
+class OpenIn(BaseModel):
+    path: str
+
+@app.post("/api/tools/open")
+def tools_open(b: OpenIn):
+    import os
+    p = Path(b.path).resolve()
+    if not str(p).startswith(str((DATA / "exports").resolve())): raise HTTPException(400, "Only export folders can be opened")
+    os.startfile(str(p)); return {"ok": True}
+
+@app.get("/api/tools/trend/words")
+def tools_trend_words():
+    from . import toolsx; return toolsx.trend_words()
+
+class TrendIn(BaseModel):
+    words: list[str]
+
+@app.post("/api/tools/trend")
+def tools_trend(b: TrendIn):
+    from . import toolsx; return toolsx.trend_match(b.words)
+
 # ---- Tools: source watcher (experimental)
 @app.get("/api/tools/watch")
 def watch_view():

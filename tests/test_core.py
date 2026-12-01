@@ -518,3 +518,32 @@ def test_every_function_the_tools_page_calls_exists():
     defined = set(re.findall(r"function\s+(\w+)", src)) | set(re.findall(r"\bconst\s+(\w+)\s*=", src))
     used = set(re.findall(r"setTimeout\((\w+)\s*,", src)) | set(re.findall(r"(?<![\w.$])((?:sch|comp|watch|title|cal|tool)\w*)\(", src))
     assert not sorted(n for n in used if n not in defined), sorted(n for n in used if n not in defined)
+
+# ---------------------------------------------------------------- results, cross-post kit, trend match
+def test_results_findings_need_enough_clips_and_describe_the_better_half():
+    from clipsurge import toolsx
+    few = [{"ratio": 1.0, "dur": 30, "score": 80}] * 5
+    assert toolsx.findings(few)["enough"] is False
+    rows = [{"ratio": 3.0 - i * 0.2, "dur": 25 if i < 6 else 55, "score": 90, "narration": i < 6, "layout": "speaker", "mode": "podcast"} for i in range(12)]
+    f = toolsx.findings(rows); assert f["enough"] and any("length of 25" in l for l in f["lines"]) and any("narration" in l for l in f["lines"]) and "chance" in f["caveat"]
+
+def test_cross_post_kit_copies_files_and_writes_captions(tmp_path, monkeypatch):
+    from clipsurge import toolsx, jobs
+    jd = tmp_path / "jobs" / "J1"; (jd / "clips").mkdir(parents=True); (jd / "clips" / "clip1.mp4").write_bytes(b"x" * 10); (jd / "clips" / "clip1.jpg").write_bytes(b"j"); (jd / "clips" / "clip1.srt").write_text("1\n")
+    monkeypatch.setattr(toolsx, "JOBS", tmp_path / "jobs"); monkeypatch.setattr(toolsx, "DATA", tmp_path / "data")
+    monkeypatch.setattr(jobs, "load", lambda jid: {"title": "V", "clips": [{"id": 1, "title": "Why this works!", "file": "clips/clip1.mp4", "tags": ["Gaming", "gta 6"], "text": "x"}, {"id": 2, "title": "no file", "file": None}]})
+    monkeypatch.setattr(toolsx.insights, "trending", lambda *a, **k: {"tags": []})
+    r = toolsx.build("J1", [1, 2, 3]); assert len(r["clips"]) == 1
+    d = tmp_path / "data" / "exports"; kit = next(d.rglob("captions.txt")); txt = kit.read_text("utf-8")
+    assert "TIKTOK" in txt and "INSTAGRAM" in txt and "YOUTUBE" in txt and "#gaming" in txt and "#gta6" in txt and "You stay responsible" in txt
+    assert {f.name for f in kit.parent.iterdir()} == {"video.mp4", "cover.jpg", "captions.srt", "captions.txt"}
+
+def test_trend_match_finds_stretches_and_skips_parts_already_clipped(tmp_path, monkeypatch):
+    import json as _j
+    from clipsurge import toolsx, jobs, analyze
+    segs = [{"s": i * 6.0, "e": i * 6.0 + 5.5, "text": t} for i, t in enumerate(["we talk about cooking", "the new gta trailer is wild", "and the money in it is huge", "now something else", "gardening tips", "more gardening", "plants", "soil", "water", "light", "air", "end"])]
+    monkeypatch.setattr(jobs, "list_jobs", lambda: [{"id": "J", "state": "done", "title": "T", "project": "p", "clips": []}])
+    monkeypatch.setattr(analyze, "load_transcript", lambda p: {"segments": segs})
+    r = toolsx.trend_match(["gta", "money", "trailer"]); assert r["hits"] and set(r["hits"][0]["terms"]) >= {"gta", "money"} and r["hits"][0]["start"] < 12
+    monkeypatch.setattr(jobs, "list_jobs", lambda: [{"id": "J", "state": "done", "title": "T", "project": "p", "clips": [{"start": 0, "end": 30}]}])
+    assert toolsx.trend_match(["gta", "money", "trailer"])["hits"] == []                         # already clipped

@@ -11,7 +11,7 @@ _lock = threading.Lock()
 STATE = {"busy": False, "msg": "", "pct": 0, "error": ""}
 STOP = set("the a an and or of to in on for with is are was were be been it its this that these those you your i me my we our they them he she his her "
            "what who why how when where which can will just not no yes so but if at by from as do does did done have has had get got make made "
-           "video videos short shorts new full part official best top first one all more most very really than then there here about into out up "
+           "video videos short shorts new full part official best top first one all more most very really than then there here about into out up now like know still even also way back going see "
            "من في على الى إلى عن مع هذا هذه ده دي كده ايه ازاي لما بعد قبل كل".split())
 
 def _load():
