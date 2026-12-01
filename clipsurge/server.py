@@ -14,6 +14,9 @@ projects.ensure_inbox()
 jobs.mark_orphans()
 library.sync_async()
 threading.Thread(target=extras.sched_loop, daemon=True).start()
+try:
+    from . import watcher; watcher.start()
+except Exception: pass
 
 def _clip(job, cid):
     c = next((c for c in job["clips"] if c["id"] == cid), None)
@@ -714,6 +717,42 @@ def tools_sched_del(sid: str):
     try: extras.sched_cancel(sid); return {"ok": True}
     except KeyError: raise HTTPException(404, "Not found")
     except ValueError as e: raise HTTPException(400, str(e))
+
+# ---- Tools: source watcher (experimental)
+@app.get("/api/tools/watch")
+def watch_view():
+    from . import watcher; return watcher.view()
+
+class WatchIn(BaseModel):
+    q: str
+    project: str
+    min_minutes: float = 5
+    max_hours: float = 4
+
+@app.post("/api/tools/watch")
+def watch_add(b: WatchIn):
+    from . import watcher
+    try: watcher.add(b.q, b.project, b.min_minutes, b.max_hours)
+    except ValueError as e: raise HTTPException(400, str(e))
+    return watcher.view()
+
+@app.post("/api/tools/watch/check")
+def watch_check():
+    from . import watcher
+    threading.Thread(target=lambda: watcher.check_all(True), daemon=True).start(); return {"ok": True}
+
+class WatchPause(BaseModel):
+    paused: bool
+
+@app.post("/api/tools/watch/{wid}/pause")
+def watch_pause(wid: str, b: WatchPause):
+    from . import watcher
+    watcher.pause(wid, b.paused); return watcher.view()
+
+@app.delete("/api/tools/watch/{wid}")
+def watch_del(wid: str):
+    from . import watcher
+    watcher.remove(wid); return watcher.view()
 
 # ---- Tools: competitors (experimental)
 @app.get("/api/tools/competitors")

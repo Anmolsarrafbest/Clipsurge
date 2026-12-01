@@ -469,3 +469,29 @@ def test_comment_timestamps_are_read_and_chapter_lists_are_ignored():
     got = dict(extras.comment_times(c, 4000))
     assert set(got) == {455, 3730, 3735, 200} and got[455] > got[200]            # more liked comments weigh more; a list of times and fake times do not count
     assert extras.comment_times([("9:59", 0)], 500) == []                       # beyond the end of the video
+
+# ---------------------------------------------------------------- source watcher
+def test_watcher_only_queues_new_long_videos_and_never_more_than_the_limit(tmp_path, monkeypatch):
+    import time as _t
+    from clipsurge import watcher, jobs
+    monkeypatch.setattr(watcher, "DB", tmp_path / "w.json")
+    made = []; monkeypatch.setattr(jobs, "create", lambda src, o, p: (made.append((src, p)) or {"id": f"J{len(made)}"}))
+    now = _t.time()
+    feed = [("old", "Old video", now - 9 * 86400), ("v1", "Long one", now - 600), ("v2", "Tiny", now - 500), ("v3", "Live", now - 400), ("v4", "Second long", now - 300), ("v5", "Third long", now - 200)]
+    monkeypatch.setattr(watcher, "feed", lambda cid: (feed, "Chan"))
+    info = {"v1": (1800, False), "v2": (240, False), "v3": (3000, True), "v4": (3600, False), "v5": (2400, False), "old": (3000, False)}
+    monkeypatch.setattr(watcher, "_info", lambda v: {"dur": info[v][0], "live": info[v][1], "shorts": False})
+    it = {"id": "w1", "channel": "UCx" + "a" * 22, "name": "Chan", "project": "inbox", "min_min": 5, "max_h": 4, "since": now - 3600, "seen": ["old"], "paused": False, "queued": 0, "last_check": None, "last_video": None, "error": ""}
+    d = {"items": [it], "log": []}
+    assert len(watcher.check_one(d, it)) == 2 and [m[0][-2:] for m in made] == ["v1", "v4"]       # v2 too short, v3 live, limit 2 per check
+    assert len(watcher.check_one(d, it)) == 1 and made[-1][0].endswith("v5")                      # the rest comes on the next check
+    assert len(watcher.check_one(d, it)) == 0                                                     # nothing is queued twice
+    assert any("shorter" in e["msg"] for e in d["log"]) and any("live" in e["msg"] for e in d["log"])
+
+def test_watcher_ignores_videos_from_before_you_followed(tmp_path, monkeypatch):
+    import time as _t
+    from clipsurge import watcher, jobs
+    made = []; monkeypatch.setattr(jobs, "create", lambda *a: made.append(a) or {"id": "J"})
+    now = _t.time(); monkeypatch.setattr(watcher, "feed", lambda c: ([("older", "Older", now - 5 * 86400)], "C")); monkeypatch.setattr(watcher, "_info", lambda v: {"dur": 3000, "live": False, "shorts": False})
+    it = {"id": "w", "channel": "UC" + "b" * 22, "name": "C", "project": "inbox", "min_min": 5, "max_h": 4, "since": now - 3600, "seen": [], "paused": False, "queued": 0}
+    assert watcher.check_one({"items": [it], "log": []}, it) == [] and not made

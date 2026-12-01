@@ -11,11 +11,11 @@ async function toolsView(){
  app().innerHTML=`<div class="phead"><div><h1>Tools</h1><p class="mu">Helpers around your clips.</p></div></div>
  <div class="card" style="border-left:3px solid var(--org);margin-bottom:16px"><b>Experimental and still a work in progress.</b>
   <span class="mu"> These tools are new. They can be incomplete, change from one version to the next, and sometimes get things wrong. Check what they do before you rely on them.</span></div>
- <div class="tabs" role="tablist">${[["sched","Upload scheduler"],["comp","Competitor checker"]].map(([k,t])=>`<button role="tab" data-tt="${k}" class="${toolsTab==k?"on":""}">${t}</button>`).join("")}</div>
+ <div class="tabs" role="tablist">${[["sched","Upload scheduler"],["comp","Competitor checker"],["watch","Source watcher"]].map(([k,t])=>`<button role="tab" data-tt="${k}" class="${toolsTab==k?"on":""}">${t}</button>`).join("")}</div>
  <div id="toolsBody"></div>`;
  app().querySelectorAll("[data-tt]").forEach(b=>b.onclick=()=>{toolsTab=b.dataset.tt;toolsView()});
  clearTimeout(toolsTimer);
- if(toolsTab=="sched")schedLoad();else compLoad()}
+ if(toolsTab=="sched")schedLoad();else if(toolsTab=="watch")watchLoad();else compLoad()}
 
 /* ---------------- scheduler ---------------- */
 const SCH={proj:null,vid:null,sel:[],q:"",mode:"gap",when:null,gap:3,per:3,from:9,to:21,d:null,busy:false};
@@ -196,3 +196,33 @@ async function compLoad(){
   if($("cmText"))$("cmText").onchange=async e=>{await post("/api/tools/competitors/use",{on:e.target.checked,which:"text"});toast(e.target.checked?"Picker will use the word model":"Not used")}
   if($("cmUse"))$("cmUse").onchange=async e=>{await post("/api/tools/competitors/use",{on:e.target.checked});toast(e.target.checked?"Competitor words will be used":"Not used")}}
  toolsTimer=setTimeout(compLoad,busy?1500:20000)}
+
+/* ---------------- source watcher ---------------- */
+async function watchLoad(){
+ if(view!="tools"||toolsTab!="watch")return;
+ let d;try{d=await jget("/api/tools/watch")}catch(e){return}
+ const host=$("toolsBody");if(!host)return;
+ const ago=t=>{if(!t)return "never";const m=Math.round((Date.now()/1000-t)/60);return m<1?"just now":m<60?m+" min ago":m<1440?Math.round(m/60)+" h ago":Math.round(m/1440)+" days ago"};
+ const keepProj=$("wProj")?$("wProj").value:"";
+ const html=`<div class="card"><h3>How it works</h3>
+  <p class="mu small">Name a YouTube channel you follow. When it posts a new video, Clipsurge adds the video to the project you choose and makes clips with that project's settings. It checks every ${d.every_min} minutes, only looks at videos posted <b>after</b> you started following, skips shorts, live streams and videos outside your length limits, and queues at most 2 new videos per channel per check. <b>Nothing is posted for you.</b> The clips wait in the project for your review. Only follow channels whose videos you have the right to use.</p>
+  <div class="row" style="gap:8px;flex-wrap:wrap;justify-content:flex-start;align-items:center">
+   <input type="text" id="wQ" placeholder="Channel link or @handle" style="min-width:260px">
+   <select id="wProj">${d.projects.map(p=>`<option value="${esc(p.id)}">${esc(p.name)}</option>`).join("")}</select>
+   <span class="mu small">Videos of</span><input type="number" id="wMin" value="5" min="1" max="120" style="width:70px"><span class="mu small">minutes to</span><input type="number" id="wMax" value="4" min="0.5" max="12" step="0.5" style="width:70px"><span class="mu small">hours</span>
+   <button id="wAdd">Follow</button></div></div>
+  <div class="card" style="margin-top:14px"><div class="row sp" style="margin-bottom:6px"><h3 style="margin:0">Channels you follow (${d.items.length})</h3><button class="g sm" id="wNow" ${d.busy||!d.items.length?"disabled":""}>${d.busy?"Checking...":"Check now"}</button></div>
+   ${d.items.length?d.items.map(i=>`<div class="trow"><div class="grow"><div class="utt">${esc(i.name)} ${i.paused?`<span class="chip">Paused</span>`:""}</div>
+     <div class="mu small">Into <b>${esc(i.project_name)}</b> · ${i.min_min}+ minutes · checked ${ago(i.last_check)} · ${i.queued} queued so far${i.last_video?` · latest: ${esc(i.last_video)}`:""}${i.error?` · <span style="color:var(--red)">${esc(i.error)}</span>`:""}</div></div>
+     <a class="btn g sm" target="_blank" rel="noopener" href="https://www.youtube.com/channel/${esc(i.channel)}">Open</a><button class="g sm" data-wp="${i.id}" data-on="${i.paused?0:1}">${i.paused?"Resume":"Pause"}</button><button class="g sm" data-wd="${i.id}" title="Stop following">✕</button></div>`).join("")
+    :`<p class="mu small">You are not following any channel yet.</p>`}</div>
+  ${d.log.length?`<div class="card" style="margin-top:14px"><h3>What happened</h3>${d.log.slice(0,15).map(e=>`<div class="tl"><div class="tlt" style="width:90px;font-size:12px">${ago(e.t)}</div><div class="grow small">${esc(e.msg)}</div></div>`).join("")}</div>`:""}`;
+ if(host.dataset.h!==html){const q=$("wQ")?$("wQ").value:"";host.dataset.h=html;host.innerHTML=html;if($("wQ"))$("wQ").value=q;if(keepProj&&$("wProj"))$("wProj").value=keepProj;
+  $("wAdd").onclick=async()=>{const b=$("wAdd");b.disabled=true;b.textContent="Looking...";
+   const r=await post("/api/tools/watch",{q:$("wQ").value,project:$("wProj").value,min_minutes:+$("wMin").value||5,max_hours:+$("wMax").value||4});
+   if(r.ok){toast("Following. New videos from now on will be clipped.");$("wQ").value=""}else toast((await r.json().catch(()=>({}))).detail||"Could not follow","err");watchLoad()};
+  $("wQ").onkeydown=e=>{if(e.key=="Enter")$("wAdd").click()};
+  $("wNow").onclick=async()=>{await post("/api/tools/watch/check",{});toast("Checking now");setTimeout(watchLoad,1500)};
+  host.querySelectorAll("[data-wp]").forEach(b=>b.onclick=async()=>{await post(`/api/tools/watch/${b.dataset.wp}/pause`,{paused:b.dataset.on=="1"});watchLoad()});
+  host.querySelectorAll("[data-wd]").forEach(b=>b.onclick=async()=>{if(!await confirmBox("Stop following","Clips already made stay in your project.","Stop following"))return;await api("/api/tools/watch/"+b.dataset.wd,{method:"DELETE"});watchLoad()})}
+ toolsTimer=setTimeout(watchLoad,d.busy?2000:20000)}
