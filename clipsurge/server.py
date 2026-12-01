@@ -672,7 +672,7 @@ def tools_sched():
         from . import competitors
         L = (competitors._load().get("learned") or {}).get("best_times")
     except Exception: pass
-    return {"items": _sched_rows(), "projects": avail, "youtube": bool(yt.get("connected")), "privacy": settings.get()["youtube"]["privacy"], "best_times": L or [], "now": datetime.datetime.now().timestamp()}
+    return {"items": _sched_rows(), "projects": avail, "youtube": bool(yt.get("connected")), "privacy": settings.get()["youtube"]["privacy"], "best_times": L or [], "limits": {"daily": extras.DAILY_MAX, "gap_min": extras.MIN_GAP // 60}, "now": datetime.datetime.now().timestamp()}
 
 class SchedIn(BaseModel):
     job: str

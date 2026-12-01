@@ -18,13 +18,24 @@ async function toolsView(){
  if(toolsTab=="sched")schedLoad();else compLoad()}
 
 /* ---------------- scheduler ---------------- */
-const SCH={proj:null,vid:null,sel:[],q:"",mode:"same",when:null,gap:24,d:null,busy:false};
+const SCH={proj:null,vid:null,sel:[],q:"",mode:"gap",when:null,gap:3,per:3,from:9,to:21,d:null,busy:false};
 const skey=(j,c)=>j+"|"+c;
 const dayLabel=ts=>{const d=new Date(ts*1000),t=new Date();t.setHours(0,0,0,0);const n=Math.round((new Date(d).setHours(0,0,0,0)-t)/864e5);
  return n==0?"Today":n==1?"Tomorrow":n==-1?"Yesterday":d.toLocaleDateString(undefined,{weekday:"long",day:"numeric",month:"long"})};
 const hhmm=ts=>new Date(ts*1000).toLocaleTimeString(undefined,{hour:"2-digit",minute:"2-digit"});
-const schTimes=()=>{const base=SCH.when?new Date(SCH.when).getTime():NaN;if(isNaN(base))return[];
- return SCH.sel.map((_,i)=>SCH.mode=="same"?base:base+i*SCH.gap*3600e3)};
+const schTimes=()=>{const base=SCH.when?new Date(SCH.when).getTime():NaN;if(isNaN(base))return[];const n=SCH.sel.length;
+ if(SCH.mode=="same")return SCH.sel.map(()=>base);
+ if(SCH.mode=="gap")return SCH.sel.map((_,i)=>base+i*SCH.gap*3600e3);
+ const out=[],span=(SCH.to-SCH.from)*60/SCH.per;let day=new Date(base);day.setHours(0,0,0,0);
+ for(let g=0;out.length<n&&g<400;g++){for(let k=0;k<SCH.per&&out.length<n;k++){const t=new Date(day);t.setMinutes(Math.round(SCH.from*60+(k+0.5)*span));if(t.getTime()>=base-60000)out.push(t.getTime())}day.setDate(day.getDate()+1)}
+ return out};
+const gapName=h=>h<1?Math.round(h*60)+" minutes":h==1?"hour":h<24?h+" hours":h==24?"day":h==48?"2 days":"week";
+function schCheck(times,lim){ /* problems to show before anything is sent */
+ const out=[],per={};times.forEach(t=>{const k=new Date(t).toDateString();per[k]=(per[k]||0)+1});
+ const worst=Math.max(0,...Object.values(per));if(worst>lim.daily)out.push(`That is ${worst} uploads on one day. The most Clipsurge schedules for a day is ${lim.daily}.`);
+ const s=[...times].sort((a,b)=>a-b);for(let i=1;i<s.length;i++)if(s[i]-s[i-1]<lim.gap_min*60e3-1000&&SCH.mode!="same"){out.push(`Uploads need at least ${lim.gap_min} minutes between them.`);break}
+ if(SCH.mode=="day"&&(SCH.to-SCH.from)*60/SCH.per<lim.gap_min)out.push(`${SCH.per} clips do not fit between ${String(SCH.from).padStart(2,"0")}:00 and ${String(SCH.to).padStart(2,"0")}:00 with ${lim.gap_min} minutes between them. Widen the hours or lower the number.`);
+ return out}
 
 async function schedLoad(){
  if(view!="tools"||toolsTab!="sched")return;
@@ -68,16 +79,26 @@ function schDraw(){
   const al=el.querySelector("[data-all]");if(al)al.onclick=()=>{V.clips.filter(c=>!c.scheduled).forEach(c=>{const k=skey(V.id,c.id);if(!SCH.sel.includes(k))SCH.sel.push(k)});schDraw()}});
  /* ---- side panel: what, when ---- */
  const find=k=>{const [j,c]=k.split("|");for(const p of d.projects)for(const v of p.videos)if(v.id==j){const cl=v.clips.find(x=>x.id==+c);if(cl)return{...cl,job:j,video:v.title}}return null};
- const picked=SCH.sel.map(find).filter(Boolean),times=schTimes(),multi=picked.length>1;
+ const picked=SCH.sel.map(find).filter(Boolean),times=schTimes(),multi=picked.length>1,problems=picked.length?schCheck(times,d.limits):[];
  const side=`<h3>Schedule</h3>
   ${picked.length?`<div class="schsel">${picked.map((c,i)=>`<div class="schs"><img alt="" src="/api/jobs/${esc(c.job)}/clips/${c.id}/poster" onerror="this.style.visibility='hidden'"><div class="grow"><b>${esc(c.title.slice(0,48))}</b><span>${c.dur}s · ${esc(c.video.slice(0,28))}</span>${times[i]?`<span class="schat">${esc(dayLabel(times[i]/1000))} ${hhmm(times[i]/1000)}</span>`:""}</div><button class="g sm" data-un="${esc(skey(c.job,c.id))}" title="Remove">✕</button></div>`).join("")}</div>`
    :`<p class="mu small">Pick one or more clips on the left.</p>`}
   <label class="schl">When${multi?" (first clip)":""}</label><input type="datetime-local" id="schWhen" value="${esc(SCH.when)}" min="${tinput(new Date())}">
   ${d.best_times.length?`<div class="schchips">${d.best_times.map((b,n)=>`<button class="g sm" data-slot="${n}" title="From your competitor check: ${b.ratio}x, ${b.n} videos">${esc(b.day.slice(0,3))} ${String(b.from).padStart(2,"0")}:00</button>`).join("")}</div>`:`<div class="schchips">${[["In 1 hour",1],["Tonight 20:00","t"],["Tomorrow 18:00","m"]].map(([t,v])=>`<button class="g sm" data-quick="${v}">${t}</button>`).join("")}</div>`}
-  ${multi?`<label class="schl">Spacing</label><div class="segs"><button class="${SCH.mode=="same"?"on":""}" data-mode="same">All at that time</button><button class="${SCH.mode=="gap"?"on":""}" data-mode="gap">One after another</button></div>
-   ${SCH.mode=="gap"?`<label class="schl">Every</label><select id="schGap">${[[3,"3 hours"],[6,"6 hours"],[12,"12 hours"],[24,"day"],[48,"2 days"],[168,"week"]].map(([h,t])=>`<option value="${h}"${h==SCH.gap?" selected":""}>${t}</option>`).join("")}</select>`:""}`:""}
-  <button id="schGo" class="schgo" ${picked.length&&d.youtube&&!SCH.busy?"":"disabled"}>${SCH.busy?"Scheduling...":picked.length?`Schedule ${picked.length} clip${multi?"s":""}`:"Schedule"}</button>
-  <p class="mu small" style="margin:10px 0 0">Posted as <b>${esc(d.privacy)}</b> on YouTube. <b>Clipsurge must be running</b> at that time; if the PC was off, it goes up when you start it again.</p>`;
+  ${multi?`<label class="schl">Spacing</label><div class="segs"><button class="${SCH.mode=="gap"?"on":""}" data-mode="gap">Delay between</button><button class="${SCH.mode=="day"?"on":""}" data-mode="day">Through the day</button><button class="${SCH.mode=="same"?"on":""}" data-mode="same">Same time</button></div>
+   ${SCH.mode=="gap"?`<label class="schl">Wait between uploads</label><select id="schGap">${[0.25,0.5,1,2,3,6,12,24,48,168].map(h=>`<option value="${h}"${h==SCH.gap?" selected":""}>${h==0.25?"15 minutes":h==0.5?"30 minutes":h==1?"1 hour":h<24?h+" hours":h==24?"1 day":h==48?"2 days":"1 week"}</option>`).join("")}</select>`:""}
+   ${SCH.mode=="day"?`<label class="schl">Clips per day</label><select id="schPer">${[1,2,3,4,5,6].map(n=>`<option value="${n}"${n==SCH.per?" selected":""}>${n}</option>`).join("")}</select>
+    <label class="schl">Between</label><div class="row" style="gap:8px;justify-content:flex-start"><select id="schFrom">${[...Array(24).keys()].map(h=>`<option value="${h}"${h==SCH.from?" selected":""}>${String(h).padStart(2,"0")}:00</option>`).join("")}</select><span class="mu">and</span><select id="schTo">${[...Array(24).keys()].map(h=>h+1).map(h=>`<option value="${h}"${h==SCH.to?" selected":""}>${String(h%24).padStart(2,"0")}:00</option>`).join("")}</select></div>`:""}
+   ${SCH.mode=="same"?`<p class="mu small" style="margin:8px 0 0">They are still sent one at a time, at least ${d.limits.gap_min} minutes apart.</p>`:""}`:""}
+  ${problems.map(t=>`<p class="schwarn">${esc(t)}</p>`).join("")}
+  ${picked.length&&times.length?`<p class="mu small" style="margin:12px 0 0">${multi?`${picked.length} clips over ${new Set(times.map(t=>new Date(t).toDateString())).size} day${new Set(times.map(t=>new Date(t).toDateString())).size>1?"s":""}, from ${esc(dayLabel(times[0]/1000))} ${hhmm(times[0]/1000)} to ${esc(dayLabel(times[times.length-1]/1000))} ${hhmm(times[times.length-1]/1000)}.`:""}</p>`:""}
+  <button id="schGo" class="schgo" ${picked.length&&d.youtube&&!SCH.busy&&!problems.length?"":"disabled"}>${SCH.busy?"Scheduling...":picked.length?`Schedule ${picked.length} clip${multi?"s":""}`:"Schedule"}</button>
+  <p class="mu small" style="margin:10px 0 0">Posted as <b>${esc(d.privacy)}</b> on YouTube. <b>Clipsurge must be running</b> at that time; if the PC was off, it goes up when you start it again.</p>
+  <details class="schrules"><summary>YouTube limits and what Clipsurge does about them</summary><ul>
+   <li>YouTube gives an app a daily allowance of 10,000 units, and one upload costs 1,600. That is about ${d.limits.daily} uploads a day. Searches in the competitor checker use the same allowance.</li>
+   <li>Clipsurge never schedules more than ${d.limits.daily} for a day, never sends more than ${d.limits.daily} in 24 hours, and keeps at least ${d.limits.gap_min} minutes between two uploads, even when many are overdue.</li>
+   <li>Posting many near-identical clips a day can look like spam to YouTube. One to three a day, at different hours, is the safer choice.</li>
+   <li>You stay responsible for what you post and for YouTube's rules.</li></ul></details>`;
  put("schForm",side,el=>{
   const w=el.querySelector("#schWhen");if(w)w.onchange=e=>{SCH.when=e.target.value;schDraw()};
   el.querySelectorAll("[data-slot]").forEach(b=>b.onclick=()=>{SCH.when=tinput(nextSlot(d.best_times[+b.dataset.slot]));schDraw()});
@@ -85,6 +106,9 @@ function schDraw(){
    x.setSeconds(0,0);SCH.when=tinput(x);schDraw()});
   el.querySelectorAll("[data-mode]").forEach(b=>b.onclick=()=>{SCH.mode=b.dataset.mode;schDraw()});
   const g=el.querySelector("#schGap");if(g)g.onchange=e=>{SCH.gap=+e.target.value;schDraw()};
+  const pe=el.querySelector("#schPer");if(pe)pe.onchange=e=>{SCH.per=+e.target.value;schDraw()};
+  const fr=el.querySelector("#schFrom");if(fr)fr.onchange=e=>{SCH.from=+e.target.value;if(SCH.to<=SCH.from)SCH.to=Math.min(24,SCH.from+1);schDraw()};
+  const to=el.querySelector("#schTo");if(to)to.onchange=e=>{SCH.to=+e.target.value;if(SCH.from>=SCH.to)SCH.from=Math.max(0,SCH.to-1);schDraw()};
   el.querySelectorAll("[data-un]").forEach(b=>b.onclick=()=>{SCH.sel=SCH.sel.filter(k=>k!=b.dataset.un);schDraw()});
   const go=el.querySelector("#schGo");if(go)go.onclick=async()=>{
    const ts=schTimes();if(ts.some(t=>isNaN(t))){toast("Pick a date and time","err");return}
@@ -100,7 +124,7 @@ function schDraw(){
  const row=i=>`<div class="tl" data-sid="${i.id}"><div class="tlt">${hhmm(i.when)}</div>
    <img class="tli" alt="" src="/api/jobs/${esc(i.job)}/clips/${i.clip}/poster" onerror="this.style.visibility='hidden'">
    <div class="grow"><div class="utt">${esc(i.title)}${i.gone?` <span class="mu small">(clip was deleted)</span>`:""}</div>
-    <div class="mu small">${i.video?esc(i.video.slice(0,54)):""}${i.dur?" · "+i.dur+"s":""}${i.state=="waiting"&&i.when<d.now?" · overdue, goes up as soon as Clipsurge can":""}${i.error?` · <span style="color:var(--red)">${esc(i.error)}</span>`:""}</div></div>
+    <div class="mu small">${i.video?esc(i.video.slice(0,54)):""}${i.dur?" · "+i.dur+"s":""}${i.state=="waiting"&&i.when<d.now?(i.note=="limit"?" · waiting: the upload allowance for 24 hours is used":i.note=="gap"?" · waiting a few minutes after the last upload":" · overdue, goes up as soon as Clipsurge can"):""}${i.error?` · <span style="color:var(--red)">${esc(i.error)}</span>`:""}</div></div>
    <span class="tlst" style="color:${st[i.state][1]}">${st[i.state][0]}</span>
    ${i.state=="done"&&i.url?`<a class="btn g sm" href="${esc(i.url)}" target="_blank" rel="noopener">Open</a>`:""}
    ${i.state=="error"?`<button class="g sm" data-retry="${i.id}">Try again</button>`:""}

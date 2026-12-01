@@ -677,3 +677,7 @@ ol.guide{margin:10px 0;padding-left:20px;display:grid;gap:7px}ol.guide code{padd
 .tlt{width:82px;white-space:nowrap;font:700 15px var(--f-mono,monospace);color:var(--tx);flex:none}.tli{width:32px;height:56px;object-fit:cover;background:#000;flex:none}
 .tlst{font:700 11px var(--f-display);letter-spacing:.1em;text-transform:uppercase;flex:none}.tl .grow{min-width:0}.tl .utt{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .tlm{display:flex;gap:8px;padding:8px 0 10px 94px;border-bottom:1px solid var(--ln)}
+
+.schwarn{color:var(--org);font-size:12.5px;margin:10px 0 0;border-left:2px solid var(--org);padding-left:8px}
+.schrules{margin-top:12px;font-size:12px;color:var(--mu)}.schrules summary{cursor:pointer;color:var(--tx)}.schrules ul{margin:8px 0 0 16px;line-height:1.55}
+.segs button{padding:8px 4px;font-size:11.5px}

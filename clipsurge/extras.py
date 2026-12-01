@@ -186,6 +186,8 @@ def search(tr, q, minlen=20, maxlen=55, k=6):
 
 # ---------- scheduler ----------
 SCHED = DATA / "schedule.json"
+DAILY_MAX = 6          # YouTube's API gives a new app 10,000 units a day and one upload costs 1,600: about 6 uploads (other features share that budget)
+MIN_GAP = 15 * 60      # seconds between two uploads, so a pile of overdue clips does not go up in one burst
 _slock = threading.Lock()
 
 def sched_list():
@@ -195,9 +197,15 @@ def sched_save(items):
     with _slock:
         SCHED.write_text(json.dumps(items, indent=1), "utf-8")
 
+def day_count(items, ts, skip=None):
+    d = time.strftime("%Y%m%d", time.localtime(ts))
+    return sum(1 for i in items if i.get("id") != skip and i["state"] != "error" and time.strftime("%Y%m%d", time.localtime(i["when"])) == d)
+
 def sched_add(jid, cid, when_ts, platform="youtube"):
     import uuid
     items = sched_list()
+    if day_count(items, when_ts) >= DAILY_MAX:
+        raise ValueError(f"That day already has {DAILY_MAX} uploads, the most Clipsurge schedules for one day (YouTube's daily upload allowance). Pick another day.")
     if any(i["job"] == jid and i["clip"] == cid and i["state"] in ("waiting", "uploading") for i in items):
         raise ValueError("This clip is already scheduled. Cancel that one first or change its time.")
     it = {"id": uuid.uuid4().hex[:10], "job": jid, "clip": cid, "when": when_ts, "platform": platform, "state": "waiting", "added": time.time()}
@@ -219,7 +227,15 @@ def sched_move(sid, when_ts):
     items = sched_ensure_ids(sched_list()); it = next((i for i in items if i["id"] == sid), None)
     if not it: raise KeyError(sid)
     if it["state"] == "uploading": raise ValueError("It is uploading right now")
+    if day_count(items, when_ts, skip=sid) >= DAILY_MAX: raise ValueError(f"That day already has {DAILY_MAX} uploads. Pick another day.")
     it.update(when=when_ts, state="waiting"); it.pop("error", None); sched_save(items); return it
+
+def sched_hold(items, now=None):
+    """None when the next upload may start, else why it must wait: 'limit' (DAILY_MAX in the last 24 h) or 'gap' (MIN_GAP since the last one)."""
+    now = now or time.time(); tried = [x["tried_at"] for x in items if x.get("tried_at")]
+    if len([t for t in tried if now - t < 86400]) >= DAILY_MAX: return "limit"
+    if tried and now - max(tried) < MIN_GAP: return "gap"
+    return None
 
 def sched_loop():
     from . import jobs, youtube
@@ -233,8 +249,13 @@ def sched_loop():
     while True:
         try:
             items, changed = sched_ensure_ids(sched_list()), False
-            for it in items:
+            for it in sorted(items, key=lambda x: x["when"]):
                 if it["state"] == "waiting" and it["when"] <= time.time():
+                    hold = sched_hold(items)
+                    if hold:
+                        if it.get("note") != hold: it["note"] = hold; changed = True
+                        continue
+                    it.pop("note", None); it["tried_at"] = time.time()
                     it["state"] = "uploading"; sched_save(items)
                     try:
                         job = jobs.load(it["job"])

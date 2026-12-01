@@ -439,3 +439,25 @@ def test_text_model_is_not_used_when_there_is_too_little_data(tmp_path, monkeypa
     monkeypatch.setattr(comptext, "STORE", tmp_path / "t.json"); monkeypatch.setattr(comptext, "MODEL", tmp_path / "m.json"); comptext._mcache["t"] = 0
     rep = comptext.train({"a": {"name": "A", "videos": []}}); assert rep["used"] is False and "at least 20" in rep["why"]
     assert comptext.score(["hello there my friend"]) is None                # no model, no nudge
+
+# ---------------------------------------------------------------- scheduler respects YouTube's limits
+def test_scheduler_never_books_more_than_the_daily_limit(tmp_path, monkeypatch):
+    import time as _t
+    from clipsurge import extras
+    monkeypatch.setattr(extras, "SCHED", tmp_path / "s.json")
+    day = _t.mktime((2031, 5, 5, 10, 0, 0, 0, 0, -1))
+    ids = [extras.sched_add("J", i, day + i * 3600)["id"] for i in range(extras.DAILY_MAX)]
+    with pytest.raises(ValueError, match="already has"): extras.sched_add("J", 99, day + 7 * 3600)
+    extras.sched_add("J", 99, day + 86400 + 3600)                       # the next day is fine
+    with pytest.raises(ValueError): extras.sched_move(ids[0], day + 86400 + 7200 * 1) if False else extras.sched_add("J", 100, day + 9 * 3600)
+    extras.sched_cancel(ids[0]); extras.sched_add("J", 100, day + 9 * 3600)   # cancelling frees a slot
+
+def test_overdue_uploads_go_out_one_at_a_time_and_stop_at_the_daily_limit():
+    from clipsurge import extras
+    now = 1_000_000.0
+    assert extras.sched_hold([{"state": "waiting"}], now) is None
+    assert extras.sched_hold([{"tried_at": now - 60}], now) == "gap"                          # one just went up
+    assert extras.sched_hold([{"tried_at": now - extras.MIN_GAP - 5}], now) is None
+    full = [{"tried_at": now - 3600 * (i + 1) * 3} for i in range(extras.DAILY_MAX)]            # six in the last 18 hours
+    assert extras.sched_hold(full, now) == "limit"
+    assert extras.sched_hold([{"tried_at": now - 90000}] + full[:extras.DAILY_MAX - 1], now) is None  # the old one has aged out
