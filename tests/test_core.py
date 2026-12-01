@@ -593,3 +593,15 @@ def test_ad_library_has_a_limit(tmp_path, monkeypatch):
     monkeypatch.setattr(brand, "DIR", tmp_path / "b"); monkeypatch.setattr(brand, "CFG", tmp_path / "b" / "b.json")
     c = brand.cfg(); c["ads"] = [{"id": str(i), "name": "x", "dur": 3} for i in range(brand.AD_LIBRARY)]; brand._save(c)
     with pytest.raises(ValueError, match="can keep"): brand.add_ad(tmp_path / "whatever.mp4", "x")
+
+def test_no_two_web_scripts_declare_the_same_global_name():
+    """All scripts share one global scope. A repeated const/let/function name makes the browser drop the whole later script
+    (it once silently broke the video page's player after the Tools page was added)."""
+    import re, collections
+    seen = collections.defaultdict(set)
+    for f in sorted((ROOT / "web").glob("*.js")):
+        for line in f.read_text("utf-8").split("\n"):
+            m = re.match(r"(?:async\s+)?(?:function\s+(\w+)|(?:const|let|var)\s+(\w+))", line)
+            if m: seen[m.group(1) or m.group(2)].add(f.name)
+    clashes = {k: sorted(v) for k, v in seen.items() if len(v) > 1}
+    assert not clashes, clashes

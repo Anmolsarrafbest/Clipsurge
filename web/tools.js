@@ -1,7 +1,7 @@
 /* Copyright (c) 2026 unlimitedera. All Rights Reserved. Tools page: upload scheduler and competitor checker (experimental). */
 
 let toolsTab="sched",toolsTimer=null;
-const tfmt=(ts)=>new Date(ts*1000).toLocaleString(undefined,{weekday:"short",day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"});
+const schWhenText=(ts)=>new Date(ts*1000).toLocaleString(undefined,{weekday:"short",day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"});
 const tnum=n=>n==null?"-":n>=1e6?(n/1e6).toFixed(1)+"M":n>=1e3?(n/1e3).toFixed(1)+"K":String(n);
 const tinput=d=>{const z=n=>String(n).padStart(2,"0");return `${d.getFullYear()}-${z(d.getMonth()+1)}-${z(d.getDate())}T${z(d.getHours())}:${z(d.getMinutes())}`};
 function nextSlot(b){const d=new Date();d.setHours(b.hour+1,0,0,0);let n=0;while(((d.getDay()+6)%7)!==b.wday||d<=new Date()){d.setDate(d.getDate()+1);d.setHours(b.hour+1,0,0,0);if(++n>14)break}return d}
@@ -190,7 +190,7 @@ async function compLoad(){
    <div class="row" style="gap:8px;margin-top:10px;justify-content:flex-start;align-items:center"><span class="mu small">Topics to search (optional, separate with commas)</span><input type="text" id="cmTopics" value="${esc((d.queries||[]).join(", "))}" placeholder="for example: gta 6 funny moments, gta online" style="min-width:380px"></div>
    ${busy?`<div class="mu small" style="margin-top:10px">${esc(d.state.msg||"Working")}</div><div class="bar big"><b style="width:${Math.max(4,d.state.pct||0)}%"></b></div>`:""}
    ${d.state.error?`<p style="color:var(--red);margin-top:8px">${esc(d.state.error)}</p>`:""}
-   ${d.own?`<p class="mu small" style="margin-top:10px">Your channel: <b>${esc(d.own.name)}</b>, ${tnum(d.own.subs)} subscribers. ${d.fetched?"Last checked "+tfmt(d.fetched)+".":""}${d.queries&&d.queries.length?" Searched for: "+d.queries.map(q=>`"${esc(q)}"`).join(", ")+".":""}</p>`:""}</div>
+   ${d.own?`<p class="mu small" style="margin-top:10px">Your channel: <b>${esc(d.own.name)}</b>, ${tnum(d.own.subs)} subscribers. ${d.fetched?"Last checked "+schWhenText(d.fetched)+".":""}${d.queries&&d.queries.length?" Searched for: "+d.queries.map(q=>`"${esc(q)}"`).join(", ")+".":""}</p>`:""}</div>
   ${d.suggested.length?`<div class="card" style="margin-top:14px"><h3>Channels it found</h3><p class="mu small">Pick the ones that really compete with you. Only tracked channels are studied.</p>${d.suggested.map(c=>chan(c,true)).join("")}</div>`:""}
   ${d.tracked.length?`<div class="card" style="margin-top:14px"><h3>Channels you track (${d.tracked.length})</h3>${d.tracked.map(c=>chan(c,false)).join("")}</div>`:""}
   ${d.text?`<div class="card" style="margin-top:14px"><h3>What they say</h3>
