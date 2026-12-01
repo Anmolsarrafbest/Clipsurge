@@ -18,47 +18,108 @@ async function toolsView(){
  if(toolsTab=="sched")schedLoad();else compLoad()}
 
 /* ---------------- scheduler ---------------- */
-async function schedLoad(keepForm){
+const SCH={proj:null,vid:null,sel:[],q:"",mode:"same",when:null,gap:24,d:null,busy:false};
+const skey=(j,c)=>j+"|"+c;
+const dayLabel=ts=>{const d=new Date(ts*1000),t=new Date();t.setHours(0,0,0,0);const n=Math.round((new Date(d).setHours(0,0,0,0)-t)/864e5);
+ return n==0?"Today":n==1?"Tomorrow":n==-1?"Yesterday":d.toLocaleDateString(undefined,{weekday:"long",day:"numeric",month:"long"})};
+const hhmm=ts=>new Date(ts*1000).toLocaleTimeString(undefined,{hour:"2-digit",minute:"2-digit"});
+const schTimes=()=>{const base=SCH.when?new Date(SCH.when).getTime():NaN;if(isNaN(base))return[];
+ return SCH.sel.map((_,i)=>SCH.mode=="same"?base:base+i*SCH.gap*3600e3)};
+
+async function schedLoad(){
  if(view!="tools"||toolsTab!="sched")return;
  let d;try{d=await jget("/api/tools/schedule")}catch(e){return}
- const host=$("toolsBody");if(!host)return;
- const pending=d.items.filter(i=>i.state=="waiting"||i.state=="uploading"),past=d.items.filter(i=>i.state=="done"||i.state=="error").reverse().slice(0,15);
+ SCH.d=d;const host=$("toolsBody");if(!host)return;
+ if(!$("schPick")){
+  host.innerHTML=`<div id="schNote"></div><div class="sch2"><div class="card" id="schPick"></div><div class="card schside" id="schForm"></div></div>
+   <div class="card" style="margin-top:14px" id="schList"></div><div class="card" style="margin-top:14px" id="schPast"></div>`;
+  if(!SCH.when){const x=new Date(Date.now()+3600e3*3);x.setMinutes(0,0,0);SCH.when=tinput(x)}}
+ const alive=new Set();d.projects.forEach(p=>p.videos.forEach(v=>v.clips.forEach(c=>{if(!c.scheduled)alive.add(skey(v.id,c.id))})));
+ SCH.sel=SCH.sel.filter(k=>alive.has(k));
+ if(!SCH.proj||!d.projects.some(p=>p.id==SCH.proj))SCH.proj=d.projects.length?d.projects[0].id:null;
+ schDraw();
+ toolsTimer=setTimeout(schLoad,d.items.some(i=>i.state=="uploading"||(i.state=="waiting"&&i.when<d.now+120))?3000:15000)}
+
+function schDraw(){
+ const d=SCH.d;if(!d)return;
+ const put=(id,h,fn)=>{const el=$(id);if(el&&el.dataset.h!==h){el.dataset.h=h;el.innerHTML=h;fn&&fn(el)}};
+ put("schNote",d.youtube?"":`<div class="card" style="border-left:3px solid var(--org);margin-bottom:14px"><b>YouTube is not connected.</b> <span class="mu">You can browse and plan, but nothing can be scheduled until you <a href="#/settings">connect it in Settings, Accounts</a>.</span></div>`);
+ /* ---- picker: project -> video -> clips ---- */
+ const P=d.projects.find(p=>p.id==SCH.proj),q=SCH.q.trim().toLowerCase();
+ const V=P&&(P.videos.find(v=>v.id==SCH.vid)||null);
+ const match=v=>!q||v.title.toLowerCase().includes(q)||v.clips.some(c=>c.title.toLowerCase().includes(q));
+ const free=v=>v.clips.filter(c=>!c.scheduled).length;
+ const pk=`<div class="phh"><h3>Choose clips</h3><input type="text" id="schQ" placeholder="Search videos and clips" value="${esc(SCH.q)}"></div>
+  ${d.projects.length?`<div class="pk3">
+   <div class="pkc1"><div class="pkh">Projects</div>${d.projects.map(p=>`<button class="pkp${p.id==SCH.proj?" on":""}" data-pp="${esc(p.id)}"><b>${esc(p.name)}</b><span>${p.videos.length} video${p.videos.length>1?"s":""} · ${p.videos.reduce((a,v)=>a+free(v),0)} clips</span></button>`).join("")}</div>
+   <div class="pkc2"><div class="pkh">Videos${P?" in "+esc(P.name):""}</div>${P?P.videos.filter(match).map(v=>`<button class="pkv${v.id==SCH.vid?" on":""}" data-pv="${esc(v.id)}">
+     <img alt="" loading="lazy" src="/api/jobs/${esc(v.id)}/thumb" onerror="this.style.visibility='hidden'"><span><b>${esc(v.title.slice(0,70))}</b><i>${free(v)} of ${v.clips.length} clips free${v.clips.some(c=>SCH.sel.includes(skey(v.id,c.id)))?` · ${v.clips.filter(c=>SCH.sel.includes(skey(v.id,c.id))).length} picked`:""}</i></span></button>`).join("")||`<div class="mu small" style="padding:10px">No video matches.</div>`:""}</div>
+   <div class="pkc3"><div class="pkh">${V?"Clips":"Pick a video"} ${V&&free(V)?`<span class="pkall"><button class="g sm" data-all="1">Select all</button></span>`:""}</div>
+    ${V?`<div class="pkgrid">${V.clips.filter(c=>!q||c.title.toLowerCase().includes(q)||V.title.toLowerCase().includes(q)).map(c=>{const k=skey(V.id,c.id),on=SCH.sel.includes(k);
+     return `<button class="pkt${on?" on":""}${c.scheduled?" off":""}" data-pc="${esc(k)}" ${c.scheduled?"disabled":""} title="${esc(c.title)}"><img alt="" loading="lazy" src="/api/jobs/${esc(V.id)}/clips/${c.id}/poster" onerror="this.style.visibility='hidden'">
+      <span class="pkb">${c.dur}s</span>${on?`<span class="pkck">✓</span>`:""}${c.scheduled?`<span class="pkst">Scheduled</span>`:c.posted?`<span class="pkst pst">Posted</span>`:""}<em>${esc(c.title.slice(0,46))}</em></button>`}).join("")}</div>`
+     :`<div class="mu small" style="padding:14px">Pick a video on the left to see its clips.</div>`}</div></div>`
+   :`<p class="mu" style="padding:10px 0">No finished clips yet. Make clips in a project, then come back to schedule them.</p>`}`;
+ put("schPick",pk,el=>{
+  const qi=el.querySelector("#schQ");if(qi)qi.oninput=e=>{SCH.q=e.target.value;clearTimeout(SCH.qt);SCH.qt=setTimeout(()=>{schDraw();const x=$("schQ");if(x){x.focus();x.setSelectionRange(x.value.length,x.value.length)}},180)};
+  el.querySelectorAll("[data-pp]").forEach(b=>b.onclick=()=>{SCH.proj=b.dataset.pp;SCH.vid=null;schDraw()});
+  el.querySelectorAll("[data-pv]").forEach(b=>b.onclick=()=>{SCH.vid=b.dataset.pv;schDraw()});
+  el.querySelectorAll("[data-pc]").forEach(b=>b.onclick=()=>{const k=b.dataset.pc,i=SCH.sel.indexOf(k);if(i<0)SCH.sel.push(k);else SCH.sel.splice(i,1);schDraw()});
+  const al=el.querySelector("[data-all]");if(al)al.onclick=()=>{V.clips.filter(c=>!c.scheduled).forEach(c=>{const k=skey(V.id,c.id);if(!SCH.sel.includes(k))SCH.sel.push(k)});schDraw()}});
+ /* ---- side panel: what, when ---- */
+ const find=k=>{const [j,c]=k.split("|");for(const p of d.projects)for(const v of p.videos)if(v.id==j){const cl=v.clips.find(x=>x.id==+c);if(cl)return{...cl,job:j,video:v.title}}return null};
+ const picked=SCH.sel.map(find).filter(Boolean),times=schTimes(),multi=picked.length>1;
+ const side=`<h3>Schedule</h3>
+  ${picked.length?`<div class="schsel">${picked.map((c,i)=>`<div class="schs"><img alt="" src="/api/jobs/${esc(c.job)}/clips/${c.id}/poster" onerror="this.style.visibility='hidden'"><div class="grow"><b>${esc(c.title.slice(0,48))}</b><span>${c.dur}s · ${esc(c.video.slice(0,28))}</span>${times[i]?`<span class="schat">${esc(dayLabel(times[i]/1000))} ${hhmm(times[i]/1000)}</span>`:""}</div><button class="g sm" data-un="${esc(skey(c.job,c.id))}" title="Remove">✕</button></div>`).join("")}</div>`
+   :`<p class="mu small">Pick one or more clips on the left.</p>`}
+  <label class="schl">When${multi?" (first clip)":""}</label><input type="datetime-local" id="schWhen" value="${esc(SCH.when)}" min="${tinput(new Date())}">
+  ${d.best_times.length?`<div class="schchips">${d.best_times.map((b,n)=>`<button class="g sm" data-slot="${n}" title="From your competitor check: ${b.ratio}x, ${b.n} videos">${esc(b.day.slice(0,3))} ${String(b.from).padStart(2,"0")}:00</button>`).join("")}</div>`:`<div class="schchips">${[["In 1 hour",1],["Tonight 20:00","t"],["Tomorrow 18:00","m"]].map(([t,v])=>`<button class="g sm" data-quick="${v}">${t}</button>`).join("")}</div>`}
+  ${multi?`<label class="schl">Spacing</label><div class="segs"><button class="${SCH.mode=="same"?"on":""}" data-mode="same">All at that time</button><button class="${SCH.mode=="gap"?"on":""}" data-mode="gap">One after another</button></div>
+   ${SCH.mode=="gap"?`<label class="schl">Every</label><select id="schGap">${[[3,"3 hours"],[6,"6 hours"],[12,"12 hours"],[24,"day"],[48,"2 days"],[168,"week"]].map(([h,t])=>`<option value="${h}"${h==SCH.gap?" selected":""}>${t}</option>`).join("")}</select>`:""}`:""}
+  <button id="schGo" class="schgo" ${picked.length&&d.youtube&&!SCH.busy?"":"disabled"}>${SCH.busy?"Scheduling...":picked.length?`Schedule ${picked.length} clip${multi?"s":""}`:"Schedule"}</button>
+  <p class="mu small" style="margin:10px 0 0">Posted as <b>${esc(d.privacy)}</b> on YouTube. <b>Clipsurge must be running</b> at that time; if the PC was off, it goes up when you start it again.</p>`;
+ put("schForm",side,el=>{
+  const w=el.querySelector("#schWhen");if(w)w.onchange=e=>{SCH.when=e.target.value;schDraw()};
+  el.querySelectorAll("[data-slot]").forEach(b=>b.onclick=()=>{SCH.when=tinput(nextSlot(d.best_times[+b.dataset.slot]));schDraw()});
+  el.querySelectorAll("[data-quick]").forEach(b=>b.onclick=()=>{const v=b.dataset.quick,x=new Date();if(v=="1")x.setTime(Date.now()+3600e3);else if(v=="t"){x.setHours(20,0,0,0);if(x<=new Date())x.setDate(x.getDate()+1)}else{x.setDate(x.getDate()+1);x.setHours(18,0,0,0)}
+   x.setSeconds(0,0);SCH.when=tinput(x);schDraw()});
+  el.querySelectorAll("[data-mode]").forEach(b=>b.onclick=()=>{SCH.mode=b.dataset.mode;schDraw()});
+  const g=el.querySelector("#schGap");if(g)g.onchange=e=>{SCH.gap=+e.target.value;schDraw()};
+  el.querySelectorAll("[data-un]").forEach(b=>b.onclick=()=>{SCH.sel=SCH.sel.filter(k=>k!=b.dataset.un);schDraw()});
+  const go=el.querySelector("#schGo");if(go)go.onclick=async()=>{
+   const ts=schTimes();if(ts.some(t=>isNaN(t))){toast("Pick a date and time","err");return}
+   SCH.busy=true;schDraw();let ok=0,bad="";
+   for(let i=0;i<picked.length;i++){const c=picked[i],t=new Date(ts[i]);
+    const r=await post("/api/tools/schedule",{job:c.job,clip:c.id,when:tinput(t)});
+    if(r.ok){ok++;SCH.sel=SCH.sel.filter(k=>k!=skey(c.job,c.id))}else bad=(await r.json().catch(()=>({}))).detail||"Could not schedule"}
+   SCH.busy=false;if(ok)toast(`Scheduled ${ok} clip${ok>1?"s":""}`);if(bad)toast(bad,"err");
+   try{SCH.d=await jget("/api/tools/schedule")}catch(e){}schDraw()}});
+ /* ---- coming up, grouped by day ---- */
+ const pend=d.items.filter(i=>i.state=="waiting"||i.state=="uploading"),past=d.items.filter(i=>i.state=="done"||i.state=="error").reverse().slice(0,20);
  const st={waiting:["Waiting","var(--lime)"],uploading:["Uploading","var(--vio)"],done:["Posted","var(--lime)"],error:["Failed","var(--red)"]};
- const row=i=>`<div class="trow" data-sid="${i.id}"><div class="grow"><div class="utt">${esc(i.title)}${i.gone?` <span class="mu small">(clip was deleted)</span>`:""}</div>
-   <div class="mu small">${i.video?esc(i.video.slice(0,60))+" · ":""}${tfmt(i.when)}${i.state=="waiting"&&i.when<d.now?" · overdue, goes up as soon as Clipsurge can":""}${i.error?` · <span style="color:var(--red)">${esc(i.error)}</span>`:""}</div></div>
-   <span class="mono small" style="color:${st[i.state][1]}">${st[i.state][0]}</span>
+ const row=i=>`<div class="tl" data-sid="${i.id}"><div class="tlt">${hhmm(i.when)}</div>
+   <img class="tli" alt="" src="/api/jobs/${esc(i.job)}/clips/${i.clip}/poster" onerror="this.style.visibility='hidden'">
+   <div class="grow"><div class="utt">${esc(i.title)}${i.gone?` <span class="mu small">(clip was deleted)</span>`:""}</div>
+    <div class="mu small">${i.video?esc(i.video.slice(0,54)):""}${i.dur?" · "+i.dur+"s":""}${i.state=="waiting"&&i.when<d.now?" · overdue, goes up as soon as Clipsurge can":""}${i.error?` · <span style="color:var(--red)">${esc(i.error)}</span>`:""}</div></div>
+   <span class="tlst" style="color:${st[i.state][1]}">${st[i.state][0]}</span>
    ${i.state=="done"&&i.url?`<a class="btn g sm" href="${esc(i.url)}" target="_blank" rel="noopener">Open</a>`:""}
    ${i.state=="error"?`<button class="g sm" data-retry="${i.id}">Try again</button>`:""}
    ${i.state=="waiting"?`<button class="g sm" data-move="${i.id}">Change time</button>`:""}
    ${i.state!="uploading"?`<button class="g sm" data-cancel="${i.id}" title="${i.state=="waiting"?"Cancel this upload":"Remove from the list"}">${i.state=="waiting"?"Cancel":"✕"}</button>`:""}</div>`;
- const def=new Date(Date.now()+3600e3*3);def.setMinutes(0,0,0);
- const prev=keepForm&&$("schClip")?{c:$("schClip").value,w:$("schWhen").value}:null;
- const html=`<div class="card"><h3>Schedule an upload</h3>
-  ${d.youtube?"":`<p style="color:var(--org)">YouTube is not connected, so nothing can be scheduled yet. <a href="#/settings">Connect it in Settings, Accounts</a>.</p>`}
-  <p class="mu small">Clipsurge uploads the clip to YouTube at the time you pick, as a <b>${esc(d.privacy)}</b> video (you can change that in Settings, Accounts). <b>Clipsurge has to be running at that time.</b> If the PC was off, the upload goes up as soon as you start it again. You stay responsible for what you post.</p>
-  ${d.available.length?`<div class="row" style="gap:10px;flex-wrap:wrap;align-items:center;justify-content:flex-start">
-   <select id="schClip" style="min-width:320px;max-width:520px">${d.available.map(a=>`<option value="${esc(a.job)}|${a.clip}">${a.posted?"(already posted) ":""}${esc(a.title.slice(0,60))} · ${a.dur}s · ${esc(a.video.slice(0,30))}</option>`).join("")}</select>
-   <input type="datetime-local" id="schWhen" value="${tinput(def)}" min="${tinput(new Date())}"><button id="schGo" ${d.youtube?"":"disabled"}>Schedule</button></div>
-   ${d.best_times.length?`<div class="small mu" style="margin-top:10px">Good times from your competitor check: ${d.best_times.map((b,n)=>`<button class="g sm" data-slot="${n}">${esc(b.day)} ${String(b.from).padStart(2,"0")}:00 to ${String(b.to).padStart(2,"0")}:00</button>`).join(" ")}</div>`:""}`
-   :`<p class="mu">No finished clips to schedule. Make clips first, then come back here.</p>`}</div>
-  <div class="card" style="margin-top:14px"><h3>Coming up</h3>${pending.length?pending.map(row).join(""):`<p class="mu small">Nothing scheduled.</p>`}</div>
-  ${past.length?`<div class="card" style="margin-top:14px"><h3>Done and failed</h3>${past.map(row).join("")}</div>`:""}`;
- if(host.dataset.h!==html){host.dataset.h=html;host.innerHTML=html;if(prev){const s=$("schClip"),w=$("schWhen");if(s&&[...s.options].some(o=>o.value==prev.c))s.value=prev.c;if(w&&prev.w)w.value=prev.w}
-  const go=$("schGo");
-  if(go)go.onclick=async()=>{const [job,clip]=$("schClip").value.split("|");go.disabled=true;
-   const r=await post("/api/tools/schedule",{job,clip:+clip,when:$("schWhen").value});const j=await r.json().catch(()=>({}));
-   if(r.ok){toast("Scheduled for "+tfmt(j.when));schedLoad()}else{toast(j.detail||"Could not schedule","err");go.disabled=false}};
-  host.querySelectorAll("[data-slot]").forEach(b=>b.onclick=()=>{$("schWhen").value=tinput(nextSlot(d.best_times[+b.dataset.slot]))});
-  host.querySelectorAll("[data-cancel]").forEach(b=>b.onclick=async()=>{const w=b.closest("[data-sid]");
+ const days=[];pend.forEach(i=>{const k=dayLabel(i.when),g=days.find(x=>x[0]==k);g?g[1].push(i):days.push([k,[i]])});
+ const wire=el=>{
+  el.querySelectorAll("[data-cancel]").forEach(b=>b.onclick=async()=>{
    if(b.textContent=="Cancel"&&!await confirmBox("Cancel upload","This clip will not be uploaded at the scheduled time.","Cancel upload"))return;
-   const r=await api("/api/tools/schedule/"+b.dataset.cancel,{method:"DELETE"});if(!r.ok)toast((await r.json().catch(()=>({}))).detail||"Could not cancel","err");schedLoad()});
-  host.querySelectorAll("[data-retry]").forEach(b=>b.onclick=async()=>{const r=await post(`/api/tools/schedule/${b.dataset.retry}/retry`,{});if(!r.ok)toast((await r.json().catch(()=>({}))).detail||"Could not retry","err");else toast("Uploading in a moment");schedLoad()});
-  host.querySelectorAll("[data-move]").forEach(b=>b.onclick=()=>{const w=b.closest("[data-sid]");
-   w.insertAdjacentHTML("afterend",`<div class="row" style="gap:8px;margin:6px 0 10px;justify-content:flex-start"><input type="datetime-local" data-mw value="${tinput(new Date(Date.now()+3600e3))}"><button class="sm" data-mok>Save</button><button class="g sm" data-mno>Close</button></div>`);
+   const r=await api("/api/tools/schedule/"+b.dataset.cancel,{method:"DELETE"});if(!r.ok)toast((await r.json().catch(()=>({}))).detail||"Could not cancel","err");schLoadNow()});
+  el.querySelectorAll("[data-retry]").forEach(b=>b.onclick=async()=>{const r=await post(`/api/tools/schedule/${b.dataset.retry}/retry`,{});if(!r.ok)toast((await r.json().catch(()=>({}))).detail||"Could not retry","err");else toast("Uploading in a moment");schLoadNow()});
+  el.querySelectorAll("[data-move]").forEach(b=>b.onclick=()=>{const w=b.closest("[data-sid]");if(w.nextElementSibling&&w.nextElementSibling.classList.contains("tlm")){w.nextElementSibling.remove();return}
+   w.insertAdjacentHTML("afterend",`<div class="tlm"><input type="datetime-local" data-mw value="${tinput(new Date(w.dataset.when?+w.dataset.when:Date.now()+3600e3))}"><button class="sm" data-mok>Save</button><button class="g sm" data-mno>Close</button></div>`);
    const bx=w.nextElementSibling;bx.querySelector("[data-mno]").onclick=()=>bx.remove();
    bx.querySelector("[data-mok]").onclick=async()=>{const r=await post(`/api/tools/schedule/${b.dataset.move}/move`,{when:bx.querySelector("[data-mw]").value});
-    if(r.ok){toast("Time changed");schedLoad()}else toast((await r.json().catch(()=>({}))).detail||"Could not change","err")}})}
- toolsTimer=setTimeout(()=>schedLoad(true),pending.some(i=>i.state=="uploading")||pending.some(i=>i.when<d.now+120)?3000:15000)}
+    if(r.ok){toast("Time changed");schLoadNow()}else toast((await r.json().catch(()=>({}))).detail||"Could not change","err")}})};
+ put("schList",`<h3>Coming up ${pend.length?`<span class="mu small">(${pend.length})</span>`:""}</h3>${days.length?days.map(([k,g])=>`<div class="tld">${esc(k)}</div>${g.map(row).join("")}`).join(""):`<p class="mu small">Nothing scheduled. Pick clips above and choose a time.</p>`}`,wire);
+ put("schPast",past.length?`<h3>Done and failed</h3>${past.map(row).join("")}`:"",wire);$("schPast").style.display=past.length?"":"none"}
+function schLoadNow(){clearTimeout(toolsTimer);schLoad()}
 
 /* ---------------- competitor checker ---------------- */
 async function compLoad(){
@@ -83,6 +144,17 @@ async function compLoad(){
    ${d.own?`<p class="mu small" style="margin-top:10px">Your channel: <b>${esc(d.own.name)}</b>, ${tnum(d.own.subs)} subscribers. ${d.fetched?"Last checked "+tfmt(d.fetched)+".":""}${d.queries&&d.queries.length?" Searched for: "+d.queries.map(q=>`"${esc(q)}"`).join(", ")+".":""}</p>`:""}</div>
   ${d.suggested.length?`<div class="card" style="margin-top:14px"><h3>Channels it found</h3><p class="mu small">Pick the ones that really compete with you. Only tracked channels are studied.</p>${d.suggested.map(c=>chan(c,true)).join("")}</div>`:""}
   ${d.tracked.length?`<div class="card" style="margin-top:14px"><h3>Channels you track (${d.tracked.length})</h3>${d.tracked.map(c=>chan(c,false)).join("")}</div>`:""}
+  ${d.text?`<div class="card" style="margin-top:14px"><h3>What they say</h3>
+   <p class="mu small">It reads the captions of their shorts (from YouTube, no video is downloaded) and compares the words of standout shorts with the rest. Then it trains a small model and tests it on channels it was <b>not</b> trained on. Only a model that passes that test is used when Clipsurge picks clips.</p>
+   ${d.text.n?`<p>${d.text.n} shorts with captions (${d.text.pos} standout, ${d.text.neg} ordinary) from ${d.text.channels} channels.</p>`:""}
+   ${d.text.auc!=null?`<div class="lw3" style="grid-template-columns:repeat(3,1fr)"><div><b>${d.text.auc.toFixed(2)}</b><span>accuracy on channels it did not see (0.50 is a coin flip, it needs 0.58)</span></div>
+     <div><b style="color:${d.text.used?"var(--lime)":"var(--org)"}">${d.text.used?"Used":"Not used"}</b><span>${d.text.used?"nudges clip picking":"too weak to trust"}</span></div>
+     ${d.text.own?`<div><b>${d.text.own.spearman>0?"+":""}${d.text.own.spearman}</b><span>match with how your own ${d.text.own.n} shorts did (-1 to 1, 0 is none)</span></div>`:`<div><b>-</b><span>your own shorts: need 10 with captions to check</span></div>`}</div>`:""}
+   ${d.text.why?`<p class="mu small" style="margin-top:10px;color:var(--org)">${esc(d.text.why)}</p>`:""}
+   ${(d.text.advice||[]).length?`<ul style="margin:10px 0 0 18px;line-height:1.7">${d.text.advice.map(a=>`<li>${esc(a)}</li>`).join("")}</ul>`:""}
+   ${(d.openings||[]).length?`<h4 style="margin:16px 0 6px">How their best shorts open</h4>${d.openings.map(o=>`<div class="trow"><div class="grow"><a class="utt" target="_blank" rel="noopener" href="https://www.youtube.com/shorts/${o.id}">"${esc(o.hook)}"</a><div class="mu small">${esc(o.channel)} · ${o.ratio}x their usual</div></div></div>`).join("")}`:""}
+   <label class="row" style="gap:8px;justify-content:flex-start;margin-top:14px;cursor:pointer"><input type="checkbox" id="cmText" ${d.use_text_model?"checked":""}>
+    <span>Let the clip picker use this model <span class="mu small">(a small push, up to 8 points of 100, only while it passes its test)</span></span></label></div>`:""}
   ${L?`<div class="card" style="margin-top:14px"><h3>What it learned</h3>
    <p class="mu small">${L.n_videos} shorts from ${L.n_channels} channels${L.n_hits!=null?`, ${L.n_hits} of them standouts`:""}.</p>
    <ul style="margin:8px 0 0 18px;line-height:1.7">${L.advice.map(a=>`<li>${esc(a)}</li>`).join("")}</ul>
@@ -97,5 +169,6 @@ async function compLoad(){
   $("cmQ").onkeydown=e=>{if(e.key=="Enter")$("cmAdd").click()};
   host.querySelectorAll("[data-acc]").forEach(b=>b.onclick=()=>act(`/api/tools/competitors/${b.dataset.acc}/accept`));
   host.querySelectorAll("[data-rmc]").forEach(b=>b.onclick=()=>act(`/api/tools/competitors/${b.dataset.rmc}`,"DELETE"));
+  if($("cmText"))$("cmText").onchange=async e=>{await post("/api/tools/competitors/use",{on:e.target.checked,which:"text"});toast(e.target.checked?"Picker will use the word model":"Not used")}
   if($("cmUse"))$("cmUse").onchange=async e=>{await post("/api/tools/competitors/use",{on:e.target.checked});toast(e.target.checked?"Competitor words will be used":"Not used")}}
  toolsTimer=setTimeout(compLoad,busy?1500:20000)}

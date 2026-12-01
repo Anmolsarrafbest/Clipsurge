@@ -206,9 +206,20 @@ def refresh(find=False, topics=""):
             fresh = _load()
             if set(fresh["tracked"]) <= set(d.get("channels", {})) or _round == 3: break
             d["tracked"] = fresh["tracked"]
+        _set("Reading their captions", 62)
+        try:
+            from . import comptext
+            shorts = [v["id"] for c in d.get("channels", {}).values() for v in c["videos"] if 8 <= v["dur"] <= 180] + [v["id"] for v in mine if 8 <= v["dur"] <= 180]
+            got = comptext.collect(shorts, lambda a, b: _set(f"Reading captions ({a}/{b})", 62 + 25 * a / max(1, b)))
+            d["text_read"] = got
+            _set("Learning from their words", 90)
+            d["text"] = comptext.train(d.get("channels", {}), mine); d["openings"] = comptext.openings(d.get("channels", {}))
+            d["text"]["advice"] = comptext.hook_advice(d.get("channels", {}))
+        except Exception as e:
+            d["text"] = {"used": False, "why": f"Could not read captions: {type(e).__name__}: {str(e)[:100]}"}
         _set("Learning from what works", 95)
         fresh = _load()
-        d["tracked"] = fresh["tracked"]; d["use_in_clipping"] = fresh.get("use_in_clipping", False)
+        d["tracked"] = fresh["tracked"]; d["use_in_clipping"] = fresh.get("use_in_clipping", False); d["use_text_model"] = fresh.get("use_text_model", True)
         if not (find or False): d["suggested"] = fresh["suggested"]
         else: d["suggested"] = {k: v for k, v in d["suggested"].items() if k not in d["tracked"]}
         for c in list(d.get("channels", {})):
@@ -239,8 +250,8 @@ def remove(cid):
     d = _load(); d["tracked"].pop(cid, None); d["suggested"].pop(cid, None); d.get("channels", {}).pop(cid, None)
     d["learned"] = learn((d.get("own") or {}).get("videos", []), d.get("channels", {})) if d.get("channels") else None; _save(d)
 
-def set_use(on):
-    d = _load(); d["use_in_clipping"] = bool(on); _save(d)
+def set_use(on, which="words"):
+    d = _load(); d["use_text_model" if which == "text" else "use_in_clipping"] = bool(on); _save(d)
 
 def view():
     d = _load(); L = d.get("learned")
@@ -249,7 +260,10 @@ def view():
         if c in chans: chans[c]["read_videos"] = len(x.get("videos", [])); chans[c]["read"] = x.get("read")
     return {"connected": youtube.state().get("connected", False), "can_read": youtube.can_read(), "state": dict(STATE), "tracked": list(chans.values()),
             "suggested": list(d["suggested"].values()), "queries": d.get("queries", []), "learned": L, "use_in_clipping": d.get("use_in_clipping", False),
-            "fetched": d.get("fetched"), "own": {k: v for k, v in (d.get("own") or {}).items() if k not in ("videos", "uploads")} or None}
+            "fetched": d.get("fetched"), "text": d.get("text"), "openings": d.get("openings", []), "use_text_model": d.get("use_text_model", True), "own": {k: v for k, v in (d.get("own") or {}).items() if k not in ("videos", "uploads")} or None}
+
+def text_model_on():
+    return bool(_load().get("use_text_model", True))
 
 def hints():
     """What the clipper may use: standout keywords (small push for matching moments). Only when you switched it on."""

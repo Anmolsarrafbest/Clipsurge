@@ -652,23 +652,27 @@ def _sched_rows():
         try: j = jb.get(i["job"]) or jb.setdefault(i["job"], jobs.load(i["job"]))
         except Exception: j = None
         c = next((x for x in (j or {}).get("clips", []) if x["id"] == i["clip"]), None)
-        rows.append({**i, "title": (c or {}).get("title") or f"Clip #{i['clip']}", "video": (j or {}).get("title") or "", "project": (j or {}).get("project"), "gone": c is None})
+        rows.append({**i, "title": (c or {}).get("title") or f"Clip #{i['clip']}", "video": (j or {}).get("title") or "", "project": (j or {}).get("project"), "gone": c is None, "dur": round(c["end"] - c["start"]) if c else 0})
     return sorted(rows, key=lambda r: r["when"])
 
 @app.get("/api/tools/schedule")
 def tools_sched():
-    jobs_ = {}; avail = []
     taken = {(i["job"], i["clip"]) for i in extras.sched_list() if i["state"] in ("waiting", "uploading")}
+    names = {p["id"]: p.get("name") or p["id"] for p in projects.all_projects()}; tree = {}
     for j in jobs.list_jobs():
-        for c in j.get("clips", []):
-            if c.get("status") == "done" and c.get("file") and c.get("approved", True) and (j["id"], c["id"]) not in taken:
-                avail.append({"job": j["id"], "clip": c["id"], "title": c.get("title") or f"Clip #{c['id']}", "video": j.get("title") or "", "dur": round(c["end"] - c["start"]), "posted": bool(c.get("youtube"))})
+        cl = [{"id": c["id"], "title": c.get("title") or f"Clip #{c['id']}", "dur": round(c["end"] - c["start"]), "score": c.get("score"), "posted": bool(c.get("youtube")), "scheduled": (j["id"], c["id"]) in taken}
+              for c in j.get("clips", []) if c.get("status") == "done" and c.get("file") and c.get("approved", True)]
+        if not cl: continue
+        pid = j.get("project") or "inbox"
+        P = tree.setdefault(pid, {"id": pid, "name": names.get(pid, pid), "videos": []})
+        P["videos"].append({"id": j["id"], "title": j.get("title") or j["id"], "clips": cl, "has_thumb": bool(j.get("video"))})
+    avail = sorted(tree.values(), key=lambda p: -len(p["videos"]))
     yt = youtube.state(); L = None
     try:
         from . import competitors
         L = (competitors._load().get("learned") or {}).get("best_times")
     except Exception: pass
-    return {"items": _sched_rows(), "available": avail[::-1][:300], "youtube": bool(yt.get("connected")), "privacy": settings.get()["youtube"]["privacy"], "best_times": L or [], "now": datetime.datetime.now().timestamp()}
+    return {"items": _sched_rows(), "projects": avail, "youtube": bool(yt.get("connected")), "privacy": settings.get()["youtube"]["privacy"], "best_times": L or [], "now": datetime.datetime.now().timestamp()}
 
 class SchedIn(BaseModel):
     job: str
@@ -745,11 +749,12 @@ def comp_remove(cid: str):
 
 class UseIn(BaseModel):
     on: bool
+    which: str = "words"
 
 @app.post("/api/tools/competitors/use")
 def comp_use(b: UseIn):
     from . import competitors
-    competitors.set_use(b.on); return competitors.view()
+    competitors.set_use(b.on, b.which); return competitors.view()
 
 @app.get("/api/youtube")
 def yt_state(): return youtube.state()

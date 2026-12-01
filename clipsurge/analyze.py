@@ -365,6 +365,14 @@ def find_moments(video, tr, duration, mode, count, minlen, maxlen, log, extra=No
                 sg_ = semantic.goal_match([c["text"] for c in cands], [" ".join(kws)])
                 for n, c in enumerate(cands): c["heur"] = min(100, c["heur"] + 10 * sg_[n])
                 log("Competitor hints applied: " + ", ".join(kws[:5]))
+            try:
+                from . import comptext, competitors
+                ts = comptext.score([c["text"] for c in cands], [c["e"] - c["s"] for c in cands]) if competitors.text_model_on() else None
+            except Exception: ts = None
+            if ts is not None and len(ts) == len(cands):          # how much the words sound like standout shorts of similar channels (only used after passing its check)
+                pt = _pct(ts)
+                for n, c in enumerate(cands): c["heur"] = float(min(100, max(0, c["heur"] + 8 * (2 * pt[n] - 1))))
+                log("Competitor transcript model applied to " + str(len(cands)) + " moments")
             goals = list(brief.get("ideas", [])) + ([brief["prompt"]] if brief.get("prompt") else [])
             if goals:
                 sem_g = semantic.goal_match([c["text"] for c in cands], goals)

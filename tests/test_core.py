@@ -416,3 +416,26 @@ def test_old_schedule_entries_without_ids_get_ids(tmp_path, monkeypatch):
     monkeypatch.setattr(extras, "SCHED", tmp_path / "s.json")
     extras.sched_save([{"job": "J", "clip": 1, "when": 1.0, "platform": "youtube", "state": "waiting"}])
     ids = [i["id"] for i in extras.sched_ensure_ids(extras.sched_list())]; assert ids and len(ids[0]) == 10
+
+# ---------------------------------------------------------------- competitor transcripts
+def test_json3_captions_are_parsed_and_summarised():
+    import json as _j
+    from clipsurge import comptext
+    raw = _j.dumps({"events": [{"tStartMs": 0, "segs": [{"utf8": "Why does this"}, {"utf8": " happen?"}]}, {"tStartMs": 2500, "segs": [{"utf8": "Because of\nthis."}]}, {"tStartMs": 9000, "segs": [{"utf8": "\n"}]}, {"tStartMs": 12000, "segs": [{"utf8": "The end of it all"}]}]})
+    lines = comptext.parse_json3(raw); assert [t for _, t in lines] == ["Why does this happen?", "Because of this.", "The end of it all"]
+    s = comptext.summarize(lines, "en"); assert s["q"] is True and s["hook_words"] == 4 and s["words"] == 12 and s["wps"] > 0.5
+
+def test_text_model_finds_real_signal_and_refuses_noise():
+    from clipsurge import comptext
+    rs = np.random.RandomState(0); n, d = 240, 40; g = [i % 4 for i in range(n)]
+    y = (rs.rand(n) < .5).astype(int); X = rs.randn(n, d) * 0.5
+    sig = X.copy(); sig[:, 0] += (y * 2 - 1) * 0.8                      # one real direction, shared by all channels
+    res = comptext.loco(sig, y, g, 3.0); assert len(res) == 4 and np.mean(list(res.values())) > 0.7
+    res = comptext.loco(X, y, g, 3.0); assert abs(np.mean(list(res.values())) - 0.5) < 0.1       # pure noise stays near a coin flip
+    assert comptext.auc([1, 2, 3, 4], [0, 0, 1, 1]) == 1.0 and comptext.auc([4, 3, 2, 1], [0, 0, 1, 1]) == 0.0
+
+def test_text_model_is_not_used_when_there_is_too_little_data(tmp_path, monkeypatch):
+    from clipsurge import comptext
+    monkeypatch.setattr(comptext, "STORE", tmp_path / "t.json"); monkeypatch.setattr(comptext, "MODEL", tmp_path / "m.json"); comptext._mcache["t"] = 0
+    rep = comptext.train({"a": {"name": "A", "videos": []}}); assert rep["used"] is False and "at least 20" in rep["why"]
+    assert comptext.score(["hello there my friend"]) is None                # no model, no nudge
