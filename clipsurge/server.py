@@ -476,6 +476,23 @@ def edit_clip(jid: str, cid: int, e: ClipEdit, render: bool = False):
     if render and _clip(job, cid)["status"] == "queued": jobs.rerender(jid, [cid])
     return _clip(job, cid)
 
+class CoverReq(BaseModel):
+    t: float | None = None          # frame time in the source video; None = pick the best frame
+    text: str | None = None         # None = the hook or the start of the title
+    pos: str = "top"
+    style: str = "lime"
+    upper: bool = True
+
+@app.post("/api/jobs/{jid}/clips/{cid}/cover")
+def clip_cover(jid: str, cid: int, r: CoverReq):
+    """Make the clip's cover picture (thumbnail) and return where it is."""
+    from . import cover
+    if r.pos not in ("top", "middle", "bottom") or r.style not in cover.STYLES: raise HTTPException(400, "Unknown position or style")
+    try: f, t = cover.make(jid, cid, r.t, r.text, r.pos, r.style, r.upper)
+    except StopIteration: raise HTTPException(404, "No such clip")
+    except ValueError as e: raise HTTPException(400, str(e))
+    return {"file": f, "t": t, "url": f"/files/{jid}/{f}"}
+
 class ClipBatch(BaseModel):
     ids: list[int]
     action: str                      # keep, unkeep, render, delete, look
@@ -545,6 +562,8 @@ def clips_zip(jid: str, ids: str = ""):
             safe = re.sub(r"[^\w\- ]+", "", (c.get("title") or "")).strip()[:50] or f"clip{c['id']}"
             z.write(f, f"{c['id']:02d} {safe}.mp4"); n += 1
             if f.with_suffix(".srt").exists(): z.write(f.with_suffix(".srt"), f"{c['id']:02d} {safe}.srt")
+            cv = jobs.JOBS / jid / ((c.get("cover") or {}).get("file") or "-")
+            if cv.is_file(): z.write(cv, f"{c['id']:02d} {safe} cover.jpg")
     if not n: raise HTTPException(400, "None of these clips is rendered yet")
     buf.seek(0)
     name = re.sub(r"[^\w\- ]+", "", job.get("title") or "clips").strip()[:40] or "clips"

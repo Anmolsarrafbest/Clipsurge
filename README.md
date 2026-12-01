@@ -64,6 +64,7 @@ Full guide, options and troubleshooting: [docs/INSTALL.md](docs/INSTALL.md)
 | **Jump cuts** | Cut long pauses and filler words (um, uh) out of a clip so it moves faster. |
 | **Hook text** | A big headline over the first seconds, written by the AI from the clip or by you. |
 | **B-roll** | The AI picks things that are said and shows a short matching video over them, from your own folder or free Pexels videos. |
+| **Cover pictures** | A thumbnail per clip: the best frame, cropped to the clip's shape, with a big title. |
 | **Batch actions** | Keep, render, restyle or download many clips at once, as one zip. |
 | **Title narration** | A voice reads the clip title at the start, with the title shown on screen if you like. |
 | **Manual clipping** | Watch the full video and mark your own clips on a loudness timeline. |

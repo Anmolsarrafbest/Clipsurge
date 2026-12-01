@@ -18,7 +18,7 @@ async function openEditor(jid,cid,onSaved){
  const m=modal(`<div class="ed"><div class="edhead"><div><b>Edit clip</b> <span class="mu">${esc(clip.title||"")}</span></div><button class="g sm" data-close>Close</button></div>
   <div class="edbody"><aside class="edprev"><div class="phone sm"><video controls loop playsinline preload="metadata"></video><div class="ph hide"><span class="pt"></span><div class="bar"><b></b></div></div></div>
    <div class="mu small" data-status></div><div class="mu small" data-len></div></aside>
-  <section class="edmain"><div class="tabs" role="tablist">${[["timing","Timing"],["crop","Crop"],["captions","Captions"],["sound","Sound"],["look","Look"],["extras","Shape and extras"]].map(([k,t])=>`<button role="tab" data-t="${k}">${t}</button>`).join("")}</div><div class="edpanel" data-panel></div></section></div>
+  <section class="edmain"><div class="tabs" role="tablist">${[["timing","Timing"],["crop","Crop"],["captions","Captions"],["sound","Sound"],["look","Look"],["extras","Shape and extras"],["cover","Cover"]].map(([k,t])=>`<button role="tab" data-t="${k}">${t}</button>`).join("")}</div><div class="edpanel" data-panel></div></section></div>
   <div class="mfoot"><button class="g" data-reset>Reset edits</button><span class="grow"></span><button class="g" data-save>Save</button><button data-render>Save and render</button></div></div>`,{full:true,sticky:true});
  const q=s=>m.box.querySelector(s);
  q("[data-close]").onclick=()=>m.close();
@@ -36,7 +36,7 @@ async function openEditor(jid,cid,onSaved){
  async function panel(){
   m.box.querySelectorAll(".tabs button").forEach(b=>{b.classList.toggle("on",b.dataset.t==S.tab);b.setAttribute("aria-selected",b.dataset.t==S.tab)});
   const P=q("[data-panel]");
-  if(S.tab=="timing")await timing(P);else if(S.tab=="crop")crop(P);else if(S.tab=="captions")await captions(P);else if(S.tab=="sound")sound(P);else if(S.tab=="extras")extras(P);else look(P)}
+  if(S.tab=="timing")await timing(P);else if(S.tab=="crop")crop(P);else if(S.tab=="captions")await captions(P);else if(S.tab=="sound")sound(P);else if(S.tab=="extras")extras(P);else if(S.tab=="cover")coverTab(P);else look(P)}
  const lv=k=>(ed().look||{})[k]??GL[k];
  const ratio=()=>(SHAPES.find(s=>s[0]==lv("shape"))||SHAPES[0])[3];
 
@@ -187,6 +187,28 @@ async function openEditor(jid,cid,onSaved){
    toast(render?`Re-rendering ${j.done} clips`:`Saved for ${ids.length} clips. Re-render them to see it.`);onSaved&&onSaved()};
   P.querySelector("[data-allsave]").onclick=()=>all(false);
   P.querySelector("[data-allrender]").onclick=async()=>{if(await confirmBox("Re-render every clip","Apply these choices to every clip in this video and render them all again? Hand-edited timing and crop are kept.","Re-render all"))all(true)}}
+
+ function coverTab(P){
+  const cl=S.job.clips.find(c=>c.id==S.cid)||{},cv=cl.cover||{};S.cv=S.cv||{t:cv.t??null,text:cv.text??"",pos:cv.pos||"top",style:cv.style||"lime",url:cv.file?`/files/${jid}/${cv.file}?v=${Date.now()}`:""};
+  const C=S.cv,mid=(S.start+S.end)/2;
+  P.innerHTML=`<p class="mu small">A cover picture for the clip: a frame cropped to the clip's shape, with a big title. Use it as the thumbnail or TikTok cover. It is saved next to the clip and included in zip downloads.</p>
+   <div class="covwrap"><div class="covprev">${C.url?`<img src="${C.url}" alt="Cover preview">`:`<div class="mu small">No cover yet</div>`}</div>
+   <div class="covform"><label class="slr"><span>Frame<b data-v="ct">${C.t!=null?fmt(C.t):"best"}</b></span><input type="range" min="${S.start}" max="${S.end}" step="0.25" value="${C.t??mid}" data-ct></label>
+    <img class="fr" data-cfr alt="Frame" src="/api/jobs/${jid}/frame?w=320&t=${(C.t??mid).toFixed(1)}">
+    <label>Title on the cover<input type="text" dir="auto" maxlength="90" data-ctext value="${esc(C.text)}" placeholder="Empty = the hook, else the start of the clip title"></label>
+    <div class="two"><label>Position<select data-cpos>${[["top","Top"],["middle","Middle"],["bottom","Bottom"]].map(([k,t])=>`<option value="${k}" ${C.pos==k?"selected":""}>${t}</option>`).join("")}</select></label>
+    <label>Look<select data-cstyle>${[["lime","Black on a lime block"],["white","White with an outline"],["none","No text"]].map(([k,t])=>`<option value="${k}" ${C.style==k?"selected":""}>${t}</option>`).join("")}</select></label></div>
+    <div class="trow"><button class="g" data-cbest>Pick the best frame</button><button data-cmake>Make cover</button>${C.url?`<a class="btn g" href="${C.url}" download="cover.jpg">Download</a>`:""}</div></div></div>`;
+  const rng=P.querySelector("[data-ct]");
+  rng.oninput=()=>{C.t=+rng.value;P.querySelector("[data-v=ct]").textContent=fmt(C.t)};
+  rng.onchange=()=>{P.querySelector("[data-cfr]").src=`/api/jobs/${jid}/frame?w=320&t=${C.t.toFixed(1)}`};
+  P.querySelector("[data-ctext]").oninput=e=>C.text=e.target.value;
+  P.querySelector("[data-cpos]").onchange=e=>C.pos=e.target.value;P.querySelector("[data-cstyle]").onchange=e=>C.style=e.target.value;
+  const go=async(best)=>{const b=P.querySelectorAll("[data-cbest],[data-cmake]");b.forEach(x=>x.disabled=true);
+   const r=await post(`/api/jobs/${jid}/clips/${cid}/cover`,{t:best?null:C.t,text:C.text.trim()||null,pos:C.pos,style:C.style});const j=await r.json();
+   b.forEach(x=>x.disabled=false);if(!r.ok){toast(j.detail||"Could not make the cover","err");return}
+   C.t=j.t;C.url=j.url+"?v="+Date.now();cl.cover={file:j.file,t:j.t};coverTab(P);toast("Cover saved")};
+  P.querySelector("[data-cbest]").onclick=()=>go(true);P.querySelector("[data-cmake]").onclick=()=>go(false)}
 
  function look(P){
   const v=sub("video");

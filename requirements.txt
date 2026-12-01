@@ -20,3 +20,5 @@ onnxruntime
 pyclipper
 shapely
 truststore
+arabic-reshaper
+python-bidi

@@ -680,3 +680,15 @@ def test_translated_words_stay_inside_the_time_someone_speaks(monkeypatch, tmp_p
         assert not (ws[1]["e"] + 0.05 < w["s"] < ws[2]["s"] - 0.05)
     monkeypatch.setattr(llm, "chat_json", lambda *a, **k: None)
     assert fx.translate_words(_w(["new", "text"]), "es", tmp_path) is None
+
+def test_cover_crop_keeps_the_shape_and_title_wraps():
+    import numpy as np
+    from PIL import Image, ImageDraw
+    from clipsurge import cover
+    img = np.zeros((1080, 1920, 3), np.uint8)
+    for ratio in (9 / 16, 4 / 5, 1.0, 16 / 9):
+        h, w = cover._crop(img, ratio, game=True).shape[:2]
+        assert abs(w / h - ratio) < 0.01
+    d = ImageDraw.Draw(Image.new("RGB", (10, 10)))
+    lines = cover._wrap(d, "one two three four five six seven eight nine ten", cover._font(80), 500)
+    assert len(lines) > 1 and " ".join(lines) == "one two three four five six seven eight nine ten"

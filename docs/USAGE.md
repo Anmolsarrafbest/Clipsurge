@@ -275,6 +275,10 @@ The **Captions** tab adds new styles (bold, neon, words on a box), **Make key wo
 
 Defaults for all of these are in **Settings > Clipping > Clip style**.
 
+## 21. Cover pictures
+
+The **Cover** tab in the clip editor makes a thumbnail: a frame cropped to the clip's shape (around the biggest face), with a big title in a lime block or white with an outline. **Pick the best frame** chooses a sharp frame with a large face. Leave the title empty to use the hook or the start of the clip title. Arabic titles are shaped right to left. The cover is saved next to the clip and included in zip downloads.
+
 ## Tips
 
 - Gaming videos: keep **Read on-screen text** on. It makes KILL, VICTORY and ACE moments score higher. It is slow on long videos if a model also uses your graphics card.
