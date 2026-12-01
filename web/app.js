@@ -305,8 +305,8 @@ async function videoView(pid,jid,focusClip){
  <div class="card" id="vset"></div>
  <div class="card" id="vplay"></div>
  <div class="card"><div class="row"><input type="text" id="q" placeholder='Find a moment: "the funny story about the server"' onkeydown="if(event.key==\'Enter\')search()"><button class="g" onclick="search()">${withIco("search","Search")}</button><span id="tl" class="hide"><a id="otio" download>Timeline (.otio)</a> &nbsp; <a id="edl" download>EDL</a></span></div><div id="hits"></div></div>
- <div class="grid" id="grid"></div></div></div>`;
- window.cur=jid;window.curP=pid;window.focusClip=focusClip;
+ <div id="bbar"></div><div class="grid" id="grid"></div></div></div>`;
+ window.cur=jid;window.curP=pid;window.focusClip=focusClip;if(window.btReset)btReset();
  $("narbtn").onclick=()=>narrationModal(jid);
  $("wcbtn").onclick=()=>webcamPicker(jid,()=>webcamChosen(jid));
  $("review").onclick=()=>reviewClips(cur);$("refind").onclick=async()=>{if(await confirmBox("Re-find moments","Pick moments again with the project's current goals? Edits on the old clips are replaced.","Re-find")){await api(`/api/jobs/${jid}/refind`,{method:"POST"});poll1()}};
@@ -366,10 +366,11 @@ function paint(j){
  const grid=$("grid");
  [...grid.children].forEach(el=>{if(!j.clips.some(c=>"clip"+c.id==el.id))el.remove()});
  j.clips.forEach(c=>{let el=document.getElementById("clip"+c.id);if(!el){el=makeClip(c);grid.appendChild(el)}paintClip(el,c,j)});
+ if(window.btBar&&$("bbar")&&$("bbar").dataset.n!==String(j.clips.length)){$("bbar").dataset.n=String(j.clips.length);btBar()}
  if(window.focusClip){const e=document.getElementById("clip"+window.focusClip);if(e){e.scrollIntoView({block:"center"});e.classList.add("flash");window.focusClip=null}}}
 function makeClip(c){
  const el=document.createElement("div");el.className="clip";el.id="clip"+c.id;
- el.innerHTML=`<div class="phone"><div class="vslot"></div><div class="ph"><span class="pt">queued</span><div class="bar"><b style="width:0%"></b></div></div><div class="badge hide"><span></span><div class="bar"><b style="width:0%"></b></div></div></div>
+ el.innerHTML=`<div class="phone"><label class="bsel" title="Select for batch actions"><input type="checkbox" data-bsel aria-label="Select clip ${c.id}"></label><div class="vslot"></div><div class="ph"><span class="pt">queued</span><div class="bar"><b style="width:0%"></b></div></div><div class="badge hide"><span></span><div class="bar"><b style="width:0%"></b></div></div></div>
   <div class="row sp"><input class="title" data-k="title" style="flex:1;min-width:0"><span class="score"></span></div><div class="tags"></div><div class="why mu small"></div>
   <div class="row"><label class="mu">Start <input type="number" step="0.5" data-k="start"></label><label class="mu">End <input type="number" step="0.5" data-k="end"></label></div>
   <div class="row sp"><label class="mu keepl"><input type="checkbox" class="keep"> Keep</label><button class="sm" data-edit>${withIco("pencil","Edit",13)}</button><button class="g sm rr" title="Re-render">${ico("refresh",13)}</button><button class="g sm danger dc" title="Delete clip" aria-label="Delete clip">${ico("trash",13)}</button></div>
@@ -381,6 +382,7 @@ function makeClip(c){
  el.querySelector('.keep').onchange=e=>edit(id,{approved:e.target.checked});
  el.querySelector('.rr').onclick=()=>edit(id,{start:+el.querySelector('[data-k=start]').value,end:+el.querySelector('[data-k=end]').value},true);
  el.querySelector('[data-edit]').onclick=()=>openEditor(cur,id,()=>{});
+ el.querySelector('[data-bsel]').onchange=e=>window.btToggle&&btToggle(id,e.target.checked);
  el.querySelector('.sb').onclick=()=>sched(id);el.querySelectorAll('[data-vote]').forEach(b=>b.onclick=()=>voteClip(cur,id,+b.dataset.vote));el.querySelector('.dc').onclick=()=>deleteClip(cur,id);el.querySelector('.ytb').onclick=()=>up(id);
  return el}
 function paintClip(el,c,j){
@@ -389,6 +391,7 @@ function paintClip(el,c,j){
  const setIn=(sel,val)=>{const i=el.querySelector(sel);if(document.activeElement!==i&&i.dataset.srv!==String(val)){i.value=val;i.dataset.srv=String(val)}};
  setIn('[data-k=title]',c.title||"");setIn('[data-k=start]',c.start);setIn('[data-k=end]',c.end);
  el.querySelector(".keep").checked=c.approved;el.querySelector(".score").textContent=c.score||"-";
+ if(window.btSel){const bs=el.querySelector("[data-bsel]");if(bs)bs.checked=btSel.has(c.id)}
  const tg=el.querySelector(".tags"),th=(c.idea?`<span class="chip idea" title="Matched your goal">${esc(c.idea)}</span>`:"")+(c.edit&&Object.keys(c.edit).length?'<span class="chip">edited</span>':"")+(c.tags||[]).map(t=>`<span class="mu small">${esc(t)}</span>`).join(" ");
  if(tg.dataset.h!==th){tg.dataset.h=th;tg.innerHTML=th}
  const pct=Math.round(((j.cprog||{})[c.id]?.f||0)*100);

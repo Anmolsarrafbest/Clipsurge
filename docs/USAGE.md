@@ -257,6 +257,10 @@ When a new version is on GitHub, an **Update** button appears in the top bar. Cl
 
 **Settings > About** shows your version and has **Check for updates** and a switch to stop the prompt. The check only asks GitHub which version is newest. Nothing about you or your videos is sent.
 
+## 19b. Work on many clips at once
+
+On a video page, tick the box in the corner of each clip (or **Select all**). A bar appears with **Keep**, **Don't keep**, **Re-render**, **Restyle** (shape, caption style, key words, emoji, caption language, hook, jump cuts, B-roll for all of them), **Download zip** (the clips and their subtitle files) and **Delete**.
+
 ## 20. Shape and extras
 
 In the clip editor, the **Shape and extras** tab has:

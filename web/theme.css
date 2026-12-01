@@ -710,3 +710,8 @@ ol.guide{margin:10px 0;padding-left:20px;display:grid;gap:7px}ol.guide code{padd
 /* checkboxes inside two/three-column forms: box left of the text (the column rule for .two label used to stack them) */
 .two label.chk,.three label.chk,.edpanel label.chk,#settingsView .two label.chk,#settingsView .three label.chk{flex-direction:row!important;align-items:flex-start;gap:10px;color:var(--tx)}
 .two label.chk>input[type=checkbox],.three label.chk>input[type=checkbox],.edpanel label.chk>input[type=checkbox]{width:auto;flex:none;margin:2px 0 0}
+/* batch selection on the video page */
+.clip .phone{position:relative}.bsel{position:absolute;top:8px;left:8px;z-index:3;display:flex;align-items:center;justify-content:center;width:30px;height:30px;border-radius:8px;background:#000a;backdrop-filter:blur(4px);cursor:pointer}
+.bsel input{width:17px;height:17px;margin:0;accent-color:var(--lime);cursor:pointer}
+#bbar .bbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:10px 12px;margin:0 0 12px;border:1px solid var(--ln);border-radius:12px;background:var(--s1,#11151b)}
+#bbar .bbar.on{border-color:var(--lime);box-shadow:0 0 0 1px #c6ff3d33;position:sticky;top:64px;z-index:5}#bbar .bbar b{font-size:13px}#bbar .grow{flex:1}
