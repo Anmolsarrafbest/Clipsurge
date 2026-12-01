@@ -638,6 +638,12 @@ def render_clip(video, info, tr, clip, out_path, layout="auto", cap_style="pop",
     else:
         shutil.copy2(raw, out_path); ok = True
     raw.unlink(missing_ok=True)
+    try:
+        from . import brand
+        if brand.active():
+            if prog: prog(0.98, "Adding your branding")
+            if brand.apply(out_path, work, log): log(f"clip {clip['id']}: branding added")
+    except Exception as e: log(f"clip {clip['id']}: branding skipped ({type(e).__name__})")
     if prog: prog(1.0, "Done")
     if not ok:
         log(f"clip {clip['id']}: loudness step skipped")

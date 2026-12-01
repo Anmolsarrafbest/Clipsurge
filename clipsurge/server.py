@@ -392,7 +392,7 @@ def clip_poster(jid: str, cid: int):
     if not c.get("file"): raise HTTPException(404)
     mp4 = JOBS / jid / c["file"]; jpg = mp4.with_suffix(".jpg")
     if not jpg.exists() or jpg.stat().st_mtime < mp4.stat().st_mtime:
-        subprocess.run([FFMPEG, "-y", "-v", "error", "-ss", "1", "-i", str(mp4), "-frames:v", "1",
+        subprocess.run([FFMPEG, "-y", "-v", "error", "-ss", str(1 + __import__("clipsurge.brand", fromlist=["x"]).intro_len()), "-i", str(mp4), "-frames:v", "1",
                         "-vf", "scale=270:-2", "-q:v", "5", str(jpg)], capture_output=True, env=_ENV)
     if not jpg.exists(): raise HTTPException(404)
     return FileResponse(jpg, headers={"Cache-Control": "max-age=3600"})
@@ -778,6 +778,60 @@ class TrendIn(BaseModel):
 @app.post("/api/tools/trend")
 def tools_trend(b: TrendIn):
     from . import toolsx; return toolsx.trend_match(b.words)
+
+# ---- Tools: branding kit (experimental)
+@app.get("/api/tools/brand")
+def brand_get():
+    from . import brand; return brand.cfg()
+
+class BrandIn(BaseModel):
+    enabled: bool | None = None
+    kind: str | None = None
+    text: str | None = None
+    pos: str | None = None
+    size: int | None = None
+    opacity: int | None = None
+
+@app.post("/api/tools/brand")
+def brand_set(b: BrandIn):
+    from . import brand
+    try: return brand.update(b.model_dump(exclude_none=True))
+    except Exception as e: raise HTTPException(400, f"Could not save: {str(e)[:100]}")
+
+@app.post("/api/tools/brand/logo")
+async def brand_logo(file: UploadFile = File(...)):
+    from . import brand
+    try: return brand.set_logo(await file.read())
+    except ValueError as e: raise HTTPException(400, str(e))
+
+@app.post("/api/tools/brand/bumper/{which}")
+async def brand_bumper(which: str, file: UploadFile = File(...)):
+    from . import brand
+    up = DATA / "uploads"; up.mkdir(exist_ok=True, parents=True); dst = up / ("brand-" + Path(file.filename or "x.mp4").name)
+    with open(dst, "wb") as f: shutil.copyfileobj(file.file, f)
+    try: return await __import__("asyncio").to_thread(brand.set_bumper, which, dst)
+    except ValueError as e: raise HTTPException(400, str(e))
+    finally: dst.unlink(missing_ok=True)
+
+@app.delete("/api/tools/brand/{what}")
+def brand_remove(what: str):
+    from . import brand; return brand.remove(what)
+
+@app.get("/api/tools/brand/preview")
+def brand_preview(job: str = "", clip: int = 0, t: int = 0):
+    from . import brand
+    import tempfile
+    if not job:
+        for j in jobs.list_jobs():
+            c = next((c for c in j.get("clips", []) if c.get("file") and c.get("status") == "done"), None)
+            if c: job, clip = j["id"], c["id"]; break
+    if not job: raise HTTPException(404, "No clip to preview on")
+    c = _clip(jobs.load(job), clip); jpg = (JOBS / job / c["file"]).with_suffix(".jpg")
+    if not jpg.exists(): clip_poster(job, clip)
+    out = Path(tempfile.gettempdir()) / f"brand_prev_{abs(hash((job, clip, t)))}.jpg"
+    try: brand.preview(jpg, out)
+    except Exception as e: raise HTTPException(400, str(e)[:100])
+    return FileResponse(out, headers={"Cache-Control": "no-store"})
 
 # ---- Tools: source watcher (experimental)
 @app.get("/api/tools/watch")

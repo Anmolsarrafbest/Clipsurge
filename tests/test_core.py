@@ -547,3 +547,18 @@ def test_trend_match_finds_stretches_and_skips_parts_already_clipped(tmp_path, m
     r = toolsx.trend_match(["gta", "money", "trailer"]); assert r["hits"] and set(r["hits"][0]["terms"]) >= {"gta", "money"} and r["hits"][0]["start"] < 12
     monkeypatch.setattr(jobs, "list_jobs", lambda: [{"id": "J", "state": "done", "title": "T", "project": "p", "clips": [{"start": 0, "end": 30}]}])
     assert toolsx.trend_match(["gta", "money", "trailer"])["hits"] == []                         # already clipped
+
+# ---------------------------------------------------------------- branding kit
+def test_branding_settings_are_limited_and_off_by_default(tmp_path, monkeypatch):
+    from clipsurge import brand
+    monkeypatch.setattr(brand, "DIR", tmp_path / "b"); monkeypatch.setattr(brand, "CFG", tmp_path / "b" / "b.json")
+    c = brand.cfg(); assert c["enabled"] is False and brand.active() is False and brand.intro_len() == 0.0
+    c = brand.update({"size": 500, "opacity": 1, "pos": "nowhere", "kind": "weird"}); assert c["size"] == 45 and c["opacity"] == 10 and c["pos"] == "tl" and c["kind"] == "none"
+    c = brand.update({"text": "@someone", "kind": "text", "enabled": True}); assert c["has_text"] and brand.active()
+    brand.update({"enabled": False}); assert brand.active() is False
+
+def test_branding_rejects_files_that_are_not_pictures(tmp_path, monkeypatch):
+    from clipsurge import brand
+    monkeypatch.setattr(brand, "DIR", tmp_path / "b"); monkeypatch.setattr(brand, "CFG", tmp_path / "b" / "b.json")
+    with pytest.raises(ValueError, match="not a picture"): brand.set_logo(b"this is not an image")
+    with pytest.raises(ValueError): brand.set_bumper("sideways", tmp_path / "x.mp4")

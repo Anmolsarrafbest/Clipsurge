@@ -11,11 +11,11 @@ async function toolsView(){
  app().innerHTML=`<div class="phead"><div><h1>Tools</h1><p class="mu">Helpers around your clips.</p></div></div>
  <div class="card" style="border-left:3px solid var(--org);margin-bottom:16px"><b>Experimental and still a work in progress.</b>
   <span class="mu"> These tools are new. They can be incomplete, change from one version to the next, and sometimes get things wrong. Check what they do before you rely on them.</span></div>
- <div class="tabs" role="tablist">${[["sched","Upload scheduler"],["comp","Competitor checker"],["watch","Source watcher"],["title","Title lab"],["res","Results"],["kit","Cross-post kit"],["trend","Trend match"]].map(([k,t])=>`<button role="tab" data-tt="${k}" class="${toolsTab==k?"on":""}">${t}</button>`).join("")}</div>
+ <div class="tabs ttabs" role="tablist">${[["sched","Upload scheduler"],["comp","Competitor checker"],["watch","Source watcher"],["title","Title lab"],["res","Results"],["kit","Cross-post kit"],["trend","Trend match"],["brand","Branding"]].map(([k,t])=>`<button role="tab" data-tt="${k}" class="${toolsTab==k?"on":""}">${t}</button>`).join("")}</div>
  <div id="toolsBody"></div>`;
  app().querySelectorAll("[data-tt]").forEach(b=>b.onclick=()=>{toolsTab=b.dataset.tt;toolsView()});
  clearTimeout(toolsTimer);
- if(toolsTab=="sched")schedLoad();else if(toolsTab=="watch")watchLoad();else if(toolsTab=="title")titleLoad();else if(toolsTab=="res")resLoad();else if(toolsTab=="kit")kitLoad();else if(toolsTab=="trend")trendLoad();else compLoad()}
+ if(toolsTab=="sched")schedLoad();else if(toolsTab=="watch")watchLoad();else if(toolsTab=="title")titleLoad();else if(toolsTab=="res")resLoad();else if(toolsTab=="kit")kitLoad();else if(toolsTab=="trend")trendLoad();else if(toolsTab=="brand")brandLoad();else compLoad()}
 
 /* ---------------- scheduler ---------------- */
 const SCH={view:"list",month:null,proj:null,vid:null,sel:[],q:"",mode:"gap",when:null,gap:3,per:3,from:9,to:21,d:null,busy:false};
@@ -350,3 +350,38 @@ async function trendLoad(){
   host.querySelectorAll("[data-mk]").forEach(b=>b.onclick=async()=>{const h=TM.res.hits[+b.dataset.mk];b.disabled=true;
    const r=await post(`/api/jobs/${h.job}/clips`,{start:h.start,end:h.end,title:h.text.slice(0,60)});
    if(r.ok){toast("Clip is being made in the project");b.textContent="Added"}else{toast("Could not make the clip","err");b.disabled=false}})}}
+
+/* ---------------- branding ---------------- */
+const BR={c:null,t:Date.now()};
+async function brandLoad(){
+ if(view!="tools"||toolsTab!="brand")return;
+ try{BR.c=await jget("/api/tools/brand")}catch(e){return}
+ const c=BR.c,host=$("toolsBody");if(!host)return;
+ const pos=[["tl","Top left"],["tr","Top right"],["c","Middle"],["bl","Bottom left"],["bc","Bottom"],["br","Bottom right"]];
+ const html=`<div class="card"><div class="row sp"><h3 style="margin:0">Branding</h3><label style="display:inline-flex;align-items:center;gap:8px;cursor:pointer"><input type="checkbox" id="brOn" ${c.enabled?"checked":""}><b>${c.enabled?"On":"Off"}</b></label></div>
+  <p class="mu small">Adds your logo or name on top of every clip, and an intro and outro, as the last step when a clip finishes rendering. It applies to clips rendered <b>from now on</b>. To brand an old clip, render it again in the editor. If something goes wrong, the clip is left exactly as it was. Only use pictures and videos you have the right to use.</p>
+  <div class="brgrid"><div>
+   <label class="schl">Watermark</label><div class="segs"><button data-kind="none" class="${c.kind=="none"?"on":""}">None</button><button data-kind="logo" class="${c.kind=="logo"?"on":""}">Logo picture</button><button data-kind="text" class="${c.kind=="text"?"on":""}">Name or text</button></div>
+   ${c.kind=="logo"?`<div class="row" style="gap:8px;margin-top:10px;justify-content:flex-start"><button class="g sm" id="brLogoB">${c.has_logo?"Replace the picture":"Choose a picture"}</button>${c.has_logo?`<button class="g sm" data-rm="logo">Remove</button>`:""}<input type="file" id="brLogo" accept="image/*" hidden></div><p class="mu small" style="margin:6px 0 0">A PNG with a transparent background looks best.</p>`:""}
+   ${c.kind=="text"?`<div class="row" style="gap:8px;margin-top:10px;justify-content:flex-start"><input type="text" id="brText" value="${esc(c.text)}" maxlength="40" placeholder="@yourname" style="flex:1"><button class="sm" id="brTextB">Save</button></div><p class="mu small" style="margin:6px 0 0">Latin letters and numbers. White with a soft shadow.</p>`:""}
+   ${c.kind!="none"?`<label class="schl">Where</label><div class="brpos">${pos.map(([k,t])=>`<button class="${c.pos==k?"on":""}" data-pos="${k}">${t}</button>`).join("")}</div>
+    <label class="schl">Size <span class="mu">${c.size}% of the width</span></label><input type="range" id="brSize" min="6" max="45" value="${c.size}">
+    <label class="schl">Visibility <span class="mu">${c.opacity}%</span></label><input type="range" id="brOp" min="20" max="100" value="${c.opacity}">`:""}
+   <label class="schl">Intro and outro <span class="mu">(up to 6 seconds each)</span></label>
+   ${["intro","outro"].map(w=>`<div class="row" style="gap:8px;margin-bottom:8px;justify-content:flex-start;align-items:center"><span style="width:60px;text-transform:capitalize">${w}</span>
+     ${c[w]?`<span class="chip idea">${c[w]} s</span><button class="g sm" data-rm="${w}">Remove</button>`:`<span class="mu small">none</span>`}<button class="g sm" data-bump="${w}">${c[w]?"Replace":"Choose a video"}</button><input type="file" accept="video/*" data-bf="${w}" hidden></div>`).join("")}
+   <p class="mu small" style="margin:4px 0 0">Any size is fine: it is fitted to 1080 by 1920, set to 30 frames a second and levelled to the same loudness as your clips.</p></div>
+  <div><label class="schl">Preview on one of your clips</label><div class="brprev">${c.kind!="none"&&((c.kind=="logo"&&c.has_logo)||(c.kind=="text"&&c.has_text))?`<img alt="" src="/api/tools/brand/preview?t=${BR.t}">`:`<div class="mu small" style="padding:40px 14px">Choose a logo or type a name to see it here.</div>`}</div></div></div></div>`;
+ if(host.dataset.h!==html){const q=$("brText")&&document.activeElement===$("brText")?$("brText").value:null;host.dataset.h=html;host.innerHTML=html;if(q!=null)$("brText").value=q;
+  const save=async d=>{const r=await post("/api/tools/brand",d);if(!r.ok)toast((await r.json().catch(()=>({}))).detail||"Could not save","err");BR.t=Date.now();brandLoad()};
+  $("brOn").onchange=e=>save({enabled:e.target.checked});
+  host.querySelectorAll("[data-kind]").forEach(b=>b.onclick=()=>save({kind:b.dataset.kind}));
+  host.querySelectorAll("[data-pos]").forEach(b=>b.onclick=()=>save({pos:b.dataset.pos}));
+  const sz=$("brSize");if(sz)sz.onchange=e=>save({size:+e.target.value});const op=$("brOp");if(op)op.onchange=e=>save({opacity:+e.target.value});
+  const lb=$("brLogoB");if(lb){lb.onclick=()=>$("brLogo").click();$("brLogo").onchange=async e=>{const f=e.target.files[0];if(!f)return;const fd=new FormData();fd.append("file",f);
+    const r=await fetch("/api/tools/brand/logo",{method:"POST",body:fd});if(!r.ok)toast((await r.json().catch(()=>({}))).detail||"Could not use that picture","err");BR.t=Date.now();brandLoad()}}
+  const tb=$("brTextB");if(tb)tb.onclick=()=>save({text:$("brText").value,kind:"text"});
+  host.querySelectorAll("[data-rm]").forEach(b=>b.onclick=async()=>{await api("/api/tools/brand/"+b.dataset.rm,{method:"DELETE"});BR.t=Date.now();brandLoad()});
+  host.querySelectorAll("[data-bump]").forEach(b=>{const w=b.dataset.bump,inp=host.querySelector(`[data-bf=${w}]`);b.onclick=()=>inp.click();
+   inp.onchange=async e=>{const f=e.target.files[0];if(!f)return;b.disabled=true;b.textContent="Converting...";const fd=new FormData();fd.append("file",f);
+    const r=await fetch("/api/tools/brand/bumper/"+w,{method:"POST",body:fd});if(!r.ok)toast((await r.json().catch(()=>({}))).detail||"Could not use that video","err");else toast(w+" ready");brandLoad()}})}}

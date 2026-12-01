@@ -699,3 +699,9 @@ ol.guide{margin:10px 0;padding-left:20px;display:grid;gap:7px}ol.guide code{padd
 .resh{font:700 10.5px var(--f-display);letter-spacing:.12em;text-transform:uppercase;color:var(--mu);background:var(--s2,#12151a)}.resr:last-child{border-bottom:0}
 .resr .rt a{color:var(--tx);text-decoration:none;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.resr .rt i{font-style:normal;font-size:11px;color:var(--mu)}
 .rup{color:var(--lime);font-weight:700}.rdn{color:var(--org)}mark{background:rgba(190,255,0,.28);color:inherit;padding:0 2px}
+
+.brgrid{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:24px;margin-top:6px}@media(max-width:900px){.brgrid{grid-template-columns:1fr}}
+.brpos{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}.brpos button{clip-path:none;background:transparent;border:1px solid var(--ln);color:var(--mu);padding:8px 4px;font-size:11.5px;text-transform:none;letter-spacing:0}.brpos button.on{border-color:var(--lime);color:var(--tx);background:rgba(190,255,0,.07)}
+.brprev{border:1px solid var(--ln);background:#000;width:270px;min-height:120px}.brprev img{display:block;width:100%}
+
+.ttabs{flex-wrap:nowrap;overflow-x:auto}.ttabs button{white-space:nowrap;padding:12px 14px;letter-spacing:.09em;font-size:11.5px}
