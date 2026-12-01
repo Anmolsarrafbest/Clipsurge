@@ -6,9 +6,105 @@ import numpy as np
 from .config import DATA, FFMPEG
 from . import settings
 
-# ---------- signal: YouTube chat replay spikes (Stream-clipper idea) ----------
-def chat_signal(url, jobdir, duration, log):
-    if "youtube.com" not in url and "youtu.be" not in url:
+# ---------- signal: Twitch and Kick chat replay (sampled: how fast chat moves at each moment) ----------
+TWITCH_CID = "kimne78kx3ncx6brgo4mv6wki5h1ko"          # the public web client id Twitch's own site uses
+TWITCH_HASH = "b70a3591ff0f4e0313d126c6a1502d79a1c02baebb288227c582044aa76adf6a"
+
+def chat_site(url):
+    u = (url or "").lower()
+    if "youtube.com" in u or "youtu.be" in u: return "youtube"
+    if re.search(r"twitch\.tv/(?:videos/|\w+/v/)\d+", u): return "twitch"
+    if re.search(r"kick\.com/[\w-]+/videos/[0-9a-f-]{36}", u): return "kick"
+    return None
+
+def _getjson(url, data=None, headers=None, timeout=20):
+    import urllib.request
+    req = urllib.request.Request(url, data=data, headers={"User-Agent": "Mozilla/5.0", "Accept": "application/json", **(headers or {})})
+    return json.loads(urllib.request.urlopen(req, timeout=timeout).read())
+
+def _per_second(pages, n_sec):
+    """pages: [(covered_from, covered_to, [(message_id, second)])]. Messages are counted once (pages overlap), per second,
+    only where some page covered that second; uncovered seconds are filled in from their neighbours."""
+    seen = set(); cnt = np.zeros(n_sec); cov = np.zeros(n_sec, bool)
+    for a, b, msgs in pages:
+        cov[max(0, int(a)):min(n_sec, int(b) + 1)] = True
+        for mid, s in msgs:
+            if mid in seen or not (0 <= s < n_sec): continue
+            seen.add(mid); cnt[int(s)] += 1
+    if cov.sum() < 30: return None, cov
+    idx = np.arange(n_sec); out = cnt.astype(float)
+    out[~cov] = np.interp(idx[~cov], idx[cov], cnt[cov])
+    return out, cov
+
+def _grid(duration, rng, max_calls, min_step):
+    a, b = (rng if rng else (0, duration))
+    step = max(min_step, (b - a) / max_calls)
+    return [a + k * step for k in range(int((b - a) / step) + 1)], step
+
+def _twitch_pages(vid, duration, rng, log, max_calls=1500):
+    from concurrent.futures import ThreadPoolExecutor
+    grid, step = _grid(duration, rng, max_calls, 20.0)
+    def one(off):
+        body = json.dumps([{"operationName": "VideoCommentsByOffsetOrCursor", "variables": {"videoID": vid, "contentOffsetSeconds": int(off)},
+                            "extensions": {"persistedQuery": {"version": 1, "sha256Hash": TWITCH_HASH}}}]).encode()
+        for _ in range(3):
+            try:
+                r = _getjson("https://gql.twitch.tv/gql", body, {"Client-Id": TWITCH_CID, "Content-Type": "application/json"})
+                e = ((r[0].get("data") or {}).get("video") or {}).get("comments") or {}
+                ms = [(x["node"]["id"], int(x["node"]["contentOffsetSeconds"])) for x in e.get("edges") or []]
+                if not ms: return (off, off + step, [])
+                full = len(ms) >= 40 and (e.get("pageInfo") or {}).get("hasNextPage")
+                lo, hi = min(s for _, s in ms), max(s for _, s in ms)
+                return (max(lo, off), hi if full else off + step, ms)       # a short page: chat was quiet up to the next sample
+            except Exception: time.sleep(1)
+        return None
+    with ThreadPoolExecutor(8) as ex: res = [r for r in ex.map(one, grid) if r]
+    log(f"Twitch chat: read {len(res)} pages, every {int(step)} s")
+    return res
+
+def _kick_pages(url, duration, rng, log, max_calls=900):
+    from concurrent.futures import ThreadPoolExecutor
+    from datetime import datetime, timedelta, timezone
+    m = re.search(r"kick\.com/([\w-]+)/videos/([0-9a-f-]{36})", url, re.I)
+    vids = _getjson(f"https://kick.com/api/v2/channels/{m.group(1)}/videos")
+    v = next((x for x in vids if ((x.get("video") or {}).get("uuid") or "").lower() == m.group(2).lower()), None)
+    if not v: log("Kick chat: video not in the channel's list"); return []
+    t0 = datetime.fromisoformat(str(v.get("start_time") or v["created_at"]).replace(" ", "T")).replace(tzinfo=timezone.utc); ch = v["channel_id"]
+    grid, step = _grid(duration, rng, max_calls, 6.0)
+    def one(off):
+        ts = (t0 + timedelta(seconds=off)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+        for _ in range(3):
+            try:
+                msgs = ((_getjson(f"https://kick.com/api/v2/channels/{ch}/messages?start_time={ts}").get("data") or {}).get("messages")) or []
+                ms = []
+                for x in msgs:
+                    s = (datetime.fromisoformat(str(x["created_at"]).replace("Z", "+00:00")) - t0).total_seconds()
+                    ms.append((x.get("id"), int(s)))
+                return (off, off + 5, ms)                                  # Kick answers with about 5 seconds of chat
+            except Exception: time.sleep(1)
+        return None
+    with ThreadPoolExecutor(10) as ex: res = [r for r in ex.map(one, grid) if r]
+    log(f"Kick chat: read {len(res)} moments, every {int(step)} s")
+    return res
+
+def chat_signal(url, jobdir, duration, log, rng=None):
+    site = chat_site(url)
+    if site in ("twitch", "kick"):
+        try:
+            if site == "twitch": pages = _twitch_pages(re.search(r"(\d{6,})", url.split("twitch.tv", 1)[1]).group(1), duration, rng, log)
+            else: pages = _kick_pages(url, duration, rng, log)
+            if not pages or sum(len(m) for _, _, m in pages) < 20: log(f"No {site.title()} chat replay (too few messages)"); return None
+            d, cov = _per_second(pages, int(duration) + 2)
+            if d is None: return None
+            sm = np.convolve(d, np.ones(5) / 5, "same")
+            Path(jobdir).mkdir(exist_ok=True, parents=True); np.save(Path(jobdir) / f"chat_{site}.npy", sm)
+            mu, sd = sm[cov].mean(), sm[cov].std() + 1e-6               # normal level = the part that was read
+            z = (sm - mu) / sd; z[~cov] = np.minimum(z[~cov], 0.0)       # never invent a spike where nothing was read
+            log(f"{site.title()} chat: {int(d[cov].sum())} messages in the part read")
+            return z
+        except Exception as e:
+            log(f"No {site.title()} chat replay ({type(e).__name__})"); return None
+    if site != "youtube":
         return None
     try:
         import yt_dlp

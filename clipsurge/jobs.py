@@ -236,7 +236,7 @@ def run_job(jid, start=0, stop=4):
 
         if start <= 2:
             yt = "youtube.com" in job["source"] or "youtu.be" in job["source"]
-            use_chat = feat["chat_replay"] and yt
+            use_chat = feat["chat_replay"] and extras.chat_site(job["source"]) is not None
             use_cmt = feat.get("comment_times", True) and yt
             use_ocr = st["mode"] == "gaming" and feat["ocr"]
             use_ai = feat["llm_rating"] and bool(llm.model_id("rating"))
@@ -250,7 +250,7 @@ def run_job(jid, start=0, stop=4):
             T.done("Loudness map", f"{len(energy)} seconds measured")
             if use_chat:
                 T.set("Chat replay", None, "Fetching chat")
-                c = extras.chat_signal(job["source"], jd, info["duration"], log)
+                c = extras.chat_signal(job["source"], jd, info["duration"], log, st.get("range"))
                 if c is not None: extra.append(c)
                 T.done("Chat replay")
             if use_cmt:

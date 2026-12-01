@@ -4,6 +4,10 @@ A walk through every part of the app. Open Clipsurge from the Desktop shortcut (
 
 ![Projects](screenshots/01-projects.png)
 
+## 0. First start
+
+The first time Clipsurge opens (with no projects yet), a short setup shows what your PC can run (graphics card, memory, which speech model it will use), asks what you make (video type, shape, caption style, clips per video, jump cuts, hook) and recommends an AI model size for your PC. Skip it any time. Run it again from **Settings > About > Run setup again**.
+
 ## 1. Projects and goals
 
 A **project** is a group of videos that share the same goals. Make one for each show or channel.

@@ -52,6 +52,20 @@ def ai_test(p: dict):
 @app.get("/api/hw")
 def api_hw(): return models.hardware()
 
+@app.get("/api/setup/plan")
+def setup_plan():
+    """What this PC can run, for the first-run setup: speech model, a fitting local AI model size, and what is connected now."""
+    hw = models.hardware(); vram = max([g.get("total") or 0 for g in hw.get("gpus") or []] or [0]); ram = hw.get("ram_total") or 0
+    try: wp = models.whisper_plan("auto")
+    except Exception as e: wp = {"model": "small", "device": "cpu", "reason": str(e)[:80]}
+    if vram >= 12: ai = {"size": "7B to 8B, Q4_K_M (about 4.7 GB)", "repo": "bartowski/Qwen2.5-7B-Instruct-GGUF", "note": "Your graphics card has room for it next to the speech model. A 14B model also fits if you want better answers."}
+    elif vram >= 6: ai = {"size": "7B to 8B, Q4_K_M (about 4.7 GB)", "repo": "bartowski/Qwen2.5-7B-Instruct-GGUF", "note": "Fits an 8 GB card. Clipsurge unloads the speech model before rating moments."}
+    elif ram >= 12: ai = {"size": "3B to 4B, Q4_K_M (about 2 GB)", "repo": "bartowski/Qwen2.5-3B-Instruct-GGUF", "note": "Runs on the processor. Slower, but it works."}
+    else: ai = {"size": "none recommended", "repo": "", "note": "This PC has little memory. Clipsurge works without an AI model; it uses loudness, speech and your goals."}
+    model = llm.model_id("rating")
+    return {"hw": hw, "vram": vram, "whisper": wp, "ai": ai, "ai_connected": model or "", "setup_done": bool(settings.get().get("setup_done")),
+            "projects": len(projects.all_projects())}
+
 @app.get("/api/models/speech")
 def api_speech(): return models.speech_catalog()
 
