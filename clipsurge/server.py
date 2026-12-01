@@ -645,6 +645,112 @@ def schedule(jid: str, cid: int, s: Sched):
 @app.get("/api/schedule")
 def sched(): return extras.sched_list()
 
+# ---- Tools: scheduler
+def _sched_rows():
+    items = extras.sched_ensure_ids(extras.sched_list()); jb = {}; rows = []
+    for i in items:
+        try: j = jb.get(i["job"]) or jb.setdefault(i["job"], jobs.load(i["job"]))
+        except Exception: j = None
+        c = next((x for x in (j or {}).get("clips", []) if x["id"] == i["clip"]), None)
+        rows.append({**i, "title": (c or {}).get("title") or f"Clip #{i['clip']}", "video": (j or {}).get("title") or "", "project": (j or {}).get("project"), "gone": c is None})
+    return sorted(rows, key=lambda r: r["when"])
+
+@app.get("/api/tools/schedule")
+def tools_sched():
+    jobs_ = {}; avail = []
+    taken = {(i["job"], i["clip"]) for i in extras.sched_list() if i["state"] in ("waiting", "uploading")}
+    for j in jobs.list_jobs():
+        for c in j.get("clips", []):
+            if c.get("status") == "done" and c.get("file") and c.get("approved", True) and (j["id"], c["id"]) not in taken:
+                avail.append({"job": j["id"], "clip": c["id"], "title": c.get("title") or f"Clip #{c['id']}", "video": j.get("title") or "", "dur": round(c["end"] - c["start"]), "posted": bool(c.get("youtube"))})
+    yt = youtube.state(); L = None
+    try:
+        from . import competitors
+        L = (competitors._load().get("learned") or {}).get("best_times")
+    except Exception: pass
+    return {"items": _sched_rows(), "available": avail[::-1][:300], "youtube": bool(yt.get("connected")), "privacy": settings.get()["youtube"]["privacy"], "best_times": L or [], "now": datetime.datetime.now().timestamp()}
+
+class SchedIn(BaseModel):
+    job: str
+    clip: int
+    when: str
+
+@app.post("/api/tools/schedule")
+def tools_sched_add(s: SchedIn):
+    if not youtube.state().get("connected"): raise HTTPException(400, "Connect YouTube first (Settings, Accounts)")
+    try: ts = datetime.datetime.fromisoformat(s.when).timestamp()
+    except Exception: raise HTTPException(400, "That date and time is not valid")
+    if ts <= datetime.datetime.now().timestamp() + 30: raise HTTPException(400, "Pick a time in the future")
+    try:
+        j = jobs.load(s.job); learn.log_event(j.get("project"), s.job, _clip(j, s.clip), "schedule")
+    except Exception: pass
+    try: return extras.sched_add(s.job, s.clip, ts)
+    except ValueError as e: raise HTTPException(400, str(e))
+
+class SchedMove(BaseModel):
+    when: str
+
+@app.post("/api/tools/schedule/{sid}/move")
+def tools_sched_move(sid: str, s: SchedMove):
+    try: ts = datetime.datetime.fromisoformat(s.when).timestamp()
+    except Exception: raise HTTPException(400, "That date and time is not valid")
+    if ts <= datetime.datetime.now().timestamp() + 30: raise HTTPException(400, "Pick a time in the future")
+    try: return extras.sched_move(sid, ts)
+    except KeyError: raise HTTPException(404, "Not found")
+    except ValueError as e: raise HTTPException(400, str(e))
+
+@app.post("/api/tools/schedule/{sid}/retry")
+def tools_sched_retry(sid: str):
+    try: return extras.sched_move(sid, datetime.datetime.now().timestamp() + 5)
+    except KeyError: raise HTTPException(404, "Not found")
+    except ValueError as e: raise HTTPException(400, str(e))
+
+@app.delete("/api/tools/schedule/{sid}")
+def tools_sched_del(sid: str):
+    try: extras.sched_cancel(sid); return {"ok": True}
+    except KeyError: raise HTTPException(404, "Not found")
+    except ValueError as e: raise HTTPException(400, str(e))
+
+# ---- Tools: competitors (experimental)
+@app.get("/api/tools/competitors")
+def comp_view():
+    from . import competitors; return competitors.view()
+
+@app.post("/api/tools/competitors/refresh")
+def comp_refresh(find: bool = False, topics: str = ""):
+    from . import competitors
+    if not competitors.refresh(find, topics): raise HTTPException(409, "Already working on it")
+    return competitors.view()
+
+class CompIn(BaseModel):
+    q: str
+
+@app.post("/api/tools/competitors/add")
+def comp_add(b: CompIn):
+    from . import competitors
+    try: competitors.add(b.q)
+    except ValueError as e: raise HTTPException(400, str(e))
+    except Exception as e: raise HTTPException(400, f"YouTube said no: {str(e)[:120]}")
+    competitors.refresh(False); return competitors.view()
+
+@app.post("/api/tools/competitors/{cid}/accept")
+def comp_accept(cid: str):
+    from . import competitors
+    competitors.promote(cid); competitors.refresh(False); return competitors.view()
+
+@app.delete("/api/tools/competitors/{cid}")
+def comp_remove(cid: str):
+    from . import competitors
+    competitors.remove(cid); return competitors.view()
+
+class UseIn(BaseModel):
+    on: bool
+
+@app.post("/api/tools/competitors/use")
+def comp_use(b: UseIn):
+    from . import competitors
+    competitors.set_use(b.on); return competitors.view()
+
 @app.get("/api/youtube")
 def yt_state(): return youtube.state()
 

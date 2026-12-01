@@ -357,6 +357,14 @@ def find_moments(video, tr, duration, mode, count, minlen, maxlen, log, extra=No
             sem_i = _pct(raw); sw = float(opts.get("sem_weight", settings.get()["features"].get("sem_weight", 0.0)))   # off: the benchmark found no gain
             if sw > 0:
                 for n, c in enumerate(cands): c["heur"] = (1 - sw) * c["heur"] + sw * 100 * sem_i[n]
+            try:
+                from . import competitors
+                kws = (competitors.hints() or {}).get("keywords") or []
+            except Exception: kws = []
+            if kws and any(c["text"] for c in cands):             # words that did well for similar channels: a small nudge, never the main reason
+                sg_ = semantic.goal_match([c["text"] for c in cands], [" ".join(kws)])
+                for n, c in enumerate(cands): c["heur"] = min(100, c["heur"] + 10 * sg_[n])
+                log("Competitor hints applied: " + ", ".join(kws[:5]))
             goals = list(brief.get("ideas", [])) + ([brief["prompt"]] if brief.get("prompt") else [])
             if goals:
                 sem_g = semantic.goal_match([c["text"] for c in cands], goals)

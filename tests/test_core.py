@@ -363,3 +363,56 @@ def test_nothing_is_sent_unless_sharing_is_on_and_a_server_is_set(monkeypatch):
         monkeypatch.setattr(learn, "cfg", lambda c=c: {"enabled": True, "use_community": True, "pubkey": "", **c})
         learn.maybe_contribute()
     assert learn.status()["storage"]["sharing"] is False
+
+# ---------------------------------------------------------------- tools: competitor checker and scheduler
+def _vid(i, ratio, dur, title, hour=18, wday_off=0):
+    import time as _t
+    ts = _t.gmtime(_t.time() - (10 + i) * 86400)
+    return {"id": f"v{i}", "title": title, "pub": _t.strftime("%Y-%m-%dT%H:%M:%S", ts), "dur": dur, "views": 1000, "likes": 1, "tags": [], "ratio": ratio}
+
+def test_competitor_advice_comes_from_the_data_and_refuses_when_there_is_too_little():
+    from clipsurge import competitors as C
+    few = {"a": {"name": "A", "videos": [_vid(1, 3.0, 30, "x")]}}
+    assert "Not enough data" in " ".join(C.learn([], few)["advice"])
+    comp = {}
+    for ch in "abc":
+        vs = []
+        for i in range(30):
+            hit = i % 5 == 0
+            vs.append(_vid(i, 3.0 if hit else 0.8, 28 if hit else 55, "Why does the lobby fight 5 times?" if hit else "A long relaxed title about my day at the office today"))
+        comp[ch] = {"name": ch, "videos": vs}
+    L = C.learn([{"dur": 50}], comp)
+    assert L["length"]["median"] == 28 and L["length"]["all_median"] > 28
+    text = " ".join(L["advice"]).lower()
+    assert "question" in text and "number" in text and "lobby" in [k["word"] for k in L["keywords"]]
+    assert "lobby" in L["hints"]["keywords"]
+
+def test_competitor_hints_are_empty_unless_switched_on(monkeypatch):
+    from clipsurge import competitors as C
+    d = {"tracked": {}, "suggested": {}, "learned": {"hints": {"keywords": ["lobby"]}}, "use_in_clipping": False}
+    monkeypatch.setattr(C, "_load", lambda: d); assert C.hints() == {}
+    d["use_in_clipping"] = True; assert C.hints() == {"keywords": ["lobby"]}
+
+def test_duration_parser():
+    from clipsurge import competitors as C
+    assert C._secs("PT1M5S") == 65 and C._secs("PT45S") == 45 and C._secs("PT1H2M3S") == 3723 and C._secs(None) == 0
+
+def test_scheduler_blocks_duplicates_and_can_cancel_move_and_retry(tmp_path, monkeypatch):
+    import time as _t
+    from clipsurge import extras
+    monkeypatch.setattr(extras, "SCHED", tmp_path / "s.json")
+    a = extras.sched_add("J1", 1, _t.time() + 3600)
+    with pytest.raises(ValueError): extras.sched_add("J1", 1, _t.time() + 7200)          # same clip twice
+    b = extras.sched_add("J1", 2, _t.time() + 3600)
+    moved = extras.sched_move(a["id"], _t.time() + 9000); assert moved["state"] == "waiting" and moved["when"] > _t.time() + 8000
+    extras.sched_cancel(b["id"]); assert [i["id"] for i in extras.sched_list()] == [a["id"]]
+    items = extras.sched_list(); items[0]["state"] = "uploading"; extras.sched_save(items)
+    with pytest.raises(ValueError): extras.sched_cancel(a["id"])                          # cannot cancel mid-upload
+    with pytest.raises(KeyError): extras.sched_cancel("nope")
+    items[0]["state"] = "error"; extras.sched_save(items); assert extras.sched_move(a["id"], _t.time() + 5)["state"] == "waiting"
+
+def test_old_schedule_entries_without_ids_get_ids(tmp_path, monkeypatch):
+    from clipsurge import extras
+    monkeypatch.setattr(extras, "SCHED", tmp_path / "s.json")
+    extras.sched_save([{"job": "J", "clip": 1, "when": 1.0, "platform": "youtube", "state": "waiting"}])
+    ids = [i["id"] for i in extras.sched_ensure_ids(extras.sched_list())]; assert ids and len(ids[0]) == 10

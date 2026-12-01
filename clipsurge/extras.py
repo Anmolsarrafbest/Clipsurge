@@ -196,16 +196,43 @@ def sched_save(items):
         SCHED.write_text(json.dumps(items, indent=1), "utf-8")
 
 def sched_add(jid, cid, when_ts, platform="youtube"):
+    import uuid
     items = sched_list()
-    items.append({"job": jid, "clip": cid, "when": when_ts, "platform": platform, "state": "waiting"})
-    sched_save(items)
+    if any(i["job"] == jid and i["clip"] == cid and i["state"] in ("waiting", "uploading") for i in items):
+        raise ValueError("This clip is already scheduled. Cancel that one first or change its time.")
+    it = {"id": uuid.uuid4().hex[:10], "job": jid, "clip": cid, "when": when_ts, "platform": platform, "state": "waiting", "added": time.time()}
+    items.append(it); sched_save(items); return it
+
+def sched_ensure_ids(items):
+    import uuid
+    for i in items:
+        if not i.get("id"): i["id"] = uuid.uuid4().hex[:10]
+    return items
+
+def sched_cancel(sid):
+    items = sched_ensure_ids(sched_list()); it = next((i for i in items if i["id"] == sid), None)
+    if not it: raise KeyError(sid)
+    if it["state"] == "uploading": raise ValueError("It is uploading right now and cannot be cancelled")
+    items.remove(it); sched_save(items)
+
+def sched_move(sid, when_ts):
+    items = sched_ensure_ids(sched_list()); it = next((i for i in items if i["id"] == sid), None)
+    if not it: raise KeyError(sid)
+    if it["state"] == "uploading": raise ValueError("It is uploading right now")
+    it.update(when=when_ts, state="waiting"); it.pop("error", None); sched_save(items); return it
 
 def sched_loop():
     from . import jobs, youtube
     from .config import JOBS
+    try:                                                    # an upload cut short by a restart may or may not have gone through: do not repeat it blindly
+        items = sched_ensure_ids(sched_list())
+        for i in items:
+            if i["state"] == "uploading": i["state"] = "error"; i["error"] = "Clipsurge was closed during this upload. Check your YouTube channel, then press Try again."
+        sched_save(items)
+    except Exception: pass
     while True:
         try:
-            items, changed = sched_list(), False
+            items, changed = sched_ensure_ids(sched_list()), False
             for it in items:
                 if it["state"] == "waiting" and it["when"] <= time.time():
                     it["state"] = "uploading"; sched_save(items)
