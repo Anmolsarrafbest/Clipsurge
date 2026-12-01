@@ -461,3 +461,11 @@ def test_overdue_uploads_go_out_one_at_a_time_and_stop_at_the_daily_limit():
     full = [{"tried_at": now - 3600 * (i + 1) * 3} for i in range(extras.DAILY_MAX)]            # six in the last 18 hours
     assert extras.sched_hold(full, now) == "limit"
     assert extras.sched_hold([{"tried_at": now - 90000}] + full[:extras.DAILY_MAX - 1], now) is None  # the old one has aged out
+
+# ---------------------------------------------------------------- viewer comment timestamps
+def test_comment_timestamps_are_read_and_chapter_lists_are_ignored():
+    from clipsurge import extras
+    c = [("7:35 lmao", 10), ("1:02:10 and 1:02:15 crazy", 3), ("chapters 0:10 1:00 2:00 3:00 4:00", 99), ("no stamp here", 0), ("at 3:20 he says it", 0), ("price is 3.20", 0), ("12:99 invalid", 0)]
+    got = dict(extras.comment_times(c, 4000))
+    assert set(got) == {455, 3730, 3735, 200} and got[455] > got[200]            # more liked comments weigh more; a list of times and fake times do not count
+    assert extras.comment_times([("9:59", 0)], 500) == []                       # beyond the end of the video

@@ -34,6 +34,46 @@ def chat_signal(url, jobdir, duration, log):
         log(f"No chat replay ({type(e).__name__})")
         return None
 
+# ---------- signal: times viewers wrote in comments ("7:35 😂") ----------
+_TS = re.compile(r"(?<![\d:.])(?:(\d{1,2}):)?([0-5]?\d):([0-5]\d)(?![\d:])")
+
+def comment_times(comments, duration):
+    """[(second, weight)] from comment texts. [(text, likes)]. Comments listing many times (chapter lists) are ignored."""
+    out = []
+    for text, likes in comments:
+        hits = []
+        for m in _TS.finditer(text or ""):
+            h, mi, s = int(m.group(1) or 0), int(m.group(2)), int(m.group(3)); t = h * 3600 + mi * 60 + s
+            if 0 < t < duration: hits.append(t)
+        if 0 < len(hits) <= 3:
+            out += [(t, 1.0 + float(np.log1p(max(0, likes)))) for t in hits]
+    return out
+
+def comment_signal(url, duration, log, min_hits=6):
+    """What viewers point at. People write the time of the part they liked, so peaks of timestamps in comments mark moments.
+    Reads the top comments of the video page (no sign in, no API quota). Returns a score per second or None."""
+    from . import insights
+    vid = insights.vid_of(url or "")
+    if not vid: return None
+    try:
+        import yt_dlp
+        with yt_dlp.YoutubeDL({"quiet": True, "skip_download": True, "no_warnings": True, "getcomments": True, "socket_timeout": 20,
+                               "extractor_args": {"youtube": {"max_comments": ["400", "all", "0", "0"], "comment_sort": ["top"]}}}) as y:
+            info = y.extract_info("https://www.youtube.com/watch?v=" + vid, download=False)
+        com = [(c.get("text") or "", int(c.get("like_count") or 0)) for c in (info.get("comments") or [])]
+    except Exception as e:
+        log(f"No viewer comments ({type(e).__name__})"); return None
+    if not com: log("No viewer comments (comments are off)"); return None
+    hits = comment_times(com, duration)
+    if len(hits) < min_hits: log(f"Viewer comments: only {len(hits)} timestamps, not enough to use"); return None
+    sig = np.zeros(int(duration) + 2)
+    for t, w in hits:                                        # people write the start of the part: the moment itself follows
+        a, b = max(0, int(t) - 3), min(len(sig), int(t) + 12); sig[a:b] += w
+    sm = np.convolve(sig, np.ones(5) / 5, "same")
+    log(f"Viewer comments: {len(hits)} timestamps from {len(com)} comments")
+    z = (sm - sm.mean()) / (sm.std() + 1e-6)
+    return 0.7 * np.clip(z, 0, 3.0)
+
 # ---------- signal: on-screen text (OCR) for gaming moments ----------
 OCR_HITS = re.compile(r"(kill|elimin|victory|winner|you win|ace|clutch|headshot|knock|"
                       r"defeat|wasted|level up|champion|double|triple|quad|penta|mvp|"

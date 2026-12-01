@@ -237,9 +237,10 @@ def run_job(jid, start=0, stop=4):
         if start <= 2:
             yt = "youtube.com" in job["source"] or "youtu.be" in job["source"]
             use_chat = feat["chat_replay"] and yt
+            use_cmt = feat.get("comment_times", True) and yt
             use_ocr = st["mode"] == "gaming" and feat["ocr"]
             use_ai = feat["llm_rating"] and bool(llm.model_id("rating"))
-            names = (["Loudness map"] + (["Chat replay"] if use_chat else []) + (["Read on-screen text"] if use_ocr else [])
+            names = (["Loudness map"] + (["Chat replay"] if use_chat else []) + (["Viewer comments"] if use_cmt else []) + (["Read on-screen text"] if use_ocr else [])
                      + (["Sound events"] if feat.get("sounds", True) else []) + (["Picture motion"] if feat.get("motion") else [])
                      + ["Score moments"] + (["AI rating"] if use_ai else []) + ["Pick best"])
             stage(2, names)
@@ -252,6 +253,13 @@ def run_job(jid, start=0, stop=4):
                 c = extras.chat_signal(job["source"], jd, info["duration"], log)
                 if c is not None: extra.append(c)
                 T.done("Chat replay")
+            if use_cmt:
+                T.set("Viewer comments", None, "Looking for times viewers wrote in comments")
+                try:
+                    cs = extras.comment_signal(job["source"], info["duration"], log)
+                    if cs is not None: extra.append(cs)
+                except Exception as e: log(f"Viewer comments skipped ({type(e).__name__})")
+                T.done("Viewer comments")
             if use_ocr:
                 o = extras.ocr_signal(video, info["duration"], log, energy=energy,
                                       prog=lambda f, d="": T.set("Read on-screen text", f, d))
