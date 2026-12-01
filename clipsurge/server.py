@@ -791,6 +791,10 @@ class BrandIn(BaseModel):
     pos: str | None = None
     size: int | None = None
     opacity: int | None = None
+    ad_on: bool | None = None
+    ad_mode: str | None = None
+    ad_pick: str | None = None
+    ad_min: int | None = None
 
 @app.post("/api/tools/brand")
 def brand_set(b: BrandIn):
@@ -812,6 +816,19 @@ async def brand_bumper(which: str, file: UploadFile = File(...)):
     try: return await __import__("asyncio").to_thread(brand.set_bumper, which, dst)
     except ValueError as e: raise HTTPException(400, str(e))
     finally: dst.unlink(missing_ok=True)
+
+@app.post("/api/tools/brand/ad")
+async def brand_ad(file: UploadFile = File(...)):
+    from . import brand
+    up = DATA / "uploads"; up.mkdir(exist_ok=True, parents=True); dst = up / ("ad-" + Path(file.filename or "ad.mp4").name)
+    with open(dst, "wb") as f: shutil.copyfileobj(file.file, f)
+    try: return await __import__("asyncio").to_thread(brand.add_ad, dst, file.filename or "Ad")
+    except ValueError as e: raise HTTPException(400, str(e))
+    finally: dst.unlink(missing_ok=True)
+
+@app.delete("/api/tools/brand/ad/{aid}")
+def brand_ad_del(aid: str):
+    from . import brand; return brand.remove_ad(aid)
 
 @app.delete("/api/tools/brand/{what}")
 def brand_remove(what: str):

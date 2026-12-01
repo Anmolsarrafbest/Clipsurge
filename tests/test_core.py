@@ -562,3 +562,34 @@ def test_branding_rejects_files_that_are_not_pictures(tmp_path, monkeypatch):
     monkeypatch.setattr(brand, "DIR", tmp_path / "b"); monkeypatch.setattr(brand, "CFG", tmp_path / "b" / "b.json")
     with pytest.raises(ValueError, match="not a picture"): brand.set_logo(b"this is not an image")
     with pytest.raises(ValueError): brand.set_bumper("sideways", tmp_path / "x.mp4")
+
+# ---------------------------------------------------------------- branding: ad segment
+def test_ad_choice_rotation_minimum_length_and_modes(tmp_path, monkeypatch):
+    from clipsurge import brand
+    monkeypatch.setattr(brand, "DIR", tmp_path / "b"); monkeypatch.setattr(brand, "CFG", tmp_path / "b" / "b.json"); (tmp_path / "b" / "ads").mkdir(parents=True)
+    for a in ("a1", "a2", "a3"): (tmp_path / "b" / "ads" / f"{a}.mp4").write_bytes(b"x")
+    brand.update({"enabled": True}); c = brand.cfg(); c["ads"] = [{"id": a, "name": a, "dur": 5} for a in ("a1", "a2", "a3")]; c["ad_on"] = True; brand._save(c)
+    assert brand.pick_ad(brand.cfg(), 10) is None and brand.pick_ad(brand.cfg(), 19) is None            # shorter than the 20 s minimum
+    got = []
+    for i in range(5): c = brand.cfg(); got.append(brand.pick_ad(c, 30)["id"]); c["ad_next"] += 1; brand._save(c)
+    assert got == ["a1", "a2", "a3", "a1", "a2"]                                                          # takes turns
+    brand.update({"ad_mode": "one", "ad_pick": "a3"}); assert brand.pick_ad(brand.cfg(), 30)["id"] == "a3"
+    brand.update({"ad_pick": "not there"}); assert brand.cfg()["ad_pick"] == "" and brand.pick_ad(brand.cfg(), 30)["id"] == "a1"
+    brand.update({"ad_on": False}); assert brand.pick_ad(brand.cfg(), 30) is None and brand.active() is False
+    assert brand.update({"ad_min": 1})["ad_min"] == 10 and brand.update({"ad_min": 999})["ad_min"] == 120
+
+def test_subtitles_move_with_the_intro_and_the_ad(tmp_path):
+    from clipsurge import brand
+    f = tmp_path / "c.srt"
+    f.write_text("1\n00:00:01,000 --> 00:00:03,500\nfirst\n\n2\n00:00:09,000 --> 00:00:12,000\nacross the ad point\n\n3\n00:00:12,000 --> 00:00:14,250\nthird\n", "utf-8")
+    brand.shift_srt(f, [(0.0, 2.0), (10.0, 5.0)])                  # a 2 s intro, and a 5 s ad at second 10 of the clip
+    t = f.read_text("utf-8")
+    assert "00:00:03,000 --> 00:00:05,500" in t                    # before the ad: moved by the intro only
+    assert "00:00:11,000 --> 00:00:12,000" in t                    # runs across the ad point: stops there, does not stretch over the ad
+    assert "00:00:19,000 --> 00:00:21,250" in t                    # after the ad: moved by intro and ad
+
+def test_ad_library_has_a_limit(tmp_path, monkeypatch):
+    from clipsurge import brand
+    monkeypatch.setattr(brand, "DIR", tmp_path / "b"); monkeypatch.setattr(brand, "CFG", tmp_path / "b" / "b.json")
+    c = brand.cfg(); c["ads"] = [{"id": str(i), "name": "x", "dur": 3} for i in range(brand.AD_LIBRARY)]; brand._save(c)
+    with pytest.raises(ValueError, match="can keep"): brand.add_ad(tmp_path / "whatever.mp4", "x")

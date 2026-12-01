@@ -371,6 +371,16 @@ async function brandLoad(){
    ${["intro","outro"].map(w=>`<div class="row" style="gap:8px;margin-bottom:8px;justify-content:flex-start;align-items:center"><span style="width:60px;text-transform:capitalize">${w}</span>
      ${c[w]?`<span class="chip idea">${c[w]} s</span><button class="g sm" data-rm="${w}">Remove</button>`:`<span class="mu small">none</span>`}<button class="g sm" data-bump="${w}">${c[w]?"Replace":"Choose a video"}</button><input type="file" accept="video/*" data-bf="${w}" hidden></div>`).join("")}
    <p class="mu small" style="margin:4px 0 0">Any size is fine: it is fitted to 1080 by 1920, set to 30 frames a second and levelled to the same loudness as your clips.</p></div>
+  <div class="brad"><label class="schl">Ad segment <span class="mu">(your own ad clips, up to ${c.ads_max||15} seconds each)</span></label>
+   <p class="mu small" style="margin:0 0 10px">Import short ad clips. Clipsurge puts one in the middle of each clip, at the nearest pause in the speech so no word is cut off. Clips shorter than the length below are left alone. If an ad is a paid promotion, tell your viewers (YouTube has a setting for paid promotion).</p>
+   <div class="row" style="gap:12px;align-items:center;justify-content:flex-start;flex-wrap:wrap"><label style="display:inline-flex;align-items:center;gap:8px;cursor:pointer"><input type="checkbox" id="adOn" ${c.ad_on?"checked":""}><b>${c.ad_on?"Ads on":"Ads off"}</b></label>
+    <button class="g sm" id="adAdd" ${c.ads.length>=10?"disabled":""}>Add an ad clip</button><input type="file" id="adFile" accept="video/*" hidden multiple><span class="mu small" id="adBusy"></span></div>
+   ${c.ads.length?`<div style="margin-top:10px">${c.ads.map(a=>`<div class="trow"><div class="grow"><div class="utt">${esc(a.name)}</div><div class="mu small">${a.dur} s${a.cut?" (cut to the first "+a.dur+" s)":""}</div></div>
+     ${c.ad_mode=="one"?`<label class="row" style="gap:6px;cursor:pointer"><input type="radio" name="adPick" data-ap="${a.id}" ${c.ad_pick==a.id||(!c.ad_pick&&a.id==c.ads[0].id)?"checked":""}><span class="small">Use this one</span></label>`:""}
+     <button class="g sm" data-rmad="${a.id}">Remove</button></div>`).join("")}</div>
+    <label class="schl">Which ad</label><div class="segs"><button data-am="rotate" class="${c.ad_mode=="rotate"?"on":""}">Take turns</button><button data-am="random" class="${c.ad_mode=="random"?"on":""}">Random</button><button data-am="one" class="${c.ad_mode=="one"?"on":""}">Always one</button></div>
+    <label class="schl">Only clips of at least <span class="mu">${c.ad_min} seconds</span></label><input type="range" id="adMin" min="10" max="60" step="5" value="${c.ad_min}">`
+    :`<p class="mu small" style="margin:10px 0 0">No ads yet.</p>`}</div>
   <div><label class="schl">Preview on one of your clips</label><div class="brprev">${c.kind!="none"&&((c.kind=="logo"&&c.has_logo)||(c.kind=="text"&&c.has_text))?`<img alt="" src="/api/tools/brand/preview?t=${BR.t}">`:`<div class="mu small" style="padding:40px 14px">Choose a logo or type a name to see it here.</div>`}</div></div></div></div>`;
  if(host.dataset.h!==html){const q=$("brText")&&document.activeElement===$("brText")?$("brText").value:null;host.dataset.h=html;host.innerHTML=html;if(q!=null)$("brText").value=q;
   const save=async d=>{const r=await post("/api/tools/brand",d);if(!r.ok)toast((await r.json().catch(()=>({}))).detail||"Could not save","err");BR.t=Date.now();brandLoad()};
@@ -380,6 +390,16 @@ async function brandLoad(){
   const sz=$("brSize");if(sz)sz.onchange=e=>save({size:+e.target.value});const op=$("brOp");if(op)op.onchange=e=>save({opacity:+e.target.value});
   const lb=$("brLogoB");if(lb){lb.onclick=()=>$("brLogo").click();$("brLogo").onchange=async e=>{const f=e.target.files[0];if(!f)return;const fd=new FormData();fd.append("file",f);
     const r=await fetch("/api/tools/brand/logo",{method:"POST",body:fd});if(!r.ok)toast((await r.json().catch(()=>({}))).detail||"Could not use that picture","err");BR.t=Date.now();brandLoad()}}
+  $("adOn").onchange=e=>save({ad_on:e.target.checked});
+  host.querySelectorAll("[data-am]").forEach(b=>b.onclick=()=>save({ad_mode:b.dataset.am}));
+  host.querySelectorAll("[data-ap]").forEach(b=>b.onchange=()=>save({ad_pick:b.dataset.ap}));
+  const am=$("adMin");if(am)am.onchange=e=>save({ad_min:+e.target.value});
+  host.querySelectorAll("[data-rmad]").forEach(b=>b.onclick=async()=>{await api("/api/tools/brand/ad/"+b.dataset.rmad,{method:"DELETE"});brandLoad()});
+  $("adAdd").onclick=()=>$("adFile").click();
+  $("adFile").onchange=async e=>{const fs=[...e.target.files];let ok=0;
+   for(let i=0;i<fs.length;i++){$("adBusy").textContent=`Converting ${i+1} of ${fs.length}...`;const fd=new FormData();fd.append("file",fs[i]);
+    const r=await fetch("/api/tools/brand/ad",{method:"POST",body:fd});if(r.ok)ok++;else toast((await r.json().catch(()=>({}))).detail||"Could not use "+fs[i].name,"err")}
+   if(ok)toast(ok+" ad"+(ok>1?"s":"")+" added");brandLoad()};
   const tb=$("brTextB");if(tb)tb.onclick=()=>save({text:$("brText").value,kind:"text"});
   host.querySelectorAll("[data-rm]").forEach(b=>b.onclick=async()=>{await api("/api/tools/brand/"+b.dataset.rm,{method:"DELETE"});BR.t=Date.now();brandLoad()});
   host.querySelectorAll("[data-bump]").forEach(b=>{const w=b.dataset.bump,inp=host.querySelector(`[data-bf=${w}]`);b.onclick=()=>inp.click();
