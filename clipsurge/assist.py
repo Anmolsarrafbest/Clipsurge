@@ -219,7 +219,10 @@ def _auto_title(txt):
 
 def _clean_show(x): return x
 
-RENAME_ID = _re.compile(r"\b(?:rename|re-?title|retitle|call|title|name|change the (?:title|name) of|set the (?:title|name) of)\b.*?\bclip\s*(?:number|no\.?|id)?\s*#?(\d{1,3})\b\s*(?:to|as|into|:|-|=)?\s*(.+)$", _re.I)
+RENAME_ID = _re.compile(r"\b(?:rename|re-?title|retitle|call|change the (?:title|name) of|set the (?:title|name) of)\s+(?:the\s+)?clip\s*(?:number|no\.?|id)?\s*#?(\d{1,3})\b\s*(?:to\b|as\b|into\b|:|-|=)?\s*(.+)$", _re.I)
+# asking for ideas, options or an opinion about a title is never an edit
+TITLE_ASK = _re.compile(r"\b(ideas?|suggest\w*|suggestions?|options?|alternatives?|brainstorm\w*|recommend\w*|examples?|some (?:titles|names)|\d+ (?:\w+ )?(?:titles|names)|which (?:title|name|one)|what (?:title|name)|good (?:title|name)|best (?:title|name)|come up with|think of)\b", _re.I)
+POLITE = _re.compile(r"^\W*(please|pls|plz|thanks|thank you|thx|now|again|too)\W*$", _re.I)
 RENAME_IT = _re.compile(r"\b(?:rename|re-?title|retitle|call|name)\b.*?\b(?:it|that(?: clip| one)?|this(?: clip| one)?|the last (?:clip|one)|the new (?:clip|one))\b.*?\b(?:to|as|into)\b\s*(.+)$", _re.I)
 DELETE_ID = _re.compile(r"\b(?:delete|remove|get rid of|trash|scrap)\s+(?:the\s+|this\s+|that\s+|my\s+)?clip\s*(?:number|no\.?|id)?\s*#?(\d{1,3})\b", _re.I)
 DELETE_IT = _re.compile(r"\b(?:delete|remove|get rid of|trash|scrap)\s+(?:it|that(?: clip| one)?|this(?: clip| one)?|the last (?:clip|one)|the new (?:clip|one))\b", _re.I)
@@ -249,6 +252,7 @@ def existing_command(j, text):
         if NO.match(s):
             LAST.put(jid, pending=None); return "Okay, I kept " + ("clips " + ", ".join("#" + str(x) for x in pend["cids"]) if pend.get("cids") else f"clip #{pend['cid']}") + "."
     if HOWQ.search(s) and not st.get("pending_rename") and not _re.search(r"\b(renam\w*|retitle|re-title)\b", s, _re.I): return None
+    if TITLE_ASK.search(s) and not _re.search(r"\b(?:to|as)\s*[:\-]?\s*[\"\u201c]", s) and not st.get("pending_rename"): return None
     if pend_ren := st.get("pending_rename"):
         if NO.match(s): LAST.put(jid, pending_rename=None); return "Okay, I left it as it is."
         if not _re.search(r"\b(rename|delete|clip|tags?|trim|caption)\b", s, _re.I):
@@ -299,6 +303,9 @@ def existing_command(j, text):
     return None
 
 def _rename_clip(jid, cid, new):
+    if not _clean_title(new) or POLITE.match(new or "") or len(_clean_title(new)) < 2:
+        LAST.put(jid, pending_rename=cid, pending_rename_t=__import__("time").time(), last=cid)
+        return f"What should clip **#{cid}** be called? Just type the new title."
     new = _clean_title(new)
     if not new: return "What should the new title be? For example: **rename clip 19 to My new title**."
     j, c = _clip_of(jid, cid)
@@ -394,9 +401,35 @@ def proj_title(pid):
         return (projects.get(pid) or {}).get("name")
     except Exception: return None
 
+def title_ideas(j, text):
+    """'give me 3 title ideas for clip 3': suggestions from the Title lab. Changes nothing."""
+    if not (TITLE_ASK.search(text) and _re.search(r"\b(titles?|names?|hooks?|headlines?)\b", text, _re.I)): return None
+    if _re.search(r"\bwhich\b|\bor\b", text, _re.I): return None          # an opinion between titles the user wrote
+    ids = [int(a or b) for a, b in _re.findall(r"\bclip\s*(?:number|no\.?|id)?\s*#?(\d{1,3})\b|#(\d{1,3})\b", text, _re.I)]
+    exist = {c["id"] for c in j["clips"]}
+    if not ids: ids = [LAST.st(j["id"]).get("last")] if LAST.st(j["id"]).get("last") in exist else []
+    if not ids: return None
+    cid = ids[0]
+    if cid not in exist: return f"There is no clip #{cid} in this video. The clips here are: {', '.join('#' + str(i) for i in sorted(exist))}."
+    n = _re.search(r"\b(\d{1,2})\b(?= (?:\w+ )?(?:titles?|names?|hooks?|ideas?|options?))", text)
+    n = max(3, min(10, int(n.group(1)))) if n else 5
+    from . import titles
+    try: r = titles.suggest(j["id"], cid, n)
+    except Exception as e: return f"I could not get title ideas: {e}"
+    if not r.get("titles"): return r.get("message") or "I could not come up with titles for that clip."
+    LAST.put(j["id"], last=cid)
+    lines = [f"Title ideas for clip **#{cid}** (nothing changed yet):"]
+    for i, t in enumerate(r["titles"][:n], 1):
+        lines.append(f"{i}. {t['title']}" + (f" ({t['why']})" if t.get("why") else ""))
+    if r.get("hashtags"): lines.append("\nHashtags: " + " ".join("#" + h for h in r["hashtags"][:8]))
+    lines.append(f"\nTo use one, say **rename clip {cid} to** and the title.")
+    return "\n".join(lines)
+
 def video_command(j, sid, last):
     """One request about a video's clips. Returns the reply, or None when it is not a command."""
     from . import actions
+    ti = title_ideas(j, last)
+    if ti: LAST.log(sid, "title ideas: " + last[:60]); return ti
     if not _re.search(r"\b(rename|retitle|delete|remove (?:the )?clip|get rid of)\b", last, _re.I):
         er = actions.handle(j, last, LAST.st(sid).get("last"))
         if er:

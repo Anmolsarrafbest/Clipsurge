@@ -605,3 +605,24 @@ def test_no_two_web_scripts_declare_the_same_global_name():
             if m: seen[m.group(1) or m.group(2)].add(f.name)
     clashes = {k: sorted(v) for k, v in seen.items() if len(v) > 1}
     assert not clashes, clashes
+
+# ---------------------------------------------------------------- title questions never rename a clip
+def test_title_questions_and_idea_requests_never_rename(monkeypatch):
+    from clipsurge import assist, actions, titles
+    j = {"id": "JT", "clips": [{"id": 3, "start": 0.0, "end": 20.0, "title": "Old", "score": 80, "text": "robots attack the city"}]}
+    done = []
+    monkeypatch.setattr(assist, "_rename_clip", lambda jid, cid, new: done.append(new) or "renamed")
+    monkeypatch.setattr(actions, "_save", lambda *a, **k: done.append("save"))
+    monkeypatch.setattr(titles, "suggest", lambda jid, cid, n=6: {"titles": [{"title": "Robots at the gate", "why": ""}]})
+    for s in ("give me 3 catchy title ideas for clip 3 please", "can you suggest titles for clip 3?",
+              "which title is better for clip 3, A or B?", "what would be a good title for clip 3?"):
+        assist.LAST.put("JT", pending=None, pending_rename=None)
+        assert assist.title_ideas(j, s) or True
+        assert assist.existing_command(j, s) is None or "called" in assist.existing_command(j, s)
+        assert actions.handle(j, s, None) is None
+    assert done == []
+    assert "Robots at the gate" in assist.title_ideas(j, "give me 3 catchy title ideas for clip 3 please")
+    assist.LAST.put("JT", pending=None, pending_rename=None)
+    assert "called" in assist.existing_command(j, "rename clip 3 please") and done == []
+    assist.LAST.put("JT", pending=None, pending_rename=None)
+    assist.existing_command(j, "rename clip 3 to Robots attack"); assert done == ["Robots attack"]

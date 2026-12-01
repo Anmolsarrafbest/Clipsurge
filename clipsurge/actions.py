@@ -281,6 +281,8 @@ def handle(j, text, last_id):
              "narr": r"\b(narrat\w*|voice ?over|read(?:s)? the title)\b", "cens": r"\b(bad language|curse|swear|profanity|censor)\b", "render": r"\b(re-?render|render again|redo|regenerate|re-?make)\b",
              "info": r"\b(info|details|status|show me clip|tell me about clip|what is clip|how long is)\b"}
     hit = [k for k, rx in verbs.items() if _re.search(rx, low)]
+    if "title" in hit and (s.rstrip().endswith("?") or _re.search(r"\b(which|ideas?|suggest\w*|options?|brainstorm\w*|recommend\w*|or)\b", low)):
+        hit.remove("title")
     if not hit: return None
     ids, err = targets(j, s)
     if err: return err
