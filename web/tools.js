@@ -18,7 +18,7 @@ async function toolsView(){
  if(toolsTab=="sched")schedLoad();else if(toolsTab=="watch")watchLoad();else if(toolsTab=="title")titleLoad();else compLoad()}
 
 /* ---------------- scheduler ---------------- */
-const SCH={proj:null,vid:null,sel:[],q:"",mode:"gap",when:null,gap:3,per:3,from:9,to:21,d:null,busy:false};
+const SCH={view:"list",month:null,proj:null,vid:null,sel:[],q:"",mode:"gap",when:null,gap:3,per:3,from:9,to:21,d:null,busy:false};
 const skey=(j,c)=>j+"|"+c;
 const dayLabel=ts=>{const d=new Date(ts*1000),t=new Date();t.setHours(0,0,0,0);const n=Math.round((new Date(d).setHours(0,0,0,0)-t)/864e5);
  return n==0?"Today":n==1?"Tomorrow":n==-1?"Yesterday":d.toLocaleDateString(undefined,{weekday:"long",day:"numeric",month:"long"})};
@@ -49,7 +49,7 @@ async function schedLoad(){
  SCH.sel=SCH.sel.filter(k=>alive.has(k));
  if(!SCH.proj||!d.projects.some(p=>p.id==SCH.proj))SCH.proj=d.projects.length?d.projects[0].id:null;
  schDraw();
- toolsTimer=setTimeout(schLoad,d.items.some(i=>i.state=="uploading"||(i.state=="waiting"&&i.when<d.now+120))?3000:15000)}
+ toolsTimer=setTimeout(schedLoad,d.items.some(i=>i.state=="uploading"||(i.state=="waiting"&&i.when<d.now+120))?3000:15000)}
 
 function schDraw(){
  const d=SCH.d;if(!d)return;
@@ -141,9 +141,34 @@ function schDraw(){
    const bx=w.nextElementSibling;bx.querySelector("[data-mno]").onclick=()=>bx.remove();
    bx.querySelector("[data-mok]").onclick=async()=>{const r=await post(`/api/tools/schedule/${b.dataset.move}/move`,{when:bx.querySelector("[data-mw]").value});
     if(r.ok){toast("Time changed");schLoadNow()}else toast((await r.json().catch(()=>({}))).detail||"Could not change","err")}})};
- put("schList",`<h3>Coming up ${pend.length?`<span class="mu small">(${pend.length})</span>`:""}</h3>${days.length?days.map(([k,g])=>`<div class="tld">${esc(k)}</div>${g.map(row).join("")}`).join(""):`<p class="mu small">Nothing scheduled. Pick clips above and choose a time.</p>`}`,wire);
+ const head=`<div class="row sp" style="margin-bottom:6px"><h3 style="margin:0">Coming up ${pend.length?`<span class="mu small">(${pend.length})</span>`:""}</h3><div class="segs" style="width:190px"><button class="${SCH.view=="list"?"on":""}" data-view="list">List</button><button class="${SCH.view=="cal"?"on":""}" data-view="cal">Calendar</button></div></div>`;
+ const wire2=el=>{wire(el);el.querySelectorAll("[data-view]").forEach(b=>b.onclick=()=>{SCH.view=b.dataset.view;schDraw()});calWire(el,d)};
+ put("schList",head+(SCH.view=="cal"?calHtml(d):(days.length?days.map(([k,g])=>`<div class="tld">${esc(k)}</div>${g.map(row).join("")}`).join(""):`<p class="mu small">Nothing scheduled. Pick clips above and choose a time.</p>`)),wire2);
  put("schPast",past.length?`<h3>Done and failed</h3>${past.map(row).join("")}`:"",wire);$("schPast").style.display=past.length?"":"none"}
-function schLoadNow(){clearTimeout(toolsTimer);schLoad()}
+function calHtml(d){
+ const m=SCH.month||(SCH.month=new Date(new Date().getFullYear(),new Date().getMonth(),1)),first=new Date(m.getFullYear(),m.getMonth(),1);
+ const start=new Date(first);start.setDate(1-((first.getDay()+6)%7));const today=new Date().toDateString();
+ const by={};d.items.forEach(i=>{const k=new Date(i.when*1000).toDateString();(by[k]=by[k]||[]).push(i)});
+ const good=new Set((d.best_times||[]).map(b=>b.wday));let cells="";
+ for(let n=0;n<42;n++){const x=new Date(start);x.setDate(start.getDate()+n);const k=x.toDateString(),items=(by[k]||[]).sort((a,b)=>a.when-b.when),out=x.getMonth()!=m.getMonth();
+  const cnt=items.filter(i=>i.state=="waiting"||i.state=="uploading").length;
+  cells+=`<div class="cald${out?" out":""}${k==today?" today":""}${good.has((x.getDay()+6)%7)?" best":""}" data-day="${tinput(new Date(x.getFullYear(),x.getMonth(),x.getDate(),12)).slice(0,10)}">
+   <div class="calh"><span>${x.getDate()}</span>${cnt>=d.limits.daily?`<i title="Full: ${d.limits.daily} uploads is the daily limit">full</i>`:""}</div>
+   ${items.slice(0,4).map(i=>`<div class="calc ${i.state}" ${i.state=="waiting"?`draggable="true" data-drag="${i.id}"`:""} title="${esc(i.title)}"><b>${hhmm(i.when)}</b> ${esc(i.title.slice(0,22))}</div>`).join("")}${items.length>4?`<div class="calm">+${items.length-4} more</div>`:""}</div>`}
+ return `<div class="calnav"><button class="g sm" data-cm="-1">‹</button><b>${m.toLocaleDateString(undefined,{month:"long",year:"numeric"})}</b><button class="g sm" data-cm="1">›</button><button class="g sm" data-cm="0">Today</button>
+  <span class="mu small">Drag a waiting clip to another day to move it (the time of day stays). ${good.size?"Shaded days are your best posting days.":""}</span></div>
+  <div class="calg">${["Mon","Tue","Wed","Thu","Fri","Sat","Sun"].map(w=>`<div class="calw">${w}</div>`).join("")}${cells}</div>`}
+function calWire(el,d){
+ el.querySelectorAll("[data-cm]").forEach(b=>b.onclick=()=>{const v=+b.dataset.cm,m=SCH.month||new Date();SCH.month=v==0?new Date(new Date().getFullYear(),new Date().getMonth(),1):new Date(m.getFullYear(),m.getMonth()+v,1);schDraw()});
+ el.querySelectorAll("[data-drag]").forEach(c=>{c.ondragstart=e=>{e.dataTransfer.setData("text/plain",c.dataset.drag);e.dataTransfer.effectAllowed="move"}});
+ el.querySelectorAll("[data-day]").forEach(c=>{c.ondragover=e=>{e.preventDefault();c.classList.add("drop")};c.ondragleave=()=>c.classList.remove("drop");
+  c.ondrop=async e=>{e.preventDefault();c.classList.remove("drop");const id=e.dataTransfer.getData("text/plain"),it=d.items.find(i=>i.id==id);if(!it)return;
+   const old=new Date(it.when*1000),[y,mo,da]=c.dataset.day.split("-").map(Number),nw=new Date(y,mo-1,da,old.getHours(),old.getMinutes());
+   if(nw.toDateString()==old.toDateString())return;
+   const r=await post(`/api/tools/schedule/${id}/move`,{when:tinput(nw)});
+   if(r.ok){toast("Moved to "+nw.toLocaleDateString(undefined,{weekday:"long",day:"numeric",month:"long"}));schLoadNow()}else toast((await r.json().catch(()=>({}))).detail||"Could not move","err")}});
+}
+function schLoadNow(){clearTimeout(toolsTimer);schedLoad()}
 
 /* ---------------- competitor checker ---------------- */
 async function compLoad(){

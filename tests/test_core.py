@@ -510,3 +510,12 @@ def test_title_lab_says_so_when_no_ai_model_is_connected(monkeypatch):
     from clipsurge import titles, jobs
     monkeypatch.setattr(jobs, "load", lambda jid: {"title": "V", "settings": {}, "clips": [{"id": 1, "text": "hello there everyone", "title": "t"}]})
     r = titles.suggest("J", 1); assert r["ai"] is False and r["titles"] == [] and "No AI model" in r["message"]
+
+def test_every_function_the_tools_page_calls_exists():
+    """A misspelled function name only fails when somebody clicks or a timer fires (it once stopped the scheduler refreshing)."""
+    import re
+    src = (ROOT / "web" / "tools.js").read_text("utf-8")
+    defined = set(re.findall(r"function\s+(\w+)", src)) | set(re.findall(r"const\s+(\w+)\s*=", src))
+    timers = set(re.findall(r"setTimeout\((\w+)\s*,", src))
+    own_calls = set(re.findall(r"(?<![\w.$])((?:sch|comp|watch|title|cal|tool)\w*)\(", src))
+    assert not [n for n in timers | own_calls if n not in defined], sorted(n for n in timers | own_calls if n not in defined)
