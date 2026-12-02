@@ -289,7 +289,10 @@ def status(project=None):
 def reset():
     """Start fresh without losing anything: the old choices move to data/learning/archive."""
     if EVENTS.exists() and EVENTS.stat().st_size:
-        ARCHIVE.mkdir(parents=True, exist_ok=True); shutil.move(str(EVENTS), str(ARCHIVE / f"events-{time.strftime('%Y%m%d-%H%M%S')}.jsonl"))
+        ARCHIVE.mkdir(parents=True, exist_ok=True); stamp = time.strftime('%Y%m%d-%H%M%S'); dest = ARCHIVE / f"events-{stamp}.jsonl"; n = 1
+        while dest.exists():                       # two resets in the same second: never overwrite the earlier archive
+            n += 1; dest = ARCHIVE / f"events-{stamp}-{n}.jsonl"
+        shutil.move(str(EVENTS), str(dest))
     else: EVENTS.unlink(missing_ok=True)
     _cache.clear()
 

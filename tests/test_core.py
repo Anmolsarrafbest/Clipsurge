@@ -1,5 +1,5 @@
 # Copyright (c) 2026 unlimitedera. All Rights Reserved.
-"""Regression tests. Run:  .venv\Scripts\python.exe -m pytest tests -q
+r"""Regression tests. Run:  .venv\Scripts\python.exe -m pytest tests -q
 Slow detection benchmark guard (needs your finished jobs):  set CLIPSURGE_SLOW=1"""
 import json, os, re, subprocess, sys, tempfile
 from pathlib import Path
@@ -306,11 +306,15 @@ def test_a_complete_clip_is_left_alone():
 def _clip(i, n=None): return {"id": i, "feat": [0.4] * (n or len(learn.FEATURES)), "lang": "en", "mode": "gaming"}
 
 def test_start_fresh_keeps_a_copy_of_the_old_choices():
-    learn.reset()
+    learn.reset(); before = set(learn.ARCHIVE.glob("events-*.jsonl")) if learn.ARCHIVE.exists() else set()
     for i in range(5): learn.log_event("p", "j", _clip(i), "up")
     learn.reset()
     assert not learn.EVENTS.exists() or learn.EVENTS.stat().st_size == 0
-    kept = list(learn.ARCHIVE.glob("events-*.jsonl")); assert kept and sum(1 for _ in open(kept[-1], encoding="utf-8")) == 5
+    new = set(learn.ARCHIVE.glob("events-*.jsonl")) - before
+    assert len(new) == 1 and sum(1 for _ in open(new.pop(), encoding="utf-8")) == 5
+    for k in range(2):                                   # two resets in the same second keep both archives
+        learn.log_event("p", "j", _clip(k), "up"); learn.reset()
+    assert len(set(learn.ARCHIVE.glob("events-*.jsonl")) - before) == 3
 
 def test_backup_export_and_restore_loses_nothing_and_never_duplicates():
     learn.reset()
