@@ -282,6 +282,63 @@ def decide_voice(a, vf):
             out[t] = cur
     return out, face
 
+LIP_WIN = 1.0       # seconds of lip scores averaged when choosing
+LIP_SURE = 1.5      # a face must talk this many times more than the shown face before the camera moves to it
+
+def _stretches(vf, n, blip):
+    """Stable voice stretches [(f0, f1, voice)]; a different voice shorter than blip frames is merged away."""
+    v = vf.copy() if vf is not None else np.zeros(n, int); k = 0
+    while k < n:
+        e = k
+        while e < n and v[e] == v[k]: e += 1
+        if e - k < blip and k > 0: v[k:e] = v[k - 1]
+        k = e
+    out, k = [], 0
+    while k < n:
+        e = k
+        while e < n and v[e] == v[k]: e += 1
+        out.append((k, e, int(v[k]))); k = e
+    return out
+
+def decide_lips(a, tk, vf=None):
+    """Active speaker per frame from real lip reading (tk = lips.talk scores) and, when known, voice turns.
+    The camera only goes to a face whose lips are clearly moving with the speech; voice changes mark where a cut may
+    happen, so a face that moves while someone else talks (drinking, lip biting, a hand on the mouth) is never chosen."""
+    ids, n = a["ids"], a["n"]; out = np.full(n, -1)
+    if not ids or n == 0: return out
+    k = max(2, int(LIP_WIN * FPS))
+    sm = {i: np.convolve(np.nan_to_num(tk[i], nan=0.0), np.ones(k) / k, mode="same") for i in ids}
+    # who each voice is: the face that talks most, summed over every frame of that voice in the clip
+    face = {}
+    if vf is not None:
+        for v in sorted(set(vf.tolist()) - {-1}):
+            on = vf == v
+            if on.sum() >= 3:
+                tot = {i: float(sm[i][on].mean()) for i in ids}
+                best = max(tot, key=tot.get); rest = sorted(tot.values())[-2] if len(tot) > 1 else 0.0
+                if tot[best] > 0 and tot[best] >= 1.2 * rest: face[v] = best
+    mins = int(VOICE_MIN_SHOT * FPS); blip = int(VOICE_BLIP * FPS)
+    cur, last = None, -999
+    for s0, s1 in _shots(a):
+        vis = [i for i in ids if _visible(a, s0, s1, i)]
+        if not vis: cur = None; continue
+        if cur not in vis:
+            hz = min(s1, s0 + int(2 * FPS))
+            cur, last = max(vis, key=lambda i: float(sm[i][s0:hz].mean())), s0
+        if vf is not None: parts = _stretches(vf[s0:s1], s1 - s0, blip)
+        else:                                   # no voice turns: judge the lips in 1.5 s blocks
+            b = max(1, int(1.5 * FPS)); parts = [(k, min(s1 - s0, k + b), -1) for k in range(0, s1 - s0, b)]
+        for f0, f1, v in parts:
+            f0 += s0; f1 += s0
+            seg = {i: float(sm[i][f0:f1].mean()) for i in vis}
+            top = max(seg, key=seg.get)
+            want = face.get(v) if v >= 0 else None
+            if want not in vis or seg[want] < 0.5 * seg[top]: want = top      # the voice's face is not talking here: trust the lips
+            if (want != cur and f0 - last >= mins and seg[want] > LIP_SURE * max(seg.get(cur, 0.0), 1e-6) and seg[want] > 0.15):
+                cur, last = want, f0
+            out[f0:f1] = cur
+    return out
+
 def segments(a, who):
     """-> list of dict(t0, t1, id, box). box = median face box of that person in the segment (None = no face)."""
     n = a["n"]
@@ -321,19 +378,30 @@ def crop_for(box, fw, fh, aspect=9 / 16, min_frac=0.5):
 
 def plan(video, start, end, fw, fh, words, prog=None, log=None, duration=None):
     a = analyse(video, start, end, fw, fh, words, prog)
-    who, how = None, "lips"
+    who, how, vf = None, "movement", None
     if len(a["ids"]) > 1:
         try:
             from . import voice
             turns = voice.diarize(video, start, end, words, log=log, duration=duration)
-            if turns:
-                vf = voice.frames(turns, a["n"], FPS)
-                who, face = decide_voice(a, vf)
-                if who is not None:
-                    how = "voice"; log and log(f"Speaker by voice: {len(set(face))} voices matched to faces")
+            if turns: vf = voice.frames(turns, a["n"], FPS)
         except Exception as e:
-            log and log(f"Voice speaker detection skipped ({type(e).__name__}: {e})")
+            log and log(f"Voice turns skipped ({type(e).__name__}: {e})")
+        try:
+            from . import lips
+            if lips.available() and lips.ensure(log):
+                frames, rate = lips.measure(video, start, end, fw, fh, prog=(lambda f: prog and prog(min(1.0, 0.7 + 0.3 * f))))
+                tk = lips.talk(a, frames, rate, lips.envelope(video, start, end, len(frames), rate), FPS)
+                who = decide_lips(a, tk, vf); how = "lips" + ("+voice" if vf is not None else "")
+                a["talk"] = tk
+            elif not lips.available():
+                log and log("Lip reading not installed (mediapipe); cut-to-speaker uses voice and movement")
+        except Exception as e:
+            who = None; log and log(f"Lip reading skipped ({type(e).__name__}: {e})")
+        if who is None and vf is not None:
+            who, face = decide_voice(a, vf)
+            if who is not None: how = "voice"
     if who is None: who = decide(a)
+    log and log(f"Speaker chosen by {how}")
     a["how"] = how
     segs = segments(a, who)
     for s in segs:

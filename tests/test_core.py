@@ -933,3 +933,19 @@ def test_voice_grouping_and_frames():
     f = voice.frames([(0.0, 3.0, 0), (3.0, 6.0, 1)], 60, 6.0)
     assert f[6] == 0 and f[30] == 1 and f[59] == -1
     assert voice.fbank(np.zeros(8000, np.float32)).shape == (48, 80)
+
+def test_cut_to_speaker_trusts_lips_that_talk_not_drinking_or_fidgeting():
+    from clipsurge import speaker
+    F = int(speaker.FPS); n = 30 * F
+    a = _spk_analysis(n, {0: [0.0] * n, 1: [0.0] * n, 2: [0.0] * n})
+    # lip talking scores: face 0 talks 0-15 s, face 2 talks 15-30 s; face 1 drinks (a big burst) at 5-7 s while face 0 talks
+    tk = {0: np.array([1.5] * (15 * F) + [0.1] * (15 * F)), 1: np.array([0.05] * n), 2: np.array([0.1] * (15 * F) + [1.2] * (15 * F))}
+    tk[1][5 * F:7 * F] = 3.0
+    vf = np.array([0] * (15 * F) + [1] * (15 * F))
+    who = speaker.decide_lips(a, tk, vf)
+    assert set(who[:15 * F].tolist()) == {0} and set(who[16 * F:].tolist()) == {2}
+    vf2 = vf.copy(); vf2[9 * F: 9 * F + 3] = 1                                  # a quick "yeah" from someone else: no cut
+    assert set(speaker.decide_lips(a, tk, vf2)[:15 * F].tolist()) == {0}
+    # no voice model: lips alone, the burst from face 1 is too short to win a shot
+    who = speaker.decide_lips(a, tk, None)
+    assert set(who[:15 * F].tolist()) == {0} and who[-1] == 2

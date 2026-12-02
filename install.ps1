@@ -132,6 +132,9 @@ if ($LASTEXITCODE) { Fail "Package install failed. Run it again, or see docs/INS
 Info "Installing the on-screen text reader"
 & $vpy -m pip install -r (Join-Path $Dir "requirements-ocr.txt") -c (Join-Path $Dir "constraints.txt") --no-deps --quiet --disable-pip-version-check
 if ($LASTEXITCODE) { Info "The on-screen text reader could not be installed. Gaming mode still works without it." }
+Info "Installing lip reading (for cut to the speaker)"
+& $vpy -m pip install -r (Join-Path $Dir "requirements-lips.txt") -c (Join-Path $Dir "constraints.txt") --no-deps --quiet --disable-pip-version-check
+if ($LASTEXITCODE) { Info "Lip reading could not be installed. Cut to the speaker will use voices and movement." }
 $gpu = (-not $Cpu) -and (Have "nvidia-smi")
 if ($gpu) {
   Info "NVIDIA graphics card found. Installing GPU speech libraries (large download)"

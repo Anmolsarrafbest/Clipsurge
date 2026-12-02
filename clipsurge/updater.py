@@ -131,7 +131,7 @@ def _hash(*names):
         if p.exists(): h.update(p.read_bytes())
     return h.hexdigest()
 
-REQ = ("requirements.txt", "requirements-ocr.txt", "requirements-gpu.txt", "constraints.txt")
+REQ = ("requirements.txt", "requirements-ocr.txt", "requirements-lips.txt", "requirements-gpu.txt", "constraints.txt")
 
 def _pip():
     py = sys.executable
@@ -141,6 +141,7 @@ def _pip():
     r = run("-r", "requirements.txt")
     if r.returncode: raise RuntimeError("Installing packages failed: " + (r.stderr or r.stdout)[-300:])
     if (ROOT / "requirements-ocr.txt").exists(): run("-r", "requirements-ocr.txt", "--no-deps")
+    if (ROOT / "requirements-lips.txt").exists(): run("-r", "requirements-lips.txt", "--no-deps")
     try:
         if subprocess.run(["nvidia-smi"], capture_output=True, **__import__('clipsurge.osx', fromlist=['bg']).bg()).returncode == 0 and (ROOT / "requirements-gpu.txt").exists():
             run("-r", "requirements-gpu.txt")

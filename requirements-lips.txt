@@ -1,0 +1,6 @@
+# Lip reading for "cut to the speaker". Installed with --no-deps on purpose: mediapipe lists opencv-contrib-python, but
+# it only needs the cv2 module that opencv-python-headless (requirements.txt) already provides; installing both OpenCV
+# packages makes them overwrite each other. Its other needs (matplotlib, absl-py, certifi, flatbuffers, protobuf) are in
+# requirements.txt. `pip check` therefore reports two known lines (opencv-contrib-python, sounddevice). If this file
+# cannot be installed, cut-to-speaker still works with voice and movement only.
+mediapipe==1.2.3
