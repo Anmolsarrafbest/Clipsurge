@@ -810,7 +810,7 @@ def test_updater_only_installs_a_correctly_signed_update(monkeypatch, tmp_path):
     monkeypatch.setattr(updater, "ROOT", root); monkeypatch.setattr(updater, "VFILE", root / ".version")
     monkeypatch.setattr(updater, "_pip", lambda: None); monkeypatch.setattr(updater.time, "sleep", lambda *_: None)
     launched = []
-    monkeypatch.setattr(updater.subprocess, "Popen", lambda *a, **k: launched.append(a))
+    monkeypatch.setattr(updater.subprocess, "Popen", lambda *a, **k: launched.append(a) if "clipsurge.relaunch" in str(a) else None)
     class Exit(BaseException): pass
     def _exit(code): raise Exit()
     monkeypatch.setattr(_os, "_exit", _exit)
@@ -835,3 +835,20 @@ def test_updater_only_installs_a_correctly_signed_update(monkeypatch, tmp_path):
     assert not launched
     assert run(m, z) == "installed" and (root / "keep.py").read_text() == "new = 2\n" and (root / "web/app.js").exists()
     assert _j.loads((root / ".version").read_text())["sha"] == m["sha"] and launched
+
+def test_language_files_keep_placeholders_and_names():
+    import json, re
+    from pathlib import Path
+    root = Path(__file__).resolve().parent.parent
+    files = list((root / "web/i18n").glob("*.json")); assert files
+    js = (root / "web/i18n.js").read_text("utf-8")
+    for f in files:
+        d = json.loads(f.read_text("utf-8")); assert d["lang"] in js and len(d["exact"]) > 500
+        for s, tr in d["exact"].items():
+            assert tr.strip(), s
+            for name in ("Clipsurge", "SurgeAI", "YouTube"):
+                assert name not in s or name in tr, (s, tr)
+        for p in d["patterns"]:
+            assert sorted(re.findall(r"\{\d\}", p[0])) == sorted(re.findall(r"\{\d\}", p[1])), p
+    from clipsurge import settings
+    assert settings.DEFAULTS["ui"]["language"] == "en"

@@ -129,11 +129,11 @@ function schDraw(){
    ${i.state=="done"&&i.url?`<a class="btn g sm" href="${esc(i.url)}" target="_blank" rel="noopener">Open</a>`:""}
    ${i.state=="error"?`<button class="g sm" data-retry="${i.id}">Try again</button>`:""}
    ${i.state=="waiting"?`<button class="g sm" data-move="${i.id}">Change time</button>`:""}
-   ${i.state!="uploading"?`<button class="g sm" data-cancel="${i.id}" title="${i.state=="waiting"?"Cancel this upload":"Remove from the list"}">${i.state=="waiting"?"Cancel":"✕"}</button>`:""}</div>`;
+   ${i.state!="uploading"?`<button class="g sm" data-cancel="${i.id}" data-waiting="${i.state=="waiting"?1:""}" title="${i.state=="waiting"?"Cancel this upload":"Remove from the list"}">${i.state=="waiting"?"Cancel":"✕"}</button>`:""}</div>`;
  const days=[];pend.forEach(i=>{const k=dayLabel(i.when),g=days.find(x=>x[0]==k);g?g[1].push(i):days.push([k,[i]])});
  const wire=el=>{
   el.querySelectorAll("[data-cancel]").forEach(b=>b.onclick=async()=>{
-   if(b.textContent=="Cancel"&&!await confirmBox("Cancel upload","This clip will not be uploaded at the scheduled time.","Cancel upload"))return;
+   if(b.dataset.waiting&&!await confirmBox("Cancel upload","This clip will not be uploaded at the scheduled time.","Cancel upload"))return;
    const r=await api("/api/tools/schedule/"+b.dataset.cancel,{method:"DELETE"});if(!r.ok)toast((await r.json().catch(()=>({}))).detail||"Could not cancel","err");schLoadNow()});
   el.querySelectorAll("[data-retry]").forEach(b=>b.onclick=async()=>{const r=await post(`/api/tools/schedule/${b.dataset.retry}/retry`,{});if(!r.ok)toast((await r.json().catch(()=>({}))).detail||"Could not retry","err");else toast("Uploading in a moment");schLoadNow()});
   el.querySelectorAll("[data-move]").forEach(b=>b.onclick=()=>{const w=b.closest("[data-sid]");if(w.nextElementSibling&&w.nextElementSibling.classList.contains("tlm")){w.nextElementSibling.remove();return}

@@ -25,6 +25,7 @@ DEFAULTS = {
     "narration": {"enabled": False, "voice": "auto", "volume": 1.0, "title_caption": False},
     "censor": {"enabled": False, "words": ""},
     "surgeai": {"web": False, "search_key": ""},
+    "ui": {"language": "en"},
     "learning": {"enabled": True, "use_community": True, "share": False, "url": "", "pubkey": "", "allow_unsigned": False},
     "youtube": {"privacy": "private", "smart_tags": True, "learn": True},
     "obs": {"host": "localhost", "port": 4455, "password": ""},

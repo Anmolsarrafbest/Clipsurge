@@ -1,6 +1,6 @@
 /* Copyright (c) 2026 unlimitedera. All Rights Reserved. Settings tab. */
 let S=null,PRESETS={},MCPCFG={},YT={};
-const SCATS=[{id:"ai",name:"AI and agents",subs:[["local","Local models"],["conn","Connections"],["mcp","Agent control (MCP)"],["web","Internet access"],["loaded","Loaded models"],["learn","Learning and community"]]},
+const SCATS=[{id:"gen",name:"General",subs:[["lang","Language"]]},{id:"ai",name:"AI and agents",subs:[["local","Local models"],["conn","Connections"],["mcp","Agent control (MCP)"],["web","Internet access"],["loaded","Loaded models"],["learn","Learning and community"]]},
  {id:"clip",name:"Clipping",subs:[["defaults","Defaults for new clips"],["style","Clip style"],["features","Features"],["censor","Bad language"]]},
  {id:"media",name:"Speech and video",subs:[["speech","Speech"],["video","Video"],["narration","Narration"]]},
  {id:"acct",name:"Accounts",subs:[["yt","YouTube"],["tt","TikTok"],["obs","OBS"],["rules","Platform rules"]]},
@@ -128,6 +128,10 @@ function renderSettings(){
   <label>OBS port<input type="number" id="o_port" value="${S.obs.port}"></label>
   <label>OBS password<input type="password" id="o_password" value="${E(S.obs.password)}"></label></div></div>
 
+ <div class="card sec" data-cat="gen" data-sub="lang" data-t="Language interface menus idioma español english"><h3>Language</h3>
+  <p class="mu small">The language of menus, buttons and messages. The spoken language, captions and narration voice are set in each project.</p>
+  <select id="uiLang" style="max-width:260px">${Object.entries(window.UI_LANGS||{en:"English"}).map(([k,v])=>`<option value="${k}" ${(window.uiLang?uiLang():"en")==k?"selected":""}>${v}</option>`).join("")}</select>
+  <p class="mu small" style="margin-top:8px">The Spanish translation was made with AI help and may have mistakes. Report wrong wording on GitHub.</p></div>
  <div class="card sec" data-cat="about" data-sub="about" data-t="About Clipsurge creator unlimitedera credits open source version"><h3>About Clipsurge</h3>
   <p>Clipsurge turns long videos into short vertical clips: it finds the best moments, crops, captions and exports them. It runs on your own computer.</p>
   <div class="two" style="margin-top:10px"><div class="sit"><div class="mu small">Created by</div><div><b>unlimitedera</b></div></div><div class="sit"><div class="mu small">Copyright</div><div>2026 unlimitedera</div></div></div>
@@ -148,7 +152,7 @@ function renderSettings(){
  <div id="setempty" class="mu sx-hide">No settings match your search.</div>
  <div class="savebar"><span id="savemsg" class="mu"></span><button onclick="saveSettings()">Save settings</button></div></div></div>`;
  document.getElementById("setq").oninput=e=>{SN.q=e.target.value;setView()};
- setView();renderModelHub();if(window.renderLearning)renderLearning();if(window.renderLoaded)renderLoaded();ytWire();settingsTitle();if(window.platFill)platFill();
+ setView();renderModelHub();if($("uiLang"))$("uiLang").onchange=e=>setUiLang(e.target.value);if(window.renderLearning)renderLearning();if(window.renderLoaded)renderLoaded();ytWire();settingsTitle();if(window.platFill)platFill();
  document.querySelectorAll("input.glrange").forEach(r=>{const f=()=>{r.style.setProperty("--p",((r.value-r.min)/(r.max-r.min)*100)+"%");const v=document.getElementById(r.id+"_v");if(v)v.textContent=Math.round(r.value*100)+"%"};r.addEventListener("input",f);f()})}
 
 function setView(){
