@@ -9,8 +9,6 @@
 <p align="center">
   <img src="https://img.shields.io/badge/Windows%20%7C%20macOS%20%7C%20Linux-c9ff3d?style=flat-square&labelColor=111417" alt="Windows, macOS and Linux">
   <img src="https://img.shields.io/badge/Python-3.11-c9ff3d?style=flat-square&labelColor=111417" alt="Python 3.11">
-  <img src="https://img.shields.io/badge/price-free-c9ff3d?style=flat-square&labelColor=111417" alt="Free">
-  <img src="https://img.shields.io/badge/watermark-none-c9ff3d?style=flat-square&labelColor=111417" alt="No watermark">
 </p>
 
 <p align="center">
