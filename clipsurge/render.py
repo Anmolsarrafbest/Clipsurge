@@ -503,7 +503,7 @@ def _plan_speaker(video, start, end, fw, fh, tr, prog, log, clip):
         from . import speaker
         if prog: prog(0.03, "Finding who is speaking")
         return speaker.plan(video, start, end, fw, fh, tr["words"],
-                            prog=(lambda f: prog and prog(0.03 + 0.05 * f)))
+                            prog=(lambda f: prog and prog(0.03 + 0.05 * f)), log=lambda m: log(f"clip {clip['id']}: {m}"))
     except Exception as e:
         log(f"clip {clip['id']}: speaker detection failed ({type(e).__name__}: {e})")
         return None

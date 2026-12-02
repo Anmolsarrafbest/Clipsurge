@@ -106,7 +106,7 @@ async function reviewClips(jid){
   if(!r.ok){q("[data-nm]").textContent=(d.detail||"Could not save the comment")+(r.status===404||r.status===405?" Restart Clipsurge to finish updating.":"");return null}c.note=tx;
   q("[data-nm]").textContent=tx?("Saved. Clipsurge will remember this"+(d.labels&&d.labels.length?` (${d.labels.join(", ").toLowerCase()})`:"")+" when it picks moments."):"Comment removed.";return d};
  const waitDone=async c=>{for(let k=0;k<180;k++){await new Promise(r=>setTimeout(r,2000));let jj;try{jj=await jget("/api/jobs/"+jid)}catch(e){continue}
-   const x=(jj.clips||[]).find(y=>y.id===c.id);if(x&&x.status==="done"){Object.assign(c,x);if(cur()===c){v.src=`/files/${jid}/${x.file}?v=${x.rev||Date.now()}`;q("[data-nm]").textContent+=" Done, playing the new version."}return}
+   const x=(jj.clips||[]).find(y=>y.id===c.id);if(x&&x.status==="done"){Object.assign(c,x);if(cur()===c&&v.isConnected&&!stopped){v.src=`/files/${jid}/${x.file}?v=${x.rev||Date.now()}`;q("[data-nm]").textContent+=" Done, playing the new version."}return}
    if(x&&x.status==="error"){q("[data-nm]").textContent="The new version could not be made: "+(x.error||"");return}}};
  q("[data-chip]")&&m.box.querySelectorAll("[data-chip]").forEach(b=>b.onclick=()=>{const t=q("#rvTx");const s=b.dataset.chip.toLowerCase();if(!t.value.toLowerCase().includes(s))t.value=(t.value.trim()?t.value.trim()+", ":"")+s;t.focus()});
  q("[data-next]").onclick=async()=>{const c=cur();if(q("#rvTx").value.trim()!==(c.note||"")&&!await saveNote())return;i++;show()};
@@ -121,6 +121,7 @@ async function reviewClips(jid){
  const answer=async d=>{if(i>=order.length)return;if(d){const c=order[i];const r=await post(`/api/jobs/${jid}/clips/${c.id}/vote`,{v:d});if(r.ok){voted++;c.vote=d;const el=document.getElementById("clip"+c.id);if(el){el.dataset.vote=d;paintVote(el,d)}}
   if(d<0){openNote();return}}i++;show()};
  const key=e=>{if(["TEXTAREA","INPUT"].includes(e.target.tagName))return;if(e.key==="ArrowRight"){e.preventDefault();answer(1)}else if(e.key==="ArrowLeft"){e.preventDefault();answer(-1)}else if(e.key===" "&&e.target.tagName!=="BUTTON"){e.preventDefault();answer(0)}};
- const cleanup=()=>document.removeEventListener("keydown",key);document.addEventListener("keydown",key);
+ let stopped=false;const cleanup=()=>{stopped=true;document.removeEventListener("keydown",key);try{v.pause();v.removeAttribute("src");v.load()}catch(e){}};
+ new MutationObserver((_,o)=>{if(!v.isConnected){cleanup();o.disconnect()}}).observe(document.body,{childList:true,subtree:true});document.addEventListener("keydown",key);
  q("[data-u]").onclick=()=>answer(1);q("[data-d]").onclick=()=>answer(-1);q("[data-s]").onclick=()=>answer(0);
  q("[data-x]").onclick=()=>{cleanup();m.close()};show()}

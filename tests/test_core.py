@@ -899,3 +899,37 @@ def test_redo_ignores_an_ai_cut_that_goes_against_the_comment():
     assert not fb.fits(k, 30.0, 62.0, 30.2, 61.6)          # the AI answer seen in testing: ends earlier, start unchanged
     assert fb.fits(k, 30.0, 62.0, 24.0, 68.0)
     assert fb.fits(["boring"], 30.0, 62.0, 30.0, 62.0)     # no timing asked: anything goes
+
+def _spk_analysis(n, scores):
+    from clipsurge import speaker
+    ids = list(scores)
+    return {"n": n, "ids": ids, "cuts": [0], "scores": {i: np.array(s, float) for i, s in scores.items()},
+            "tracks": {i: {f: (100 * i, 0, 50, 50) for f in range(n)} for i in ids}, "speech": np.ones(n, bool), "fw": 1920, "fh": 1080}
+
+def test_speaker_follows_the_voice_not_the_fidgeting():
+    from clipsurge import speaker
+    F = int(speaker.FPS); n = 30 * F
+    vf = np.array([0] * (15 * F) + [1] * (15 * F))
+    # face 0 talks quietly (small lip motion), face 1 fidgets all the time, face 2 talks in the second half
+    a = _spk_analysis(n, {0: [1.5] * (15 * F) + [0.1] * (15 * F), 1: [6.0] * n, 2: [2.0] * (15 * F) + [5.0] * (15 * F)})
+    assert speaker.match_voices(a, vf) == {0: 0, 1: 2}
+    who, _ = speaker.decide_voice(a, vf)
+    assert set(who[: 14 * F].tolist()) == {0} and set(who[16 * F:].tolist()) == {2}
+    blip = vf.copy(); blip[5 * F: 5 * F + 3] = 1                        # a quick "yeah" from the other voice does not cut
+    who, _ = speaker.decide_voice(a, blip)
+    assert set(who[: 15 * F].tolist()) == {0}
+    one = np.zeros(n, int)                                               # one voice the whole clip: the busiest mouth, no cuts
+    a1 = _spk_analysis(n, {0: [1.0] * n, 1: [0.2] * n, 2: [4.0] * n})
+    who, _ = speaker.decide_voice(a1, one)
+    assert set(who.tolist()) == {2}
+
+def test_voice_grouping_and_frames():
+    from clipsurge import voice
+    rng = np.random.default_rng(1); base = rng.normal(size=(2, 256))
+    E = [(base[k % 2] + 0.4 * rng.normal(size=256)) for k in range(12)]
+    E = [e / np.linalg.norm(e) for e in E]
+    lab = voice.cluster(E)
+    assert len(set(lab.tolist())) == 2 and all(lab[k] == lab[k % 2] for k in range(12))
+    f = voice.frames([(0.0, 3.0, 0), (3.0, 6.0, 1)], 60, 6.0)
+    assert f[6] == 0 and f[30] == 1 and f[59] == -1
+    assert voice.fbank(np.zeros(8000, np.float32)).shape == (48, 80)

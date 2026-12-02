@@ -229,6 +229,59 @@ def decide(a):
     return out
 
 
+VOICE_MIN_SHOT = 2.5    # with voices known, a shot lasts at least this long
+VOICE_BLIP = 1.2        # a different voice for less than this ("yeah", "right") does not cut
+
+def match_voices(a, vf):
+    """Which face belongs to which voice. A face's lip motion while a voice talks is compared with that same face's
+    motion while other voices talk, so a listener who fidgets all the time does not win. -> {voice: face}"""
+    ids = a["ids"]; voices = sorted(v for v in set(vf.tolist()) if v >= 0)
+    if not ids or not voices: return {}
+    need = int(2 * FPS); out, used = {}, set()
+    for v in sorted(voices, key=lambda v: -int((vf == v).sum())):     # the voice heard most picks first
+        on, off = vf == v, (vf >= 0) & (vf != v)
+        rank = {}
+        for i in ids:
+            if i in used: continue
+            s = a["scores"][i]; ok = ~np.isnan(s)
+            if (on & ok).sum() < 3: continue
+            m_on = float(np.mean(s[on & ok]))
+            if (off & ok).sum() >= need:      # other voices heard too: how much MORE this face moves when this voice talks
+                rank[i] = (m_on + 0.5) / (float(np.mean(s[off & ok])) + 0.5) - 1.0
+            else:                             # basically one voice in the clip: the face whose lips move most
+                rank[i] = m_on
+        if rank:
+            best = max(rank, key=rank.get)
+            if rank[best] > 0.1: out[v] = best; used.add(best)
+    return out
+
+def decide_voice(a, vf):
+    """Active speaker per frame from voice turns: the camera changes only when the voice changes and stays changed."""
+    n, ids = a["n"], a["ids"]; out = np.full(n, -1)
+    face = match_voices(a, vf)
+    if not face: return None, face
+    blip, mins = int(VOICE_BLIP * FPS), int(VOICE_MIN_SHOT * FPS)
+    # smooth the voice track: short other-voice stretches are ignored
+    v = vf.copy(); k = 0
+    while k < n:
+        e = k
+        while e < n and vf[e] == vf[k]: e += 1
+        if vf[k] >= 0 and e - k < blip and k > 0: v[k:e] = v[k - 1]
+        k = e
+    cur, last = None, -999
+    for s0, s1 in _shots(a):
+        vis = [i for i in ids if _visible(a, s0, s1, i)]
+        if not vis: cur = None; continue
+        if cur not in vis:
+            first = next((face.get(int(v[t])) for t in range(s0, s1) if face.get(int(v[t])) in vis), None)
+            cur, last = (first if first is not None else max(vis, key=lambda i: len(a["tracks"][i]))), s0
+        for t in range(s0, s1):
+            want = face.get(int(v[t]))
+            if want is not None and want != cur and want in vis and t - last >= mins:
+                cur, last = want, t
+            out[t] = cur
+    return out, face
+
 def segments(a, who):
     """-> list of dict(t0, t1, id, box). box = median face box of that person in the segment (None = no face)."""
     n = a["n"]
@@ -266,9 +319,22 @@ def crop_for(box, fw, fh, aspect=9 / 16, min_frac=0.5):
     return int(x0) // 2 * 2, int(y0) // 2 * 2, int(cw) // 2 * 2, int(ch) // 2 * 2
 
 
-def plan(video, start, end, fw, fh, words, prog=None):
+def plan(video, start, end, fw, fh, words, prog=None, log=None, duration=None):
     a = analyse(video, start, end, fw, fh, words, prog)
-    who = decide(a)
+    who, how = None, "lips"
+    if len(a["ids"]) > 1:
+        try:
+            from . import voice
+            turns = voice.diarize(video, start, end, words, log=log, duration=duration)
+            if turns:
+                vf = voice.frames(turns, a["n"], FPS)
+                who, face = decide_voice(a, vf)
+                if who is not None:
+                    how = "voice"; log and log(f"Speaker by voice: {len(set(face))} voices matched to faces")
+        except Exception as e:
+            log and log(f"Voice speaker detection skipped ({type(e).__name__}: {e})")
+    if who is None: who = decide(a)
+    a["how"] = how
     segs = segments(a, who)
     for s in segs:
         if s["box"]:
