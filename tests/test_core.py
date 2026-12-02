@@ -982,3 +982,13 @@ def test_speaker_model_sound_features_match_the_reference():
     # first values of python_speech_features.mfcc(x, 16000, numcep=13, winlen=0.025, winstep=0.010), checked once
     ref = np.array([21.9736, -37.1676, -10.4521, -12.4257, -11.5501, -10.4423, -1.9413, -0.7033, -5.0353, -9.7293, -2.8535, -1.5947, -0.8879], np.float32)
     assert np.allclose(m[0], ref, atol=1e-3)
+
+def test_long_audio_is_cut_at_quiet_points(tmp_path, monkeypatch):
+    import wave
+    from clipsurge import analyze
+    sr = 16000; x = (np.random.default_rng(0).normal(size=sr * 100) * 3000).astype(np.int16)
+    x[sr * 38:sr * 39] = 0                                              # a pause near the 40 s mark
+    with wave.open(str(tmp_path / "a.wav"), "wb") as w: w.setnchannels(1); w.setsampwidth(2); w.setframerate(sr); w.writeframes(x.tobytes())
+    monkeypatch.setattr(analyze, "PART", 40)
+    pts = analyze._cut_points(tmp_path / "a.wav", len(x), sr)
+    assert pts[0] == 0 and pts[-1] == len(x) and 38 * sr <= pts[1] <= 39 * sr

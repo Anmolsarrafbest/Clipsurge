@@ -1,6 +1,6 @@
 # Copyright (c) 2026 unlimitedera. All Rights Reserved.
 """Job runner: one job at a time (GPU). State lives in job.json; live progress in memory."""
-import json, os, threading, time, traceback, uuid
+import json, os, shutil, threading, time, traceback, uuid
 import numpy as np
 from concurrent.futures import ThreadPoolExecutor
 from .config import JOBS
@@ -147,6 +147,7 @@ def redo(jid, step, through_end=False):
         for p in (jd / "transcript.json", jd / "audio.wav"):
             try: p.unlink()
             except Exception: pass
+        shutil.rmtree(jd / "transcript_parts", ignore_errors=True)
     update(jid, f)
     PROG[jid] = Tracker(jid)
     _pool.submit(run_job, jid, step, 4 if through_end else step)

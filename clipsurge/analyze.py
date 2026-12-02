@@ -181,6 +181,58 @@ def _collect(it, T, duration):
                   f"{fmt_time(sg.end)} of {fmt_time(duration)} · {len(out)} phrases")
     return out
 
+LONG_AUDIO = 90 * 60      # longer than this: transcribe in parts
+PART = 30 * 60            # seconds per part
+
+def _cut_points(wav, n_all, sr):
+    """Part edges every PART seconds, each moved to the quietest half second within 30 s so no word is cut."""
+    import wave
+    import numpy as np
+    pts = [0]
+    with wave.open(str(wav)) as wf:
+        t = PART * sr
+        while t < n_all - min(5 * 60, PART // 2) * sr:     # the last part is never tiny
+            a = max(0, t - 30 * sr); wf.setpos(a)
+            x = np.frombuffer(wf.readframes(60 * sr), dtype=np.int16).astype(np.float32)
+            h = sr // 2; k = len(x) // h
+            if k: e = np.sqrt((x[:k * h].reshape(k, h) ** 2).mean(1)); t = a + int(np.argmin(e)) * h + h // 2
+            pts.append(int(t)); t += PART * sr
+    return pts + [n_all]
+
+def _transcribe_parts(model, wav, jobdir, kw, name, T, log):
+    """Long audio, part by part. Each finished part is saved at once, so a stopped or failed job picks up at the
+    first unfinished part; progress shows from the first minutes instead of after a long silent scan of the whole file."""
+    import wave, types
+    import numpy as np
+    with wave.open(str(wav)) as wf: n_all, sr = wf.getnframes(), wf.getframerate()
+    pts = _cut_points(wav, n_all, sr); total = n_all / sr; n = len(pts) - 1
+    pdir = jobdir / "transcript_parts"; pdir.mkdir(exist_ok=True)
+    tag = re.sub(r"[^a-z0-9]+", "-", f"{name}-{kw.get('language') or 'auto'}".lower())
+    log(f"Long video: transcribing in {n} parts of about {PART // 60} minutes; finished parts are kept if the job stops")
+    lang = kw.get("language"); segs = []
+    for k in range(n):
+        f = pdir / f"{tag}-{k:03d}-{pts[k]}-{pts[k + 1]}.json"
+        if f.exists():
+            d = json.loads(f.read_text("utf-8"))
+        else:
+            with wave.open(str(wav)) as wf:
+                wf.setpos(pts[k]); x = np.frombuffer(wf.readframes(pts[k + 1] - pts[k]), dtype=np.int16).astype(np.float32) / 32768
+            off = pts[k] / sr; out = []
+            it, info = model.transcribe(x, **{**kw, "language": lang})
+            for sg in it:
+                out.append({"start": sg.start + off, "end": sg.end + off, "text": sg.text, "avg_logprob": sg.avg_logprob,
+                            "no_speech_prob": sg.no_speech_prob, "compression_ratio": sg.compression_ratio,
+                            "words": [{"word": w.word, "start": w.start + off, "end": w.end + off, "probability": w.probability} for w in (sg.words or [])]})
+                if T: T.set("Transcribe speech", min(1.0, (sg.end + off) / total), f"Part {k + 1} of {n} · {fmt_time(sg.end + off)} of {fmt_time(total)}")
+            d = {"language": info.language, "segments": out}
+            f.write_text(json.dumps(d), "utf-8")
+        lang = lang or d["language"]            # the first part decides the language for the rest
+        segs += d["segments"]
+        if T: T.set("Transcribe speech", pts[k + 1] / n_all, f"Part {k + 1} of {n} done · {fmt_time(pts[k + 1] / sr)} of {fmt_time(total)}")
+    ns = types.SimpleNamespace
+    raw = [ns(**{**s, "words": [ns(**w) for w in s["words"]]}) for s in segs]
+    return raw, ns(language=lang or "en")
+
 ACTIVE = {}          # what is loaded right now (read by the "Loaded models" page)
 
 def transcribe(video, jobdir, log, T=None, duration=None, lang_req=None, model_req=None):
@@ -201,7 +253,9 @@ def transcribe(video, jobdir, log, T=None, duration=None, lang_req=None, model_r
     import numpy as np
     from faster_whisper import WhisperModel
     with wave.open(str(wav)) as wf:
-        audio = np.frombuffer(wf.readframes(wf.getnframes()), dtype=np.int16).astype(np.float32) / 32768
+        n_all, sr = wf.getnframes(), wf.getframerate()
+        long_audio = n_all / sr > LONG_AUDIO
+        audio = None if long_audio else np.frombuffer(wf.readframes(n_all), dtype=np.int16).astype(np.float32) / 32768
     ts = settings.get()["transcribe"]
     req = lang_req or ts.get("language", "auto")
     lang = None if req in ("auto", "", None) else req
@@ -218,8 +272,10 @@ def transcribe(video, jobdir, log, T=None, duration=None, lang_req=None, model_r
             T and T.set("Load speech model", None, f"Loading {name} on the GPU ({pl['compute_type']})")
             model = WhisperModel(pl["repo"], device="cuda", compute_type=pl["compute_type"])
             T and T.done("Load speech model", f"{name} on GPU")
-            segs_iter, info = model.transcribe(audio, **kw)
-            raw = _collect(segs_iter, T, duration)
+            if long_audio: raw, info = _transcribe_parts(model, wav, jobdir, kw, name, T, log)
+            else:
+                segs_iter, info = model.transcribe(audio, **kw)
+                raw = _collect(segs_iter, T, duration)
         except Exception as e:
             log(f"GPU failed ({type(e).__name__}), using CPU")
             try: del model
@@ -228,8 +284,10 @@ def transcribe(video, jobdir, log, T=None, duration=None, lang_req=None, model_r
         T and T.set("Load speech model", None, f"Loading {name} on the CPU")
         model = WhisperModel(pl["repo"], device="cpu", compute_type="int8", cpu_threads=pl["cpu_threads"])
         T and T.done("Load speech model", f"{name} on CPU")
-        segs_iter, info = model.transcribe(audio, **kw)
-        raw = _collect(segs_iter, T, duration)
+        if long_audio: raw, info = _transcribe_parts(model, wav, jobdir, kw, name, T, log)
+        else:
+            segs_iter, info = model.transcribe(audio, **kw)
+            raw = _collect(segs_iter, T, duration)
     try: del model
     except Exception: pass
     import gc; gc.collect(); ACTIVE.pop("speech", None)                # hand the memory back as soon as the speech step is done
