@@ -25,8 +25,11 @@ def _ingest_light(src, jobdir, log, T, y, info, hook):
     """Save space: download only the sound; remember the picture's stream for later. Returns (sound_path, title, info)."""
     import yt_dlp
     from . import remote
-    s = remote.resolve(src, info)
+    s = remote.resolve(src)                      # fresh format choice (the full-download format is not the one to stream)
     (jobdir / "stream.json").write_text(json.dumps(s), "utf-8")
+    for p in jobdir.glob("source.*.part"):      # a full download started before Save space applied: not needed
+        try: p.unlink()
+        except OSError: pass
     log("Save space: downloading only the sound now. Clipsurge fetches just the seconds of picture each clip needs later.")
     opts = {**y.params, "format": "ba[ext=m4a]/ba/b", "outtmpl": str(jobdir / "sound.%(ext)s"), "progress_hooks": [hook], "postprocessor_hooks": []}
     opts.pop("merge_output_format", None)

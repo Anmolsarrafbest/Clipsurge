@@ -35,7 +35,10 @@ def _opts():
 
 def video_format():
     h = int(settings.get()["video"].get("max_height", 1080))
-    return f"bv*[height<={h}][protocol^=http]+ba[protocol^=http]/b[height<={h}][protocol^=http]/bv*[height<={h}]+ba/b[height<={h}]/b"
+    # streaming (HLS) first: YouTube refuses jumping into the middle of its plain download addresses (HTTP 400),
+    # while an HLS playlist lets ffmpeg start at any segment, even 20 hours in
+    return (f"bv*[height<={h}][protocol*=m3u8]/b[height<={h}][protocol*=m3u8]/"
+            f"bv*[height<={h}]+ba/b[height<={h}]/b")
 
 def resolve(source, info=None):
     """Stream addresses for the picture (and sound) of an online video. -> dict(v, a, headers, width, height, fps, expire)"""
