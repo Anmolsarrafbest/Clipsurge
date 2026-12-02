@@ -18,11 +18,11 @@ printf '\n\033[32mClipsurge installer\033[0m\nCopyright (c) 2026 unlimitedera. A
 echo "Free to install and use. See LICENSE."
 echo "Install folder: $DIR"
 
-# ---------- 1. Python 3.10 to 3.12 ----------
+# ---------- 1. Python 3.11 or 3.12 ----------
 step "Checking Python"
 PY=""
-for c in python3.11 python3.12 python3.10 python3; do
-  if have "$c" && "$c" -c 'import sys; sys.exit(0 if (3,10) <= sys.version_info[:2] <= (3,12) else 1)' 2>/dev/null; then PY="$(command -v "$c")"; break; fi
+for c in python3.11 python3.12 python3; do
+  if have "$c" && "$c" -c 'import sys; sys.exit(0 if (3,11) <= sys.version_info[:2] <= (3,12) else 1)' 2>/dev/null; then PY="$(command -v "$c")"; break; fi
 done
 if [ -z "$PY" ]; then
   if [ "$OS" = "Darwin" ] && have brew; then info "Installing Python 3.11 with Homebrew"; brew install python@3.11 >/dev/null; PY="$(brew --prefix)/bin/python3.11"
@@ -30,14 +30,14 @@ if [ -z "$PY" ]; then
   elif have dnf; then sudo dnf install -y -q python3.11 >/dev/null || true; PY="$(command -v python3.11 || true)"
   fi
 fi
-if [ -z "$PY" ] || ! "$PY" -c 'import sys; sys.exit(0 if (3,10) <= sys.version_info[:2] <= (3,12) else 1)' 2>/dev/null; then
+if [ -z "$PY" ] || ! "$PY" -c 'import sys; sys.exit(0 if (3,11) <= sys.version_info[:2] <= (3,12) else 1)' 2>/dev/null; then
   # newer systems ship only Python 3.13+: get a private Python 3.11 with uv (no password needed, kept inside your home folder)
   info "Getting Python 3.11 with uv (from astral.sh)"
   have uv || { curl -LsSf https://astral.sh/uv/install.sh | env UV_NO_MODIFY_PATH=1 sh >/dev/null 2>&1 || true; }
   UV="$(command -v uv || echo "$HOME/.local/bin/uv")"
   [ -x "$UV" ] && "$UV" python install 3.11 >/dev/null 2>&1 && PY="$("$UV" python find 3.11 2>/dev/null || true)"
 fi
-[ -n "$PY" ] || fail "Python 3.10, 3.11 or 3.12 is needed. Install Python 3.11 and run this again."
+[ -n "$PY" ] || fail "Python 3.11 or 3.12 is needed. Install Python 3.11 and run this again."
 info "Using $("$PY" --version) at $PY"
 if [ "$OS" = "Linux" ] && ! "$PY" -c 'import venv, ensurepip' 2>/dev/null; then
   have apt-get && { info "Adding the Python venv module (asks for your password)"; sudo apt-get install -y -qq "python3.$("$PY" -c 'import sys;print(sys.version_info[1])')-venv" >/dev/null || true; }
@@ -80,12 +80,12 @@ step "Setting up Python packages (a few minutes)"
 VPY="$DIR/.venv/bin/python"
 "$VPY" -m pip install --upgrade pip --quiet --disable-pip-version-check
 info "Installing the main packages"
-"$VPY" -m pip install -r "$DIR/requirements.txt" --quiet --disable-pip-version-check || fail "Package install failed. Run it again, or see docs/INSTALL.md."
+"$VPY" -m pip install -r "$DIR/requirements.txt" -c "$DIR/constraints.txt" --quiet --disable-pip-version-check || fail "Package install failed. Run it again, or see docs/INSTALL.md."
 info "Installing the on-screen text reader"
-"$VPY" -m pip install -r "$DIR/requirements-ocr.txt" --no-deps --quiet --disable-pip-version-check || info "The on-screen text reader could not be installed. Gaming mode still works without it."
+"$VPY" -m pip install -r "$DIR/requirements-ocr.txt" -c "$DIR/constraints.txt" --no-deps --quiet --disable-pip-version-check || info "The on-screen text reader could not be installed. Gaming mode still works without it."
 if [ "$OS" = "Linux" ] && [ -z "${CLIPSURGE_CPU:-}" ] && have nvidia-smi; then
   info "NVIDIA graphics card found. Installing GPU speech libraries (large download)"
-  "$VPY" -m pip install -r "$DIR/requirements-gpu.txt" --quiet --disable-pip-version-check || info "GPU libraries failed. Speech to text will use the processor."
+  "$VPY" -m pip install -r "$DIR/requirements-gpu.txt" -c "$DIR/constraints.txt" --quiet --disable-pip-version-check || info "GPU libraries failed. Speech to text will use the processor."
 else info "Speech to text will run on the processor."; fi
 
 # ---------- 5. Check it starts ----------

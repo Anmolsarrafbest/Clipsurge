@@ -29,8 +29,8 @@ jobs:
       - name: packages
         run: |
           python -m pip install --upgrade pip -q
-          python -m pip install -r requirements.txt -q
-          python -m pip install -r requirements-ocr.txt --no-deps -q
+          python -m pip install -r requirements.txt -c constraints.txt -q
+          python -m pip install -r requirements-ocr.txt -c constraints.txt --no-deps -q
           python -m pip install pytest -q
       - name: tests
         run: python -m pytest tests -q -p no:cacheprovider

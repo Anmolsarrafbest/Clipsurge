@@ -21,6 +21,17 @@ function Step($m) { Write-Host ""; Write-Host "==> $m" -ForegroundColor Green }
 function Info($m) { Write-Host "    $m" -ForegroundColor Gray }
 function Fail($m) { throw $m }
 function Have($c) { [bool](Get-Command $c -ErrorAction SilentlyContinue) }
+# Fixed downloads, checked before use. Update the version and hash together.
+# Python 3.11.9: SHA-256 of python.org's file, which is also code-signed by the Python Software Foundation (checked too).
+# ffmpeg 9.1 essentials (gyan.dev release build, includes caption support): SHA-256 as published by gyan.dev.
+$PY_SHA256 = "5ee42c4eee1e6b4464bb23722f90b45303f79442df63083f05322f1785f5fdde"
+$FFMPEG_URL = "https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-essentials_build.zip"
+$FFMPEG_SHA256 = "b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd"
+function Test-Download($file, $want, $what) {
+  $got = (Get-FileHash $file -Algorithm SHA256).Hash.ToLower()
+  if ($got -ne $want) { Remove-Item $file -Force -ErrorAction SilentlyContinue; Fail "The download of $what does not match its expected checksum, so it was deleted and not used. Try again later." }
+  Info "Checked the $what download (SHA-256 matches)"
+}
 
 Write-Host ""
 Write-Host "Clipsurge installer" -ForegroundColor Green
@@ -54,6 +65,11 @@ if (-not $py) {
     $exe = Join-Path $env:TEMP "python-3.11.9-amd64.exe"
     Info "Downloading the Python installer from python.org"
     Invoke-WebRequest "https://www.python.org/ftp/python/3.11.9/python-3.11.9-amd64.exe" -OutFile $exe
+    Test-Download $exe $PY_SHA256 "the Python installer"
+    $sig = Get-AuthenticodeSignature $exe
+    if ($sig.Status -ne "Valid" -or $sig.SignerCertificate.Subject -notmatch "O=Python Software Foundation") {
+      Remove-Item $exe -Force; Fail "The Python installer is not signed by the Python Software Foundation. It was deleted and not run."
+    }
     Start-Process $exe -ArgumentList "/quiet","InstallAllUsers=0","PrependPath=0","Include_launcher=0","Include_test=0" -Wait
     $py = Find-Python311
   }
@@ -93,7 +109,8 @@ if (-not (Find-Ffmpeg)) {
   Info "ffmpeg not found. Downloading a portable copy into the Clipsurge folder."
   $fz = Join-Path $env:TEMP "ffmpeg-win64.zip"
   try {
-    Invoke-WebRequest "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip" -OutFile $fz
+    Invoke-WebRequest $FFMPEG_URL -OutFile $fz
+    Test-Download $fz $FFMPEG_SHA256 "ffmpeg"
     New-Item -ItemType Directory -Force -Path (Join-Path $Dir "tools") | Out-Null
     Expand-Archive $fz -DestinationPath (Join-Path $Dir "tools") -Force
     Remove-Item $fz -Force
@@ -110,15 +127,15 @@ if (-not (Test-Path (Join-Path $venv "Scripts\python.exe"))) { & $py -m venv $ve
 $vpy = Join-Path $venv "Scripts\python.exe"
 & $vpy -m pip install --upgrade pip --quiet --disable-pip-version-check
 Info "Installing the main packages"
-& $vpy -m pip install -r (Join-Path $Dir "requirements.txt") --quiet --disable-pip-version-check
+& $vpy -m pip install -r (Join-Path $Dir "requirements.txt") -c (Join-Path $Dir "constraints.txt") --quiet --disable-pip-version-check
 if ($LASTEXITCODE) { Fail "Package install failed. Run it again, or see docs/INSTALL.md (Troubleshooting)." }
 Info "Installing the on-screen text reader"
-& $vpy -m pip install -r (Join-Path $Dir "requirements-ocr.txt") --no-deps --quiet --disable-pip-version-check
+& $vpy -m pip install -r (Join-Path $Dir "requirements-ocr.txt") -c (Join-Path $Dir "constraints.txt") --no-deps --quiet --disable-pip-version-check
 if ($LASTEXITCODE) { Info "The on-screen text reader could not be installed. Gaming mode still works without it." }
 $gpu = (-not $Cpu) -and (Have "nvidia-smi")
 if ($gpu) {
   Info "NVIDIA graphics card found. Installing GPU speech libraries (large download)"
-  & $vpy -m pip install -r (Join-Path $Dir "requirements-gpu.txt") --quiet --disable-pip-version-check
+  & $vpy -m pip install -r (Join-Path $Dir "requirements-gpu.txt") -c (Join-Path $Dir "constraints.txt") --quiet --disable-pip-version-check
   if ($LASTEXITCODE) { Info "GPU libraries failed. Clipsurge will use the CPU for speech." }
 } else { Info "No NVIDIA GPU (or -Cpu used). Speech to text will run on the CPU." }
 

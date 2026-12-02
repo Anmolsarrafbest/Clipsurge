@@ -3,4 +3,4 @@
 # makes them overwrite each other. Because of this, `pip check` reports exactly one known line:
 #   rapidocr-onnxruntime ... requires opencv-python, which is not installed.
 # That line is expected and harmless. tests/pip_check.py fails on anything else.
-rapidocr-onnxruntime
+rapidocr-onnxruntime==1.4.4

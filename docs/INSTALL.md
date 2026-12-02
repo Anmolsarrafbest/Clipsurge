@@ -44,7 +44,7 @@ Open **Terminal** and run:
 curl -fsSL https://raw.githubusercontent.com/unlimitedera/Clipsurge/main/install.sh | bash
 ```
 
-It uses your Python 3.10 to 3.12 (or gets a private Python 3.11), installs ffmpeg with Homebrew or your package manager if it is missing (this may ask for your password), sets everything up in `~/Applications/Clipsurge` on a Mac or `~/.local/share/clipsurge` on Linux, and opens Clipsurge in your browser. Start it later with `start.sh` in that folder (on Linux it is also in your app menu).
+It uses your Python 3.11 or 3.12 (or gets a private Python 3.11), installs ffmpeg with Homebrew or your package manager if it is missing (this may ask for your password), sets everything up in `~/Applications/Clipsurge` on a Mac or `~/.local/share/clipsurge` on Linux, and opens Clipsurge in your browser. Start it later with `start.sh` in that folder (on Linux it is also in your app menu).
 
 Good to know:
 - On a Mac, speech to text runs on the processor, so it is slower than on a PC with an NVIDIA card. Apple's graphics chip is not used for it.

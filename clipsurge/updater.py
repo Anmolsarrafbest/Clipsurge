@@ -86,11 +86,12 @@ def _hash(*names):
         if p.exists(): h.update(p.read_bytes())
     return h.hexdigest()
 
-REQ = ("requirements.txt", "requirements-ocr.txt", "requirements-gpu.txt")
+REQ = ("requirements.txt", "requirements-ocr.txt", "requirements-gpu.txt", "constraints.txt")
 
 def _pip():
     py = sys.executable
-    def run(*a): return subprocess.run([py, "-m", "pip", "install", "--quiet", "--disable-pip-version-check", *a],
+    con = ["-c", "constraints.txt"] if (ROOT / "constraints.txt").exists() else []     # the exact tested versions
+    def run(*a): return subprocess.run([py, "-m", "pip", "install", "--quiet", "--disable-pip-version-check", *con, *a],
                                        cwd=str(ROOT), capture_output=True, text=True, **__import__('clipsurge.osx', fromlist=['bg']).bg())
     r = run("-r", "requirements.txt")
     if r.returncode: raise RuntimeError("Installing packages failed: " + (r.stderr or r.stdout)[-300:])
