@@ -753,3 +753,37 @@ def test_ties_share_a_rank_so_later_moments_get_no_free_boost():
     tr = _tr(); en = np.full(360, 0.02); en[200:215] = 0.9          # loud moment, everything else equal
     out = analyze.find_moments(None, tr, 360, "gaming", 3, 15, 40, lambda *_: None, energy=en, opts={"semantic": False})
     assert out[0]["start"] < 215 and out[0]["end"] > 200 and out[0]["score"] - out[1]["score"] > 20
+
+def test_competitor_topics_over_the_limit_are_reported_not_silently_dropped():
+    from clipsurge import competitors
+    used, left = competitors.split_topics('a, b; c\nd, e, f, a')
+    assert used == ['a', 'b', 'c', 'd'] and left == ['e', 'f'] and competitors.MAX_TOPICS == 4
+    assert competitors.split_topics('') == ([], [])
+
+def test_community_model_is_only_used_when_its_signature_checks_out(monkeypatch, tmp_path):
+    import base64, json as _j
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from cryptography.hazmat.primitives import serialization
+    from clipsurge import learn
+    monkeypatch.setattr(learn, "COMM", tmp_path / "community_model.json"); learn._cache.clear()
+    key = Ed25519PrivateKey.generate()
+    pub = base64.b64encode(key.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)).decode()
+    m = {"features": learn.FEATURES, "w": [0.1] * len(learn.FEATURES), "b": 0.0, "n": 50, "contributors": 3}
+    good = {**m, "sig": base64.b64encode(key.sign(_j.dumps(m, sort_keys=True, separators=(",", ":")).encode())).decode()}
+    served = {}
+    class R:
+        def raise_for_status(self): pass
+        def json(self): return dict(served["m"])
+    monkeypatch.setattr(learn.httpx, "get", lambda *a, **k: R()); monkeypatch.setattr(learn, "_base", lambda: "http://x")
+    conf = {"enabled": True, "use_community": True, "share": False, "url": "http://x", "pubkey": "", "allow_unsigned": False}
+    monkeypatch.setattr(learn, "cfg", lambda: conf)
+    served["m"] = m                                                     # no key set: refused, nothing saved
+    r = learn.pull(); assert not r["updated"] and r["trust"] == "unsigned" and not learn.COMM.exists() and learn.community() is None
+    conf["allow_unsigned"] = True                                       # you allowed it: used, marked unsigned
+    r = learn.pull(); assert r["updated"] and r["trust"] == "unsigned" and learn.community()
+    conf["allow_unsigned"] = False; assert learn.community() is None    # untick: no longer used
+    learn.COMM.unlink(); conf["pubkey"] = pub
+    served["m"] = {**good, "w": [0.9] * len(learn.FEATURES)}           # tampered weights: refused
+    r = learn.pull(); assert not r["updated"] and r["trust"] == "bad" and not learn.COMM.exists()
+    served["m"] = good                                                  # genuine: used and marked verified
+    r = learn.pull(); assert r["updated"] and r["trust"] == "verified" and learn.community()["_trust"] == "verified"

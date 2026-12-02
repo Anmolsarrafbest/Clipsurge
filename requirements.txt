@@ -22,3 +22,4 @@ shapely
 truststore
 arabic-reshaper
 python-bidi
+six

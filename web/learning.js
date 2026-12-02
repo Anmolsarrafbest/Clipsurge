@@ -16,9 +16,9 @@ async function renderLearning(){
   <div class="lw3"><div><b>${sg.events}</b><span>choices saved${sg.since?" since "+dt(sg.since):""}</span></div><div><b>${sg.results}</b><span>results of posted clips saved</span></div><div><b>${sg.backups}</b><span>daily backups${sg.last_backup?" (last "+esc(sg.last_backup)+")":""}</span></div><div><b>${kb(sg.bytes||0)}</b><span>used on disk</span></div></div>
   <div class="mono small mu" style="margin:10px 0;word-break:break-all">${esc(sg.dir)}</div>
   <div class="row" style="justify-content:flex-start;gap:8px;flex-wrap:wrap"><button class="g sm" id="lnFolder">Open the folder</button>
-   <a class="btn g sm" href="/api/learning/export?kind=backup" download>Export a backup</a><a class="btn g sm" href="/api/learning/export?kind=shareable" download>Export for my server</a>
+   <a class="btn g sm" id="lnBak" href="/api/learning/export?kind=backup" download>Export a backup</a><a class="btn g sm" href="/api/learning/export?kind=shareable" download>Export for my server</a>
    <button class="g sm" id="lnImp">Restore from a backup</button><input type="file" id="lnImpF" accept=".json,application/json" hidden></div>
-  <p class="mu small" style="margin:8px 0 0">Backup: everything, to restore on this or another PC (it contains your private ID, keep it safe). For my server: only the anonymous numbers, ready to upload later. Old choices are never deleted: starting fresh moves them to an archive folder next to the backups.</p></div>`:"";
+  <p class="mu small" style="margin:8px 0 0">Backup: everything, to restore on this or another PC (it contains your private ID: treat it like a password and never share it). For my server: only the anonymous numbers, ready to upload later. Old choices are never deleted: starting fresh moves them to an archive folder next to the backups.</p></div>`:"";
  host.innerHTML=saved+`<div class="card"><h3>Learning from your choices</h3>
   <p class="mu small">Clipsurge notices which clips you keep, trim, edit, upload, delete or rate with the thumbs, and learns what you like. It re-ranks future moments to match. This runs on your PC.</p>
   <div class="mem"><div class="t"><span>Choices recorded</span><span class="mono">${st.labeled} <span class="mu">(${st.liked} liked, ${st.disliked} disliked)</span></span></div>
@@ -39,19 +39,21 @@ async function renderLearning(){
    <b class="small">Never shared:</b> video, audio, what was said, titles, links, file names, project names, or your goal text.<br>
    <b class="small">Control:</b> you can preview the exact data first, and delete everything you shared at any time.</div>
   <div class="two" style="margin-top:12px"><label>Community server address<input type="text" id="lnUrl" value="${esc(cfg.url||"")}" placeholder="https://your-community-server.example"></label>
-   <label>Server public key <span class="mu">(verifies the model is genuine)</span><input type="text" id="lnPk" value="${esc(cfg.pubkey||"")}" placeholder="optional, given by the server owner"></label></div>
+   <label>Server public key <span class="mu">(verifies the model is genuine)</span><input type="text" id="lnPk" value="${esc(cfg.pubkey||"")}" placeholder="given by the server owner, needed to use its model"></label></div>
+  <label class="chk" style="margin-top:10px"><input type="checkbox" id="lnUnsigned" ${cfg.allow_unsigned?"checked":""}><span>Use a model that cannot be checked <small class="mu">only for a server you run yourself; without a key anyone who controls the address could change your clip ranking</small></span></label>
   <label class="chk" style="margin-top:12px"><input type="checkbox" id="lnShare" ${cfg.share?"checked":""}><span>Share my anonymous clip scores automatically after each video <small class="mu">needs an address above</small></span></label>
   <div class="row" style="justify-content:flex-start;gap:8px;flex-wrap:wrap;margin-top:12px">
    <button class="g sm" id="lnSave">Save</button><button class="g sm" id="lnPrev">${withIco("search","See exactly what would be shared",13)}</button>
    <button class="g sm" id="lnSend">${withIco("upload","Share now",13)}</button><button class="g sm" id="lnPull">${withIco("download","Get the community model",13)}</button>
    <button class="g sm danger" id="lnForget">${withIco("trash","Delete my shared data",13)}</button></div>
-  <div class="mu small" id="lnMsg" style="margin-top:10px">${st.community?`Community model in use: trained on ${st.community_info.n||"?"} clips from ${st.community_info.contributors||"?"} people (${esc(st.community_info.trained||"")}).`:"No community model downloaded yet."}</div></div>`;
- const save=async()=>{const r=await post("/api/settings",{learning:{enabled:$("lnOn").checked,use_community:$("lnComm").checked,share:$("lnShare").checked,url:$("lnUrl").value.trim(),pubkey:$("lnPk").value.trim()}});return r.ok};
+  <div class="mu small" id="lnMsg" style="margin-top:10px">${st.community?`Community model in use: trained on ${st.community_info.n||"?"} clips from ${st.community_info.contributors||"?"} people (${esc(st.community_info.trained||"")}), ${st.community_info._trust=="verified"?"signature verified":"<b>NOT verified</b>"}.`:"No community model downloaded yet."}</div></div>`;
+ const save=async()=>{const r=await post("/api/settings",{learning:{enabled:$("lnOn").checked,use_community:$("lnComm").checked,share:$("lnShare").checked,url:$("lnUrl").value.trim(),pubkey:$("lnPk").value.trim(),allow_unsigned:$("lnUnsigned").checked}});return r.ok};
  const msg=t=>$("lnMsg").textContent=t;
  ["lnOn","lnComm"].forEach(i=>$(i).onchange=async()=>{await save();renderLearning()});
  $("lnSave").onclick=async()=>{if(await save())toast("Saved")};
  if($("lnFolder")){$("lnFolder").onclick=async()=>{const r=await post("/api/learning/open-folder");if(!r.ok)toast((await r.json().catch(()=>({}))).detail||"Could not open the folder","err")};
   $("lnImp").onclick=()=>$("lnImpF").click();
+  $("lnBak").onclick=e=>{if(!confirm("This backup contains your private learning ID. Treat the file like a password: do not share it or post it anywhere.\n\nTo share your data, use \"Export for my server\" instead. It holds only anonymous numbers.\n\nSave the backup?"))e.preventDefault()};
   $("lnImpF").onchange=async e=>{const f=e.target.files[0];if(!f)return;let b;try{b=JSON.parse(await f.text())}catch(x){toast("That file is not a Clipsurge backup","err");return}
    const r=await post("/api/learning/import",b);const j=await r.json().catch(()=>({}));
    if(r.ok){toast(`Restored ${j.events_added} choices and ${j.results_added} results`);renderLearning()}else toast(j.detail||"Could not restore","err")}}
@@ -64,7 +66,7 @@ async function renderLearning(){
  const run=async(btn,url,okmsg)=>{btn.disabled=true;await save();const r=await post(url);const j=await r.json().catch(()=>({}));btn.disabled=false;
   if(!r.ok){msg(j.detail||"Failed");toast(j.detail||"Failed","err");return}msg(okmsg(j));toast(okmsg(j));renderLearning()};
  $("lnSend").onclick=()=>run($("lnSend"),"/api/learning/contribute",j=>j.sent?`Shared ${j.sent} clip scores. Thank you.`:"Nothing new to share.");
- $("lnPull").onclick=()=>run($("lnPull"),"/api/learning/pull",j=>j.updated?`Community model updated (${j.n} clips, ${j.contributors} people, ${j.trust}).`:(j.reason||"No update"));
+ $("lnPull").onclick=()=>run($("lnPull"),"/api/learning/pull",j=>j.updated?`Community model updated (${j.n} clips, ${j.contributors} people, ${j.trust=="verified"?"signature verified":"NOT verified"}).`:(j.reason||"No update"));
  $("lnForget").onclick=async()=>{if(await confirmBox("Delete my shared data","Ask the community server to delete everything this PC shared?","Delete"))run($("lnForget"),"/api/learning/forget",j=>`Deleted ${j.deleted} shared clip scores.`)}}
 
 async function voteClip(jid,cid,v){

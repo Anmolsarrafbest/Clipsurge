@@ -1053,7 +1053,8 @@ def comp_view():
 def comp_refresh(find: bool = False, topics: str = ""):
     from . import competitors
     if not competitors.refresh(find, topics): raise HTTPException(409, "Already working on it")
-    return competitors.view()
+    used, left = competitors.split_topics(topics)
+    return {**competitors.view(), "topics_used": used, "topics_left": left, "max_topics": competitors.MAX_TOPICS}
 
 class CompIn(BaseModel):
     q: str

@@ -296,6 +296,26 @@ On a video page, **Long video tools** has:
 - **Chapters:** a chapter list for the full video's description, made from the talking points (the AI model reads the video the first time, then it is saved). YouTube needs at least 3 chapters, each 10 seconds or longer, starting at 0:00; Clipsurge follows those rules. **Copy** puts them on the clipboard.
 - **Best-of video:** your kept clips cut from the original wide video and joined with short fades, in video order or best first, up to the length you pick. Overlapping clips become one part so nothing repeats. It comes with its own chapter list.
 
+## 23. Where your data and secrets live
+
+Everything stays on your computer, in plain files inside the Clipsurge folder. Clipsurge does not encrypt them, so anyone who can open these files can read them.
+
+| What | File | Contains |
+|---|---|---|
+| Settings | `data/settings.json` | AI provider API keys, the streaming software password, the Pexels key, the web search key |
+| YouTube sign in | `secrets/client_secret.json`, `secrets/youtube_token.json` | your Google app key and the sign in that lets Clipsurge upload to your channel |
+| TikTok sign in | `secrets/tiktok_client.json`, `secrets/tiktok_token.json` | the same for TikTok |
+| Learning | `data/learning/` | your liked and disliked clips as numbers, and `token.txt`, your private learning ID |
+| Learning backups | `data/learning/backups/` and any file you export with **Export a backup** | everything above in `learning`, **including the private ID** |
+
+The Settings page shows keys as `********`, but the files hold the real values.
+
+Keep it safe:
+- Do not share the `secrets` folder, `data/settings.json` or a learning **backup** file. Treat them like passwords. **Export for my server** is the safe one to share: it holds only anonymous numbers.
+- When you send a folder or a screenshot to someone for help, leave those files out.
+- Turn on disk encryption (BitLocker on Windows, FileVault on a Mac) so the files are protected if the computer is lost.
+- If a key may have leaked, change it at the provider, and disconnect YouTube or TikTok in Settings and connect again.
+
 ## Tips
 
 - Gaming videos: keep **Read on-screen text** on. It makes KILL, VICTORY and ACE moments score higher. It is slow on long videos if a model also uses your graphics card.

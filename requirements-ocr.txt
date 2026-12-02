@@ -1,2 +1,6 @@
-# installed with --no-deps: its own dependency on opencv-python would replace the headless build
+# On-screen text reader. Installed with --no-deps on purpose: it lists opencv-python as a dependency, but it only needs
+# the cv2 module, which opencv-python-headless (requirements.txt) already provides. Installing both OpenCV packages
+# makes them overwrite each other. Because of this, `pip check` reports exactly one known line:
+#   rapidocr-onnxruntime ... requires opencv-python, which is not installed.
+# That line is expected and harmless. tests/pip_check.py fails on anything else.
 rapidocr-onnxruntime

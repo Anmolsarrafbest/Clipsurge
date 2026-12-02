@@ -156,7 +156,7 @@ start.bat
 | YouTube key and sign in | `Clipsurge\secrets` (never uploaded anywhere) |
 | Downloaded speech and language models | `Clipsurge\data\models` |
 
-Back up `data` and `secrets` if you want to keep your work.
+Back up `data` and `secrets` if you want to keep your work. Both hold keys and sign ins in plain files, so keep the copy private. See [Where your data and secrets live](USAGE.md#23-where-your-data-and-secrets-live).
 
 ## Troubleshooting
 

@@ -34,6 +34,8 @@ jobs:
           python -m pip install pytest -q
       - name: tests
         run: python -m pytest tests -q -p no:cacheprovider
+      - name: dependencies are consistent (pip check)
+        run: python tests/pip_check.py
       - name: render check
         run: python tests/smoke_render.py
       - name: server starts

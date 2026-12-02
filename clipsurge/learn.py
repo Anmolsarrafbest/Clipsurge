@@ -22,7 +22,7 @@ _lock = threading.Lock()
 _cache = {}
 
 def cfg():
-    return {"enabled": True, "use_community": True, "share": False, "url": "", "pubkey": "", **settings.get().get("learning", {})}
+    return {"enabled": True, "use_community": True, "share": False, "url": "", "pubkey": "", "allow_unsigned": False, **settings.get().get("learning", {})}
 
 # ------------------------------------------------------------------ events
 STRENGTH = {"up": 3.0, "down": -3.0, "delete": -2.0, "keep_off": -1.5, "keep_on": 0.5, "upload": 2.0, "schedule": 2.0, "edit": 1.0}
@@ -191,7 +191,9 @@ def cv_auc(X, y, w, w0, b0, lam, k=5):
 def community():
     try:
         m = json.loads(COMM.read_text("utf-8"))
-        return m if m.get("features") == FEATURES else None
+        if m.get("features") != FEATURES: return None
+        if m.get("_trust") != "verified" and not cfg().get("allow_unsigned"): return None     # unverified models are never used unless you allowed it
+        return m
     except Exception:
         return None
 
@@ -276,7 +278,7 @@ def status(project=None):
         from . import insights; insights.refresh()
     except Exception: pass
     out = {"enabled": cfg()["enabled"], "labeled": len(d["y"]), "liked": int(d["y"].sum()), "disliked": int(len(d["y"]) - d["y"].sum()),
-           "needed": 25, "active": bool(m), "community": bool(community()), "community_info": community() and {k: community().get(k) for k in ("n", "contributors", "trained", "version")}}
+           "needed": 25, "active": bool(m), "community": bool(community()), "community_info": community() and {k: community().get(k) for k in ("n", "contributors", "trained", "version", "_trust")}}
     if m:
         out.update(source=m["source"], scope=m["scope"], alpha=round(m["alpha"], 2), auc=None if m["auc"] is None else round(m["auc"], 2),
                    weights=[{"feature": f, "label": PRETTY[f], "w": round(float(x), 2)} for f, x in zip(FEATURES, m["w"])])
@@ -438,11 +440,13 @@ def maybe_contribute():
         except Exception: pass
 
 def _verify(m):
+    """'verified' when the server's signature matches the public key you entered, 'unsigned' when there is no key, 'bad' when it does not match."""
     pk = cfg()["pubkey"].strip()
     if not pk: return "unsigned"
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
-    body = json.dumps({k: v for k, v in m.items() if k != "sig"}, sort_keys=True, separators=(",", ":")).encode()
-    Ed25519PublicKey.from_public_bytes(base64.b64decode(pk)).verify(base64.b64decode(m.get("sig", "")), body)   # raises if wrong
+    body = json.dumps({k: v for k, v in m.items() if k not in ("sig", "_trust")}, sort_keys=True, separators=(",", ":")).encode()
+    try: Ed25519PublicKey.from_public_bytes(base64.b64decode(pk)).verify(base64.b64decode(m.get("sig", "")), body)
+    except Exception: return "bad"
     return "verified"
 
 def pull():
@@ -451,6 +455,11 @@ def pull():
     if m.get("status") == "not_ready": return {"updated": False, "reason": m.get("reason", "The community model is not ready yet")}
     if m.get("features") != FEATURES: return {"updated": False, "reason": "The community model uses a different signal set. Update Clipsurge."}
     trust = _verify(m)
+    if trust == "bad":
+        return {"updated": False, "trust": trust, "reason": "The model's signature does not match the server public key. It was not saved or used."}
+    if trust == "unsigned" and not cfg().get("allow_unsigned"):
+        return {"updated": False, "trust": trust, "reason": "No server public key is set, so the model cannot be checked. It was not saved or used. Enter the key from the server owner, or tick \"Use a model that cannot be checked\"."}
+    m["_trust"] = trust
     COMM.write_text(json.dumps(m), "utf-8"); _cache.clear()
     return {"updated": True, "trust": trust, "n": m.get("n"), "contributors": m.get("contributors")}
 

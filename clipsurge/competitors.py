@@ -90,6 +90,13 @@ def topics_for(own_videos, extra=()):
     top = [w for w, _ in c.most_common(8)]
     return [" ".join(top[i:i + 2]) for i in range(0, min(len(top), 6), 2)] or top[:1]
 
+MAX_TOPICS = 4      # each topic is 2 YouTube searches = 200 of the 10,000 daily quota units
+
+def split_topics(topics):
+    """(topics that will be searched, topics left out because of the limit)"""
+    allq = list(dict.fromkeys(t.strip() for t in re.split(r"[,;\n]", topics or "") if t.strip()))
+    return allq[:MAX_TOPICS], allq[MAX_TOPICS:]
+
 def discover(yt, own, queries, per=50):
     since = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 120 * 86400)); hit = collections.Counter(); first = {}
     for q in queries:
@@ -199,7 +206,7 @@ def refresh(find=False, topics=""):
                 from . import projects
                 for p in projects.all_projects(): extra += list((p.get("brief") or {}).get("ideas", []) or [])
             except Exception: pass
-            qs = [t.strip() for t in re.split(r"[,;\n]", topics or "") if t.strip()][:4] or topics_for(mine, extra[:6]); d["queries"] = qs
+            qs, left = split_topics(topics); qs = qs or topics_for(mine, extra[:6]); d["queries"] = qs; d["topics_left"] = left
             rows = discover(yt, own, qs); d["suggested"] = {r["id"]: r for r in rows if r["id"] not in d["tracked"]}
         for _round in range(4):                                 # channels you added while this was running get studied too
             _study(yt, d, list(d["tracked"]))
@@ -259,7 +266,7 @@ def view():
     for c, x in d.get("channels", {}).items():
         if c in chans: chans[c]["read_videos"] = len(x.get("videos", [])); chans[c]["read"] = x.get("read")
     return {"connected": youtube.state().get("connected", False), "can_read": youtube.can_read(), "state": dict(STATE), "tracked": list(chans.values()),
-            "suggested": list(d["suggested"].values()), "queries": d.get("queries", []), "learned": L, "use_in_clipping": d.get("use_in_clipping", False),
+            "suggested": list(d["suggested"].values()), "queries": d.get("queries", []), "topics_left": d.get("topics_left", []), "max_topics": MAX_TOPICS, "learned": L, "use_in_clipping": d.get("use_in_clipping", False),
             "fetched": d.get("fetched"), "text": d.get("text"), "openings": d.get("openings", []), "use_text_model": d.get("use_text_model", True), "own": {k: v for k, v in (d.get("own") or {}).items() if k not in ("videos", "uploads")} or None}
 
 def text_model_on():
