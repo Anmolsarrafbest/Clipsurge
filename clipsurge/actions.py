@@ -11,7 +11,8 @@ def mmss(s):
 LAYOUTS = {"stack": ["webcam", "stack", "face cam", "facecam", "webcam on top"], "game": ["gameplay only", "game only", "gameplay", "center", "centre"],
            "fit": ["whole screen", "full screen", "fit", "blur", "blurred", "letterbox"], "follow": ["follow face", "follow", "face"],
            "speaker": ["speaker", "cut to speaker", "whoever is speaking", "active speaker"], "auto": ["auto", "automatic", "default"]}
-STYLES = {"pop": ["pop", "word highlight", "highlight"], "clean": ["clean", "plain", "simple"], "fire": ["fire", "flame", "hot"], "off": ["off", "none", "no captions", "hide", "remove", "disable", "without"]}
+STYLES = {"pop": ["pop", "word highlight"], "bold": ["bold", "bouncy", "big bold"], "neon": ["neon", "glow", "glowing"],
+          "box": ["box", "boxed", "on a box", "background box"], "clean": ["clean", "plain", "simple"], "fire": ["fire", "flame", "hot"], "off": ["off", "none", "no captions", "hide", "remove", "disable", "without"]}
 POS = {"top": ["top", "upper"], "middle": ["middle", "center", "centre", "mid"], "bottom": ["bottom", "lower", "low"]}
 
 def _num_words(s):
@@ -244,11 +245,114 @@ def do_flag(j, s, ids, key, on, label):
 
 def do_rerender(j, ids): _rerender(j["id"], ids); [_save(j["id"], i, lambda c: c.__setitem__("status", "queued")) for i in ids]; return "Re-rendering " + ", ".join(f"#{i}" for i in ids) + "."
 
+SHAPE_WORDS = {"9:16": r"\b(vertical|portrait 9|9:16|9x16|tall|shorts?|tiktok|reels?)\b", "4:5": r"\b(4:5|4x5|portrait)\b",
+               "1:1": r"\b(square|1:1|1x1)\b", "16:9": r"\b(wide|widescreen|landscape|horizontal|16:9|16x9)\b"}
+OFFW = r"\b(off|no|remove|without|disable|stop|turn off|get rid of|take (?:off|out|away)|drop|delete)\b"
+
+def _look_set(j, ids, fn, msg, render=True):
+    todo = []; out = []
+    for cid in ids:
+        def f(cc, cid=cid):
+            e = cc.setdefault("edit", {}); fn(e)
+        _save(j["id"], cid, f, render=render); todo.append(cid); out.append(f"Clip **#{cid}**: {msg}.")
+    _rerender(j["id"], todo)
+    return "\n".join(out) + "\n\nRe-rendering now."
+
+def do_shape(j, s, ids):
+    low = s.lower()
+    if _re.search(r"\btoo (wide|narrow|tall|small|big|cropped|zoomed)\b|\blooks? (wide|narrow|weird|off|wrong|cropped)\b", low) and not _re.search(r"\b(make|set|change|turn|switch|convert)\b", low):
+        cid = ids[0] if ids else "N"
+        return (f"I changed nothing. Tell me the shape you want, for example **make clip {cid} vertical** (9:16), **portrait** (4:5), **square** (1:1) or **wide** (16:9). "
+                f"If the picture is cut badly, try another crop: **set the crop of clip {cid} to whole screen**.")
+    shape = next((k for k in ("1:1", "16:9", "9:16", "4:5") if _re.search(SHAPE_WORDS[k], low)), None)
+    if shape == "4:5" and _re.search(SHAPE_WORDS["9:16"], low) and "4:5" not in low: shape = "9:16"
+    if not shape: return "Which shape? Say **vertical** (9:16), **portrait** (4:5), **square** (1:1) or **wide** (16:9)."
+    names = {"9:16": "vertical 9:16", "4:5": "portrait 4:5", "1:1": "square 1:1", "16:9": "wide 16:9"}
+    return _look_set(j, ids, lambda e: e.setdefault("look", {}).__setitem__("shape", shape), f"shape set to **{names[shape]}**")
+
+def do_jump(j, s, ids):
+    low = s.lower()
+    if _re.search(r"\b(keep|put back|restore|leave)\b.{0,20}\b(pauses|silences?|filler)|\b(no|turn off|stop|disable)\b.{0,8}\bjump ?cuts?\b|\bjump ?cuts?\b.{0,8}\boff\b", low):
+        return _look_set(j, ids, lambda e: e.setdefault("look", {}).__setitem__("jumpcut", False), "pauses kept (jump cuts off)")
+    fill = bool(_re.search(r"\b(filler|ums?|uhs?|erm)\b", low)) or not _re.search(r"\bonly\b.{0,12}\bpauses\b", low)
+    def f(e): lk = e.setdefault("look", {}); lk["jumpcut"] = True; lk["jc_fillers"] = fill
+    return _look_set(j, ids, f, "pauses cut out" + (" and filler words (um, uh) removed" if fill else ""))
+
+def do_hook(j, s, ids):
+    low = s.lower()
+    if _re.search(OFFW + r".{0,15}\bhook\b|\bhook\b.{0,10}\b(off|away)\b", low):
+        return _look_set(j, ids, lambda e: e.setdefault("look", {}).__setitem__("hook", "off"), "hook removed")
+    m = _re.search(r"[\"\u201c]([^\"\u201d]{2,70})[\"\u201d]", s) or _re.search(r"\bhook\b\s*(?:saying|that says|reading|:|=)\s*(.{2,70})$", s, _re.I)
+    if m:
+        txt = m.group(1).strip().rstrip(".")
+        def f(e): lk = e.setdefault("look", {}); lk["hook"] = "text"; lk["hook_text"] = txt
+        return _look_set(j, ids, f, f"hook set to \"{txt}\"")
+    return _look_set(j, ids, lambda e: e.setdefault("look", {}).__setitem__("hook", "auto"), "a hook headline will be written from the clip (needs the AI model)")
+
+def do_translate(j, s, ids):
+    from .fx import LANGS
+    low = s.lower()
+    if _re.search(r"\b(original|spoken|same) language\b|\bno translation\b|\b(stop|turn off|remove)\b.{0,10}\btranslat", low):
+        return _look_set(j, ids, lambda e: e.setdefault("captions", {}).__setitem__("cap_lang", ""), "captions back in the spoken language")
+    code = next((k for k, v in LANGS.items() if _re.search(r"\b" + v.lower() + r"\b", low)), None)
+    if not code: return "Which language? For example **translate the captions of clip 3 to English** (or Arabic, Spanish, French, German, Hindi...)."
+    return _look_set(j, ids, lambda e: e.setdefault("captions", {}).__setitem__("cap_lang", code), f"captions will be in **{LANGS[code]}** (translated by the AI model)")
+
+def do_capflag(j, s, ids, key, label):
+    on = not _re.search(OFFW, s.lower())
+    return _look_set(j, ids, lambda e: e.setdefault("captions", {}).__setitem__(key, on), f"{label} {'on' if on else 'off'}")
+
+def do_broll(j, s, ids):
+    from . import settings as _st
+    on = not _re.search(OFFW, s.lower())
+    lk = _st.get().get("look") or {}
+    note = "" if (lk.get("broll_dir") or lk.get("pexels_key")) or not on else ". No B-roll source is set yet: add a folder or a Pexels key in [[settings:clip/style|Clip style settings]]"
+    return _look_set(j, ids, lambda e: e.setdefault("look", {}).__setitem__("broll", on), f"B-roll {'on' if on else 'off'}{note}")
+
+def do_cover(j, s, ids):
+    from . import cover
+    m = _re.search(r"[\"\u201c]([^\"\u201d]{2,90})[\"\u201d]", s)
+    out = []
+    for cid in ids[:3]:
+        try:
+            f, t = cover.make(j["id"], cid, None, m.group(1) if m else None)
+            out.append(f"Clip **#{cid}**: cover saved (frame at {mmss(t)}).\n[[img:/files/{j['id']}/{f}|Cover of clip {cid}]]")
+        except Exception as e: out.append(f"Clip **#{cid}**: could not make a cover ({str(e)[:80]}).")
+    return "\n".join(out) + "\n\nChange the frame or the text in the clip editor, on the **Cover** tab."
+
+def video_level(j, s):
+    """Requests about the whole video: chapters and a best-of video."""
+    low = s.lower()
+    if _re.search(r"\bchapters?\b|\btimestamps? for (?:the )?(?:description|youtube)\b", low) and not _re.search(r"\bclip \d", low):
+        from . import longform
+        c = longform.chapters(j["id"])
+        if c.get("state") == "error": return f"I could not make chapters: {c.get('error')}"
+        if c.get("state") != "done": return f"I am reading the video for its talking points ({int((c.get('pct') or 0) * 100)}%). Ask me again in a minute."
+        if not c.get("text"): return c.get("message") or "This video has fewer than 3 clear parts, so YouTube would not show chapters."
+        return "Chapters for the description (YouTube needs at least 3, starting at 0:00):\n```\n" + c["text"] + "\n```"
+    if _re.search(r"\bbest[- ]?of\b|\bcompilation\b|\b(join|merge|combine|stitch)\b.{0,20}\b(clips|them|all)\b", low):
+        from . import longform
+        try: st = longform.bestof(j["id"], "score" if _re.search(r"\bbest first|by score\b", low) else "time")
+        except ValueError as e: return str(e)
+        return "Making a best-of video from the clips you keep, in the original wide frame. It shows up under **Long video tools** on this page when it is ready."
+    return None
+
+def _extras_line(e):
+    from .fx import look, LANGS
+    lk = look(e); bits = [f"shape {lk['shape']}"]
+    if lk["jumpcut"]: bits.append("pauses cut")
+    if lk["hook"] != "off": bits.append("hook " + (f"\"{lk['hook_text']}\"" if lk["hook"] == "text" else "by the AI"))
+    if lk["cap_lang"]: bits.append(f"captions in {LANGS.get(lk['cap_lang'], lk['cap_lang'])}")
+    for k, lab in (("emoji", "emoji"), ("emph", "key words"), ("broll", "B-roll")):
+        if lk[k]: bits.append(lab)
+    return ", " + ", ".join(bits)
+
 def do_info(j, ids):
     out = []
     for cid in ids:
         c = _ctx_clip(j, cid); e = c.get("edit") or {}
-        out.append(f"Clip **#{cid}** \"{(c.get('title') or '')[:70]}\": {mmss(c['start'])} to {mmss(c['end'])} ({int(c['end'] - c['start'])} s), score {c.get('score')}, status {c.get('status')}, tags {' '.join(c.get('tags') or []) or 'none'}, crop {e.get('layout') or c.get('layout_used') or 'auto'}, captions {(e.get('captions') or {}).get('style') or 'project default'}" + (f", uploaded {c['youtube']}" if c.get("youtube") else ""))
+        out.append(f"Clip **#{cid}** \"{(c.get('title') or '')[:70]}\": {mmss(c['start'])} to {mmss(c['end'])} ({int(c['end'] - c['start'])} s), score {c.get('score')}, status {c.get('status')}, tags {' '.join(c.get('tags') or []) or 'none'}, crop {e.get('layout') or c.get('layout_used') or 'auto'}, captions {(e.get('captions') or {}).get('style') or 'project default'}"
+                   + _extras_line(e) + (f", uploaded {c['youtube']}" if c.get("youtube") else ""))
     return "\n".join(out)
 
 HELP = ("Just tell me in plain words. I can do these, on this video:\n\n"
@@ -256,8 +360,11 @@ HELP = ("Just tell me in plain words. I can do these, on this video:\n\n"
         "- **Tags:** *for clip 5 add tags that can help it go viral*, *add tags #gaming #funny to clip 5*, *what are the tags of clip 5*, *remove all tags from clip 5*.\n"
         "- **Titles:** *rename clip 5 to My title*, *give clip 5 a better title*.\n"
         "- **Length:** *make clip 5 shorter by 5 seconds*, *make clip 5 longer by 10 seconds*, *trim clip 5 to 0:30-0:50*, *clip 5 starts at 0:12*.\n"
-        "- **Captions:** *captions of clip 5 to fire*, *captions at the top*, *bigger captions*, *captions off*.\n"
+        "- **Captions:** *captions of clip 5 to bold* (pop, bold, neon, box, clean, fire), *captions at the top*, *bigger captions*, *captions off*.\n"
         "- **Crop:** *set the crop of clip 5 to whole screen* (stack, game, fit, follow, speaker, auto).\n"
+        "- **Shape and extras:** *make clip 5 square* (vertical, portrait, square, wide), *cut the pauses out of clip 5*, *add a hook to clip 5* or *hook \"He did not see it coming\"*, "
+        "*translate the captions of clip 5 to English*, *add emoji to clip 5*, *make the key words stand out in clip 5*, *add b-roll to clip 5*, *make a cover for clip 5*.\n"
+        "- **Whole video:** *give me chapters for this video*, *make a best-of video*.\n"
         "- **Several at once:** *clip 12:30 to 13:00, rename it to Funny moment and add tags #gta to it*. **Undo:** *undo* takes back my last change, even a deleted or added clip.\n"
         "- **Whole project:** open the project chat and say *add tags #gaming to every clip in this project* or *captions fire for all clips*.\n"
         "- **Memory:** *remember that I like short punchy titles*, *what do you remember about me*, *forget my preferences*. I also learn your usual crop, captions and clip length.\n"
@@ -265,35 +372,78 @@ HELP = ("Just tell me in plain words. I can do these, on this video:\n\n"
         "- **Housekeeping:** *rename the project to ...*, *create a project called ...*, *move this video to project ...*, *change the title of the video to ...*, *open clip 3*, *upload clip 3 to youtube* (opens the upload step), *schedule clip 3 for tomorrow at 6pm*.\n"
         "- **Other:** *turn on narration for clip 5*, *hide the bad language in clip 5*, *re-render clip 5*, *what is clip 5*, *delete clip 5*.\n\n"
         "Say *it* or *that clip* for the clip I just worked on, or *all clips* for every clip. For ideas, tags and score advice just ask me normally.")
+LAST_IDS = []
 HOW = _re.compile(r"\b(how (do|can|to|would|does)|why|explain|tell me how)\b", _re.I)
 
 def handle(j, text, last_id):
     """Returns a reply when the text is a request about existing clips, else None."""
     s = (text or "").strip(); low = s.lower()
+    if HOW.search(s):                              # "how do I make a clip square?": the one line that answers it
+        for rx, how in ((r"\b(square|vertical|wide|portrait|landscape|shape|aspect)\b", "make clip 3 square (or vertical, portrait, wide)"),
+                        (r"\bb-?roll\b", "add b-roll to clip 3"), (r"\bemojis?\b", "add emoji to clip 3"), (r"\bhook\b", "add a hook to clip 3, or hook \"Your words\" for clip 3"),
+                        (r"\btranslat", "translate the captions of clip 3 to English"), (r"\b(pauses|silences?|filler|jump ?cuts?)\b", "cut the pauses out of clip 3"),
+                        (r"\b(thumbnails?|cover)\b", "make a cover for clip 3"), (r"\bchapters?\b", "give me chapters for this video"),
+                        (r"\bbest[- ]?of|compilation\b", "make a best-of video"), (r"\bkey ?words?\b", "make the key words stand out in clip 3")):
+            if _re.search(rx, low):
+                return f"Just tell me: **{how}**. Use your clip's number, or say **all clips**. You can also do it in the clip editor, on the **Shape and extras** or **Captions** tab."
     if _re.search(r"\b(what can you do|what do you do|your (commands|abilities|skills)|^help\b|how do i (use|talk to) you|what.{0,20}(ask|tell) you)\b", low) or \
        (HOW.search(s) and _re.search(r"\b(tags?|rename|caption|crop|trim|shorter|longer|delete|title|narrat|layout|clip)\b", low) and not _re.search(r"\bhow (do|can|would|does) (i|we) (get|make) (more|my|good)", low)):
         return HELP
     if not s or HOW.search(s) and not _re.search(r"\bfor clip\b", low): return None
+    sq = _re.search(r"\bwhat(?:'s| is)?\s+(?:the\s+)?(shape|aspect(?: ratio)?|size|format)\b.{0,20}\bclip\s*#?(\d{1,3})", low)
+    if sq:
+        c = _ctx_clip(j, int(sq.group(2)))
+        if not c: return f"There is no clip #{sq.group(2)} here."
+        from .fx import look
+        names = {"9:16": "vertical 9:16", "4:5": "portrait 4:5", "1:1": "square 1:1", "16:9": "wide 16:9"}
+        lk = look(c.get("edit")); done = (c.get("fx") or {}).get("shape")
+        return (f"Clip **#{c['id']}** is set to **{names[lk['shape']]}**" + (f" (the current file is {names.get(done, done)}; it changes when the clip is re-rendered)" if done and done != lk["shape"] else "")
+                + f". Extras:{_extras_line(c.get('edit')).split(',', 2)[-1] if len(_extras_line(c.get('edit')).split(',')) > 2 else ' none'}.")
+    capq = _re.match(r"\W*(can|could|do|does|will|is it possible)\b.{0,30}\b(you|it|clipsurge)\b", low)
+    if capq and not _re.search(r"\bclip\s*#?\d", low):
+        for rx, how in ((r"\bb-?roll\b", "add b-roll to clip 3"), (r"\bemojis?\b", "add emoji to clip 3"), (r"\bhook\b", "add a hook to clip 3"),
+                        (r"\btranslat", "translate the captions of clip 3 to English"), (r"\b(pauses|silences?|filler|jump ?cuts?)\b", "cut the pauses out of clip 3"),
+                        (r"\b(square|vertical|wide|portrait|shape|aspect)\b", "make clip 3 square"), (r"\b(thumbnails?|cover)\b", "make a cover for clip 3"),
+                        (r"\bchapters?\b", "give me chapters for this video"), (r"\bbest[- ]?of|compilation\b", "make a best-of video")):
+            if _re.search(rx, low): return f"Yes. Say **{how}** (use your clip's number), or **all clips** for every clip."
+    if not _re.search(r"\?\s*$", s):
+        vl = video_level(j, s)
+        if vl: return vl
     pron = _re.search(r"\b(it|that|this|them)\b|\bthe (last|new|latest) (clip|one)\b", low)
     verbs = {"tags": r"\b(tags?|hashtags?)\b", "length": r"\b(longer|shorter|extend|lengthen|shorten|trim|cut (?:it|the)|start(?:s|ing)? at|end(?:s|ing)? at|make it (?:\d+|longer|shorter)|too (?:long|short)|to \d+(?:\.\d+)? ?(?:seconds?|secs?)|(?:start|begin|end)\w* [^.]{0,20}\b(?:earlier|later|sooner))\b",
-             "captions": r"\b(captions?|subtitles?)\b", "crop": r"\b(crop|layout|framing|webcam on top|gameplay only|whole screen|follow (?:the )?face|cut to speaker)\b",
+             "captions": r"\b(captions?|subtitles?)\b|\b(put|move|place)\b.{0,15}\b(at|to|in)\s+the\s+(top|middle|bottom)\b", "crop": r"\b(crop|layout|framing|webcam on top|gameplay only|whole screen|follow (?:the )?face|cut to speaker)\b",
              "title": r"\b(better|new|improve|improved|viral|catchier|different)\b.*\b(title|name)\b|\b(title|name)\b.*\b(better|improve|catchier|viral)\b",
              "narr": r"\b(narrat\w*|voice ?over|read(?:s)? the title)\b", "cens": r"\b(bad language|curse|swear|profanity|censor)\b", "render": r"\b(re-?render|render again|redo|regenerate|re-?make)\b",
-             "info": r"\b(info|details|status|show me clip|tell me about clip|what is clip|how long is)\b"}
+             "info": r"\b(info|details|status|show me clip|tell me about clip|what is clip|how long is)\b",
+             "trans": r"\btranslat\w*\b|\b(captions?|subtitles?)\b.{0,12}\b(in|into|to)\s+(english|arabic|spanish|french|german|portuguese|italian|turkish|russian|hindi|japanese|korean|chinese|indonesian|dutch|polish|urdu|persian|hebrew)\b|\b(original|spoken) language\b",
+             "emoji": r"\bemojis?\b", "emph": r"\bkey ?words?\b|\b(emphasi[sz]e|stand out)\b",
+             "jump": r"\b(silences?|silent parts?|pauses|dead air|filler words?|ums?|jump ?cuts?)\b", "hook": r"\bhook\b|\bheadline\b",
+             "broll": r"\bb-?roll\b|\bstock (?:video|footage)\b", "cover": r"\b(thumbnails?|cover(?: image| picture| photo)?|poster)\b",
+             "shape": r"\b(square|vertical|portrait|landscape|wide|widescreen|horizontal|9:16|16:9|1:1|4:5|aspect ratio|shape)\b"}
     hit = [k for k, rx in verbs.items() if _re.search(rx, low)]
     if "title" in hit and (s.rstrip().endswith("?") or _re.search(r"\b(which|ideas?|suggest\w*|options?|brainstorm\w*|recommend\w*|or)\b", low)):
         hit.remove("title")
     if not hit: return None
     ids, err = targets(j, s)
     if err: return err
+    global LAST_IDS
     if "tags" in hit and not ids and not _re.search(r"\b(add|set|put|give|generate|apply|remove|clear|tag)\b.*\b(clip|it|that)\b|\b(clip)\b", low): return None   # a question about trends, not an edit
     if not ids:
         if pron and last_id and _ctx_clip(j, last_id): ids = [last_id]
         elif len(j["clips"]) == 1: ids = [j["clips"][0]["id"]]
         else:
             return "Which clip? Tell me its number, for example **for clip 19 add tags**. The clips here are: " + ", ".join(f"#{c['id']}" for c in j["clips"]) + "."
+    LAST_IDS = list(ids)
     # priority: the thing the sentence is mainly asking for
-    k = hit[0] if len(hit) == 1 else next((x for x in ("tags", "title", "captions", "crop", "length", "narr", "cens", "render", "info") if x in hit), hit[0])
+    k = hit[0] if len(hit) == 1 else next((x for x in ("tags", "title", "trans", "emoji", "emph", "jump", "hook", "broll", "cover", "shape", "captions", "crop", "length", "narr", "cens", "render", "info") if x in hit), hit[0])
+    if k == "trans": return do_translate(j, s, ids)
+    if k == "emoji": return do_capflag(j, s, ids, "emoji", "emoji")
+    if k == "emph": return do_capflag(j, s, ids, "emph", "key words standing out")
+    if k == "jump": return do_jump(j, s, ids)
+    if k == "hook": return do_hook(j, s, ids)
+    if k == "broll": return do_broll(j, s, ids)
+    if k == "cover": return do_cover(j, s, ids)
+    if k == "shape": return do_shape(j, s, ids)
     if k == "tags": return do_tags(j, s, ids)
     if k == "title": return do_title(j, s, ids)
     if k == "captions": return do_captions(j, s, ids)

@@ -713,3 +713,31 @@ def test_chapters_follow_youtube_rules_and_bestof_merges_overlaps():
     plan = longform.bestof_plan(job, "time", 600)
     assert [(p["start"], p["end"], p["ids"]) for p in plan] == [(10.0, 60.0, [1, 2]), (100.0, 130.0, [3])]
     assert [p["ids"] for p in longform.bestof_plan(job, "score", 600)] == [[1, 2], [3]]
+
+def test_surgeai_extras_commands_and_safe_chains(monkeypatch):
+    from clipsurge import actions, agent, chatfacts
+    j = {"id": "JX", "state": "done", "info": {"duration": 700}, "clips": [{"id": 3, "start": 10.0, "end": 40.0, "title": "T", "score": 70, "edit": {}},
+                                                                          {"id": 5, "start": 60.0, "end": 90.0, "title": "U", "score": 60, "edit": {}}]}
+    saved = []
+    def fake_save(jid, cid, fn, render=False):
+        c = next(x for x in j["clips"] if x["id"] == cid); fn(c); saved.append(cid)
+    monkeypatch.setattr(actions, "_save", fake_save); monkeypatch.setattr(actions, "_rerender", lambda *a, **k: None)
+    assert "square 1:1" in actions.handle(j, "make clip 3 square", None) and j["clips"][0]["edit"]["look"]["shape"] == "1:1"
+    r = actions.handle(j, "add a hook to clip 3", None)
+    assert j["clips"][0]["edit"]["look"]["hook"] == "auto" and "clip 3\"" not in r          # not "hook set to clip 3"
+    actions.handle(j, 'add hook "Robots took over" to clip 5', None); assert j["clips"][1]["edit"]["look"]["hook_text"] == "Robots took over"
+    actions.handle(j, "translate the captions of clip 3 to Arabic", None); assert j["clips"][0]["edit"]["captions"]["cap_lang"] == "ar"
+    actions.handle(j, "cut the pauses out of clip 5", None); assert j["clips"][1]["edit"]["look"]["jumpcut"] is True
+    n = len(saved); assert "changed nothing" in actions.handle(j, "clip 3 looks too wide", None) and len(saved) == n
+    assert actions.handle(j, "can you add b-roll to clips?", None).startswith("Yes")
+    assert "make clip 3 square" in actions.handle(j, "how do I make a clip square?", None)
+    assert "square 1:1" in actions.handle(j, "what shape is clip 3?", None)
+    assert chatfacts.fix_typos("mkae clip 2 squar") == "make clip 2 square"
+    assert chatfacts.fix_typos("rename clip 2 to Squar Dance") == "rename clip 2 to Squar Dance"
+    assert agent.split_commands("make the captions bigger and put them at the top for clip 5") == ["make the captions bigger for clip 5", "put them at the top for clip 5"]
+    assert agent.split_commands("clip 12:30 to 13:00, rename it to Funny moment")[0] == "clip 12:30 to 13:00"
+    # a failed first step stops the chain
+    calls = []
+    monkeypatch.setattr(agent, "_one", lambda j_, sid, pt: calls.append(pt) or ("This video is still being processed." if len(calls) == 1 else "Done."))
+    out = agent.run_chain(j, "JX", ["clip 2:00 to 2:20", "rename it to X"])
+    assert len(calls) == 1 and "stopped before step 2" in out

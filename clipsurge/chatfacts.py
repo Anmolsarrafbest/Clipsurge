@@ -24,6 +24,15 @@ CANT = [
  (r"\btranslate\b", "I can't translate captions. Captions follow the language that is spoken. You can set the spoken language in Settings > Speech and video."),
  (r"\b(thumbnails?|cover image|poster)\b", "I can't make thumbnails. Clipsurge picks a frame automatically for each clip."),
 ]
+# features that exist now: answered by actions.py, not refused here
+CANT = [(a, b) for a, b in CANT if not _re.search(r"hook|silence|translate|thumbnails|merge", a)]
+CANT = [(a.replace("|emojis?", "").replace("|b-?roll", "").replace("|overlays?", ""), b) for a, b in CANT]
+CANT = [(a, ("I can't change sound by chat. Open the clip editor, **Sound** tab: volume, noise reduction, voice effects, bass and treble, and background music that gets quieter when someone speaks."
+             if a.startswith("\\b(music") else
+             "I can't add those effects by chat. I can add **emoji**, **B-roll**, a **hook** headline and make **key words stand out**. Speed, fades and colour are in the clip editor, **Look** tab; a watermark or logo is in Tools, Branding."
+             if a.startswith("\\b(zoom") else
+             "I can't convert clips to GIF or audio. Clips are MP4 files; I can change the **shape** (vertical, portrait, square, wide), and the clip card has the download."
+             if a.startswith("\\b(gif") else b)) for a, b in CANT]
 CANT = [(_re.compile(a, _re.I), b) for a, b in CANT]
 
 # ------------------------------------------------------------------ facts from the data
@@ -278,6 +287,9 @@ def feel_hits(j, text, n=3):
 def feel(j, sid, s, do_clip):
     from . import assist
     if not FEEL.search(s) or _re.search(r"\b(how (do|can|to)|why)\b", s, _re.I): return None
+    # "clip 12:30 to 12:50, rename it to Funny moment": the feeling word is inside a title or a tag, not a request
+    head = _re.split(r"\b(?:rename|call|title|name)\w*\b.*$|#\w+|[\"\u201c].*?[\"\u201d]", s, flags=_re.I)[0]
+    if not FEEL.search(head) or _re.match(LEAD + r"clip\s+\d{1,2}:\d{2}", s, _re.I): return None
     want_clip = _re.match(LEAD + r"(?:clip|make|cut|grab|create)\b", s, _re.I) is not None
     find = _re.search(r"\b(find|where|when|show|list|which|locate|what)\b", s, _re.I)
     if not want_clip and not find: return None
@@ -345,9 +357,22 @@ def _osa(a, b):
             if i > 1 and k > 1 and a[i - 1] == b[k - 2] and a[i - 2] == b[k - 1]: d[i][k] = min(d[i][k], d[i - 2][k - 2] + 1)
     return d[len(a)][len(b)]
 
+SHAPE_FIX = ["square", "vertical", "portrait", "landscape", "horizontal"]
+SHORT_FIX = ["make", "trim", "crop", "clip"]
+
 def fix_typos(s):
-    """Fix misspelled command words, only in the first three words (the command), never in titles."""
+    """Fix misspelled command words, only in the first three words (the command), never in titles.
+    Shape words are fixed anywhere (they never appear misspelled in a wanted title), and swapped letters in short verbs ("mkae")."""
     parts = s.split(" ")
+    free_text = bool(_re.search(r"\b(renam\w*|retitl\w*|title|call|name|hook|say\w*)\b|[\"\u201c\u201d]", s, _re.I))   # a title or quote follows: leave it alone
+    for i, p in enumerate(parts):
+        w = _re.sub(r"[^a-z]", "", p.lower())
+        if i < 3 and len(w) == 4 and w not in SHORT_FIX:
+            c = next((c for c in SHORT_FIX if sorted(c) == sorted(w) and _osa(w, c) == 1), None)
+            if c: parts[i] = _re.sub(r"[A-Za-z]+", c, p, count=1)
+        if not free_text and len(w) >= 5 and w not in SHAPE_FIX:
+            c = min(SHAPE_FIX, key=lambda c: _osa(w, c))
+            if _osa(w, c) <= 1 and abs(len(w) - len(c)) <= 1: parts[i] = _re.sub(r"[A-Za-z]+", c, p, count=1)
     for i in range(min(3, len(parts))):
         w = _re.sub(r"[^a-z]", "", parts[i].lower())
         if len(w) < 5 or w in CMD_WORDS: continue
@@ -422,7 +447,7 @@ def transcript_facts(j, s):
         times = ", ".join(mm(w["s"]) for w in hits[:8])
         return f"I found **{len(hits)}** curse word{'s' if len(hits) != 1 else ''} in the transcript, for example at {times}{'...' if len(hits) > 8 else ''}. Turn on **Hide curse words** under Settings > Clipping > Bad language to star them out of captions. [[settings:clip/censor|Open that setting]]"
     m = _re.search(r"\b(?:what(?:'s| is| does)?|summari[sz]e|describe|explain|read)\b.{0,25}?\bclip\s*#?(\d{1,3})\b", low)
-    if m and _re.search(r"\b(about|summari[sz]e|describe|say|says|in|read|explain|is)\b", low) and not _re.search(r"\b(wrong|problem|issue|score|long|length|tags?)\b", low):
+    if m and _re.search(r"\b(about|summari[sz]e|describe|say|says|in|read|explain|is)\b", low) and not _re.search(r"\b(wrong|problem|issue|score|long|length|tags?|shape|aspect|size|format)\b", low):
         c = next((x for x in _clips(j) if x["id"] == int(m.group(1))), None)
         if not c: return f"There is no clip #{m.group(1)}. The clips are: {', '.join('#' + str(x['id']) for x in _clips(j))}."
         txt = (c.get("text") or "").strip()

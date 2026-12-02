@@ -257,6 +257,10 @@ On every screen there is a **SurgeAI** button at the bottom left. On a project o
 - Click a #hashtag in an answer to copy it. **Copy** copies a whole answer. The chat is kept per project and video; **Clear** erases it.
 - A small model gives weaker answers. A bigger one reasons better about scores. Answers can be wrong, and nobody can promise a video will go viral.
 
+### SurgeAI and the new extras
+
+SurgeAI understands the clip extras in plain words: *make clip 3 square*, *cut the pauses out of clip 3*, *add a hook to clip 3* or *add hook "Your words" to clip 3*, *translate the captions of clip 3 to English*, *add emoji to clip 3*, *make the key words stand out in clip 3*, *add b-roll to clip 3*, *make a cover for clip 3* (the cover shows in the chat), and for the whole video *give me chapters for this video* and *make a best-of video*. Questions such as *what shape is clip 3?* or *can you add b-roll?* never change anything. In a request with several steps, SurgeAI stops at the first step that does not work.
+
 ## 19. Updates
 
 When a new version is on GitHub, an **Update** button appears in the top bar. Click it to see what changed, then **Update now**. Clipsurge downloads the new files, checks them, installs them and restarts, then the page reloads on its own. Your projects, videos, clips, settings and YouTube key are not touched. If a video is processing, wait for it to finish first.

@@ -431,7 +431,9 @@ def video_command(j, sid, last):
     ti = title_ideas(j, last)
     if ti: LAST.log(sid, "title ideas: " + last[:60]); return ti
     if not _re.search(r"\b(rename|retitle|delete|remove (?:the )?clip|get rid of)\b", last, _re.I):
+        actions.LAST_IDS = []
         er = actions.handle(j, last, LAST.st(sid).get("last"))
+        if er and actions.LAST_IDS: LAST.put(j["id"], last=actions.LAST_IDS[-1])
         if er:
             LAST.log(sid, "did: " + last[:60]); return er
     er = existing_command(j, last)

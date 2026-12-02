@@ -132,6 +132,10 @@ def split_commands(t):
     for n in range(1, len(parts)):                    # "rename clip 3 to X and clip 4 to Y": the second part inherits the verb
         if _re.match(r"clip\s*#?\d{1,3}\s+(?:to|as)\b", parts[n], _re.I) and _re.match(r"(?:rename|call|title|retitle)\b", parts[n - 1], _re.I):
             parts[n] = "rename " + parts[n]
+    ids = [_re.search(r"\bclips?\s*#?(\d{1,3})\b(?![:.]\d)", p, _re.I) for p in parts]
+    if len(parts) > 1 and sum(1 for m in ids if m) == 1 and not any(_re.search(r"\d{1,2}:\d{2}", p) for p in parts):
+        ref = next(m.group(0) for m in ids if m)        # "make the captions bigger and put them at the top for clip 5": every step means clip 5
+        parts = [p if ids[k] else p + " for " + ref for k, p in enumerate(parts)]
     return parts
 
 def _one(j, sid, text):
@@ -141,6 +145,9 @@ def _one(j, sid, text):
     try: return assist.video_command(j, sid, text)
     except Exception as e: return f"I could not do that ({type(e).__name__}: {str(e)[:100]})."
 
+FAILED = _re.compile(r"^(?:This video is still being processed|There is no clip|Which clip\?|I could not|I can't|I changed nothing|Which (?:shape|crop|language)\?|"
+                      r"Tell me|I did not understand|That (?:start|time) is|The video is only)", _re.I)
+
 def run_chain(j, sid, parts):
     out = []
     for n, pt in enumerate(parts, 1):
@@ -149,6 +156,9 @@ def run_chain(j, sid, parts):
             out.append(f"**Step {n}** (\"{pt[:60]}\"): I did not understand this one, so I stopped here.")
             break
         out.append(f"**Step {n}:** " + r.split("\n\n")[0] if len(parts) > 1 else r)
+        if len(parts) > 1 and n < len(parts) and FAILED.match(r.strip().lstrip("*")):    # a later step may mean "it" = what this step made
+            out.append(f"Step {n} did not work, so I stopped before step {n + 1}. Nothing else was changed.")
+            break
     return "\n\n".join(out)
 
 # ------------------------------------------------------------------ model planner (optional, always confirmed)
@@ -211,6 +221,11 @@ def plan(j, text):
         elif d == "make_clip":
             x, y = _ts(s.get("start")), _ts(s.get("end"))
             if not x or not y: return None
+            dur = float((j.get("info") or {}).get("duration") or 0)
+            def sec(v): a, b = v.split(":")[-2:]; return int(a) * 60 + int(b) + (int(v.split(":")[0]) * 3600 if v.count(":") == 2 else 0)
+            try:
+                if dur and (sec(y) > dur + 1 or sec(x) >= sec(y)): return None     # outside the video: the model made it up
+            except Exception: return None
             out.append(f"clip {x} to {y}")
         elif d == "rerender": out.append(f"re-render clip {n}")
     return out or None
