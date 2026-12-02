@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/banner.png" alt="Clipsurge" width="100%">
+  <img src="docs/clipsurge-banner.png" alt="Clipsurge" width="100%">
 </p>
 
 <p align="center">
@@ -7,7 +7,6 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/unlimitedera/Clipsurge/actions/workflows/checks.yml"><img src="https://github.com/unlimitedera/Clipsurge/actions/workflows/checks.yml/badge.svg" alt="Checks"></a>
   <img src="https://img.shields.io/badge/Windows%20%7C%20macOS%20%7C%20Linux-c9ff3d?style=flat-square&labelColor=111417" alt="Windows, macOS and Linux">
   <img src="https://img.shields.io/badge/Python-3.11-c9ff3d?style=flat-square&labelColor=111417" alt="Python 3.11">
   <img src="https://img.shields.io/badge/price-free-c9ff3d?style=flat-square&labelColor=111417" alt="Free">
@@ -31,14 +30,9 @@
 
 Paste a link or pick a file. Clipsurge does the rest and shows live progress for every step.
 
-```mermaid
-flowchart LR
-    A["Link or file"] --> B["Download"]
-    B --> C["Speech to text"]
-    C --> D["Find moments"]
-    D --> E["Crop and captions"]
-    E --> F["Export or upload"]
-```
+<p align="center">
+  <img src="docs/screenshots/pipeline.png" alt="Add a link or file, transcribe, find the best moments, crop and caption, then export or upload" width="100%">
+</p>
 
 The demo above is a 12 minute film. Clipsurge made 8 clips from it in about 12 minutes on a PC with an RTX 3090, and 5 of those minutes were the download.
 
