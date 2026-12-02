@@ -2,7 +2,7 @@
 
 A walk through every part of the app. Open Clipsurge from the Desktop shortcut (or `start.bat`) and follow along.
 
-![Projects](screenshots/01-projects.png)
+![Projects](screenshots/projects.png)
 
 ## 0. First start
 
@@ -49,13 +49,13 @@ Each finished step has a small **play** button: **redo just that step**. For exa
 
 If a step is quiet for a while, Clipsurge says what it is waiting for. A **Retry** button appears when it may be stuck.
 
-![Video page](screenshots/03-video-page.png)
+![Video page](screenshots/video.png)
 
 ## 4. Review the clips
 
 Each clip has a score, a title and a preview. Scores come from loudness, speech, keywords, your goals and (if connected) the AI.
 
-![Clips](screenshots/05-clips.png)
+![Clips](screenshots/clips.png)
 
 On every clip you can **Open**, **Edit**, delete, download the MP4, SRT or ASS captions, or **Upload to YouTube**.
 
@@ -76,7 +76,7 @@ Press **Edit** on a clip. Tabs:
 | **Cut to speaker** | Hard cuts to whoever is talking, no camera movement. Good for podcasts with two or more people |
 | Manual crop | You place the box, and can pan to a second position |
 
-![Editor crop](screenshots/07-editor-crop.png)
+![Editor crop](screenshots/editor-crop.png)
 
 - **Captions**: style (Pop, Clean, Fire), position, size, colour, words per line, all caps, and **Fix wording** to correct any misheard word.
 - **Sound**: volume, noise reduction, even out the voice, voice effects, bass and treble, background music that lowers while someone speaks, and **Title narration**.
@@ -84,7 +84,7 @@ Press **Edit** on a clip. Tabs:
 
 Press **Save** to keep your changes or **Save and render** to make the clip again.
 
-![Editor captions](screenshots/08-editor-captions.png)
+![Editor captions](screenshots/editor-captions.png)
 
 ## 6. Cut to speaker
 
@@ -171,7 +171,7 @@ Important: until TikTok audits your app, every post is **private** (only you see
 - **Transfers** tab: every upload (with Open and Copy link), the clips you downloaded, and the videos Clipsurge fetched from links.
 - Click the **Clipsurge logo** for the **Overview**: how many videos, minutes reviewed, moments found, average and best score, a status bar, the top 10 moments, and projects ranked by average score.
 
-![Overview](screenshots/02-overview.png)
+![Overview](screenshots/overview.png)
 
 ## 13. Settings
 
