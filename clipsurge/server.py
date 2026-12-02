@@ -662,6 +662,34 @@ def vote_clip(jid: str, cid: int, b: Vote):
     if v: learn.log_event(job.get("project"), jid, _clip(job, cid), "up" if v > 0 else "down")
     return {"vote": v}
 
+# ---------- clip comments (Quick review) ----------
+class ClipNote(BaseModel):
+    text: str = ""
+
+@app.post("/api/jobs/{jid}/clips/{cid}/note")
+def clip_note(jid: str, cid: int, b: ClipNote):
+    """Save what is wrong with a clip. Clipsurge learns from it; nothing is changed in the clip yet."""
+    from . import feedback
+    text = b.text.strip()[:500]
+    job = jobs.update(jid, lambda j: _clip(j, cid).update(note=text))
+    rec = feedback.record(job.get("project"), jid, _clip(job, cid), text) if text else None
+    kinds = (rec or {}).get("kinds", [])
+    return {"note": text, "kinds": kinds, "labels": [feedback.KINDS[k][0] for k in kinds],
+            "can_redo": bool(text) and (bool(set(kinds) & feedback.TIMING) or bool(llm.model_id("rating")))}
+
+@app.post("/api/jobs/{jid}/clips/{cid}/redo")
+def clip_redo(jid: str, cid: int, b: ClipNote):
+    from . import feedback
+    try: return feedback.redo(jid, cid, b.text or None)
+    except (KeyError, FileNotFoundError): raise HTTPException(404, "Clip not found")
+    except ValueError as e: raise HTTPException(400, str(e))
+
+@app.post("/api/jobs/{jid}/clips/{cid}/redo/undo")
+def clip_redo_undo(jid: str, cid: int):
+    from . import feedback
+    try: return feedback.undo(jid, cid)
+    except ValueError as e: raise HTTPException(400, str(e))
+
 # ---------- learning + community ----------
 @app.get("/api/learning")
 def learning_status(project: str = ""): return learn.status(project or None)

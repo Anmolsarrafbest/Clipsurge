@@ -724,3 +724,9 @@ ol.guide{margin:10px 0;padding-left:20px;display:grid;gap:7px}ol.guide code{padd
 .wizhw{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:10px 0 14px}.wizhw>div{border:1px solid var(--ln);border-radius:12px;padding:12px;display:flex;flex-direction:column;gap:4px}
 .wizbody .cards{margin:6px 0 12px}
 .chatimg{display:block;max-width:180px;border-radius:10px;border:1px solid var(--ln);margin:6px 0}
+
+.rvnote{margin-top:14px;border-top:1px solid var(--ln);padding-top:12px}
+.rvchips{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
+.rvchips .chip{padding:4px 10px;border-radius:999px;border:1px solid var(--ln);background:transparent;color:inherit;font-size:12px;cursor:pointer}
+.rvchips .chip:hover{border-color:var(--lime)}
+.rvnote textarea{width:100%;resize:vertical;min-height:56px}

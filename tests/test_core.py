@@ -852,3 +852,50 @@ def test_language_files_keep_placeholders_and_names():
             assert sorted(re.findall(r"\{\d\}", p[0])) == sorted(re.findall(r"\{\d\}", p[1])), p
     from clipsurge import settings
     assert settings.DEFAULTS["ui"]["language"] == "en"
+
+def _fbsegs(n=30, d=4.0): return [{"s": i * d, "e": (i + 1) * d, "text": f"sentence number {i}"} for i in range(n)]
+
+def test_clip_comments_are_classified_and_move_edges_by_rules():
+    from clipsurge import feedback as fb
+    assert fb.classify("starts too late, the punchline is cut off") == ["starts_late", "ends_early"]
+    assert fb.classify("boring, nothing happens") == ["boring"] and fb.classify("the crop cuts his face off") == ["crop"]
+    assert fb.classify("make it shorter") == ["too_long"] and fb.classify("nice") == []
+    S = _fbsegs()
+    assert fb.plan_redo(40.0, 60.0, S, ["starts_late"], 15, 60, 120) == (32.0, 60.0)          # two sentences earlier
+    assert fb.plan_redo(40.0, 60.0, S, ["ends_early"], 15, 60, 120) == (40.0, 68.0)
+    assert fb.plan_redo(40.0, 72.0, S, ["starts_early"], 15, 60, 120) == (44.0, 72.0)
+    assert fb.plan_redo(40.0, 60.0, S, ["boring"], 15, 60, 120) is None                        # timing cannot fix content
+    r = fb.plan_redo(10.0, 66.0, S, ["starts_late"], 15, 60, 120)
+    assert r is None or r[1] - r[0] <= 60                                                      # never longer than the limit
+
+def test_clip_comments_teach_detection_and_stay_private(monkeypatch, tmp_path):
+    from clipsurge import feedback as fb, learn
+    monkeypatch.setattr(fb, "FILE", tmp_path / "feedback.jsonl")
+    clip = {"id": 1, "start": 40.0, "end": 60.0, "title": "Robot fight", "feat": [0.4] * len(learn.FEATURES)}
+    assert fb.edge_bias("p1") == (0.0, 0.0)
+    for _ in range(3): fb.record("p1", "j1", clip, "starts too late")
+    fb.record("p1", "j1", clip, "boring, too much small talk")
+    s, e = fb.edge_bias("p1"); assert s > 0 and e == 0
+    assert fb.apply_bias(40.0, 60.0, _fbsegs(), 15, 60, 120, (s, e))[0] < 40.0
+    notes = fb.notes_for("p1"); assert notes and "small talk" in notes[0] and not any("starts too late" in n for n in notes)
+    p, _ = learn.payload()
+    assert "small talk" not in json.dumps(p)                                                  # comments never go to the community server
+
+def test_rating_prompt_includes_clip_comments(monkeypatch):
+    import importlib.util
+    from clipsurge import llm, settings
+    spec = importlib.util.spec_from_file_location("clipsurge._analyze_real", Path(analyze.__file__))
+    real = importlib.util.module_from_spec(spec); spec.loader.exec_module(real)              # the real _llm_rate (conftest stubs the imported one)
+    seen = {}
+    monkeypatch.setattr(llm, "model_id", lambda role="rating": "m"); monkeypatch.setattr(llm, "provider", lambda role="rating": {"name": "m"})
+    monkeypatch.setattr(llm, "chat_json", lambda sysmsg, user, **k: seen.update(sys=sysmsg) or [])
+    cur = settings.get(); monkeypatch.setattr(settings, "get", lambda: {**cur, "features": {**cur["features"], "llm_rating": True}})
+    real._llm_rate([{"text": "hello"}], "auto", lambda *_: None, {"notes": ['"too much small talk"']})
+    assert "too much small talk" in seen["sys"]
+
+def test_redo_ignores_an_ai_cut_that_goes_against_the_comment():
+    from clipsurge import feedback as fb
+    k = ["starts_late", "ends_early"]
+    assert not fb.fits(k, 30.0, 62.0, 30.2, 61.6)          # the AI answer seen in testing: ends earlier, start unchanged
+    assert fb.fits(k, 30.0, 62.0, 24.0, 68.0)
+    assert fb.fits(["boring"], 30.0, 62.0, 30.0, 62.0)     # no timing asked: anything goes

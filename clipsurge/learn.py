@@ -25,7 +25,7 @@ def cfg():
     return {"enabled": True, "use_community": True, "share": False, "url": "", "pubkey": "", "allow_unsigned": False, **settings.get().get("learning", {})}
 
 # ------------------------------------------------------------------ events
-STRENGTH = {"up": 3.0, "down": -3.0, "delete": -2.0, "keep_off": -1.5, "keep_on": 0.5, "upload": 2.0, "schedule": 2.0, "edit": 1.0}
+STRENGTH = {"up": 3.0, "down": -3.0, "delete": -2.0, "keep_off": -1.5, "keep_on": 0.5, "upload": 2.0, "schedule": 2.0, "edit": 1.0, "comment": -2.0}
 
 def _pad(f):
     """Clips made before the meaning signals existed have 9 numbers: the two new ones count as unknown (0)."""
@@ -286,6 +286,9 @@ def status(project=None):
     except Exception as e: out["storage"] = {"error": str(e)[:80]}
     try: out["results"] = results_report()
     except Exception as e: out["results"] = {"error": str(e)[:80]}
+    try:
+        from . import feedback; out["comments"] = feedback.summary(project)
+    except Exception as e: out["comments"] = {"error": str(e)[:80]}
     return out
 
 def reset():
@@ -381,7 +384,12 @@ def export_bundle(kind="backup"):
                 for x, y, w, m in zip(d["X"], d["y"], d["w"], d["meta"])]
         return {**base, "owner": owner(), "records": recs}
     owner()
-    return {**base, "owner": owner(), "token": TOKEN.read_text("utf-8"), "events": _read(), "results": _ledger()}
+    fb = DIR / "feedback.jsonl"; notes = []
+    if fb.exists():
+        for line in fb.read_text("utf-8").splitlines():
+            try: notes.append(json.loads(line))
+            except Exception: pass
+    return {**base, "owner": owner(), "token": TOKEN.read_text("utf-8"), "events": _read(), "results": _ledger(), "comments": notes}
 
 def import_bundle(b):
     """Merge a backup into this PC. Nothing is overwritten or duplicated."""
@@ -399,7 +407,17 @@ def import_bundle(b):
         if v not in led or len(rec.get("snaps", [])) > len(led[v].get("snaps", [])): led[v] = rec; new += 1
     if new: _atomic(RESULTS, json.dumps(led, ensure_ascii=False))
     if b.get("token") and not TOKEN.exists(): TOKEN.write_text(b["token"], "utf-8")
-    _cache.clear(); return {"events_added": added, "results_added": new}
+    fb = DIR / "feedback.jsonl"; have_c = set(); nc = 0
+    if fb.exists():
+        for line in fb.read_text("utf-8").splitlines():
+            try: r = json.loads(line); have_c.add((r["t"], r["j"], r["c"], r["text"]))
+            except Exception: pass
+    with open(fb, "a", encoding="utf-8") as f:
+        for r in b.get("comments") or []:
+            try: key = (r["t"], r["j"], r["c"], r["text"])
+            except Exception: continue
+            if key not in have_c: f.write(json.dumps(r, ensure_ascii=False) + "\n"); have_c.add(key); nc += 1
+    _cache.clear(); return {"events_added": added, "results_added": new, "comments_added": nc}
 
 # ------------------------------------------------------------------ community sharing
 def owner():

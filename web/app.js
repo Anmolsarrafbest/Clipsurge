@@ -360,7 +360,8 @@ function paint(j){
  if(window.vplayUpdate)vplayUpdate(j);
  setHTML("jchips",`<span class="chip">${j.settings.mode}</span><span class="chip">${j.clips.length} moments</span><span class="chip">${j.state}</span>`);
  const br=j.brief||{};setHTML("goals",(br.ideas||[]).length?`<span class="mu small">Looking for:</span> `+br.ideas.map(i=>`<span class="chip">${esc(i)}</span>`).join(""):"");
- {const need=j.state=="done"&&j.webcam&&j.webcam.checked&&!j.webcam.box&&["auto","stack"].includes((j.settings||{}).layout)&&(j.settings||{}).mode!="podcast"&&!j.webcam.manual;
+ {const st=j.settings||{};const camLayout=l=>l=="stack"||(l=="auto"&&st.mode=="gaming");   /* Auto only uses a webcam on gaming videos */
+  const need=j.state=="done"&&j.webcam&&j.webcam.checked&&!j.webcam.box&&!j.webcam.manual&&(j.clips||[]).some(c=>camLayout((c.edit&&c.edit.layout)||st.layout));
   setHTML("wcask",need?`<div class="note">Could not find the webcam in this video, so clips show the whole screen. <button class="sm" onclick="webcamPicker(cur,()=>webcamChosen(cur))">Choose the webcam</button> <span class="mu small">If there is no webcam, ignore this.</span></div>`:"")}
  setHTML("jerr",j.error?esc(j.error):"");setHTML("jlog",(j.log||[]).slice(-6).map(esc).join("<br>"));
  $("rbtn").classList.toggle("hide",!j.clips.some(c=>c.approved&&["pending","error"].includes(c.status)));

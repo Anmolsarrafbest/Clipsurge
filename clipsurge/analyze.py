@@ -465,6 +465,21 @@ def find_moments(video, tr, duration, mode, count, minlen, maxlen, log, extra=No
                 moved += 1; c["s"], c["e"] = max(0, ns - 0.15), min(duration, ne + 0.35)
                 c["text"] = " ".join(w["w"] for w in tr["words"] if ns - 0.01 <= w["s"] < ne).strip() or c["text"]
         if moved: log(f"Tidied the start and end of {moved} clips so they begin and finish cleanly")
+    try:                                                   # what your clip comments taught it: edges and things to avoid
+        from . import feedback
+        bias = feedback.edge_bias(project)
+        if bias != (0.0, 0.0) and tr.get("segments"):
+            sgb = [x for x in tr["segments"] if x["text"].strip()]; nb = 0
+            for c in keep:
+                ns, ne = feedback.apply_bias(c["s"] + 0.15, c["e"] - 0.35, sgb, minlen, maxlen, duration, bias)
+                if abs(ns - (c["s"] + 0.15)) > 0.05 or abs(ne - (c["e"] - 0.35)) > 0.05:
+                    nb += 1; c["s"], c["e"] = max(0, ns - 0.15), min(duration, ne + 0.35)
+                    c["text"] = " ".join(x["text"] for x in sgb if x["s"] >= ns - 0.3 and x["e"] <= ne + 0.3).strip() or c["text"]
+            if nb: log(f"Moved the edges of {nb} clips as your comments asked (start {bias[0]:+.1f} s, end {bias[1]:+.1f} s)")
+        notes = feedback.notes_for(project)
+        if notes: brief = {**brief, "notes": notes}; log(f"Using {len(notes)} of your clip comments when rating moments")
+    except Exception as e:
+        log(f"Clip comments skipped: {type(e).__name__}")
     T and T.done("Score moments", f"{len(cands)} candidates")
     if T and any(x["name"] == "AI rating" for x in T.subs): T.set("AI rating", None, "Waiting for the model")
     rated = _llm_rate(keep, mode, log, brief)
@@ -659,6 +674,9 @@ def _llm_rate(cands, mode, log, brief=None):
         wants += "Creator's own description of what they want (follow its tone, audience and taste):\n" + brief["prompt"][:3000] + "\n"
     if brief and brief.get("avoid"):
         wants += "Score moments about these very low:\n- " + "\n- ".join(brief["avoid"]) + "\n"
+    if brief and brief.get("notes"):
+        wants += ("The creator commented on clips picked before. Avoid moments with the same problems and score them lower:\n- "
+                  + "\n- ".join(brief["notes"]) + "\n")
     try:
         from . import insights; wants += insights.llm_hint(mode)
     except Exception: pass

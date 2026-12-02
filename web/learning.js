@@ -88,13 +88,39 @@ async function reviewClips(jid){
  const order=[...list.filter(c=>!c.vote),...list.filter(c=>c.vote)];let i=0,voted=0;
  const m=modal(`<h3>Quick review</h3><div class="rv"><div class="rvv"><video controls autoplay loop playsinline></video></div><div class="rvi"><div class="mu small" data-n></div><b data-t></b><div class="mu small" data-w></div>
   <div class="row" style="gap:10px;margin-top:14px;flex-wrap:wrap"><button class="g" data-d title="Left arrow">${withIco("thumbdown","Not good",15)}</button><button class="g" data-s title="Space">Skip</button><button data-u title="Right arrow">${withIco("thumbup","Good clip",15)}</button></div>
-  <p class="mu small" style="margin-top:12px">Keys: right arrow = good, left arrow = not good, space = skip. Each answer helps Clipsurge pick better next time.</p></div></div><div class="mfoot"><button class="g" data-x>Done</button></div>`);
+  <div class="rvnote hide"><label class="mu small" for="rvTx">What is wrong with this clip? <span class="mu">(optional)</span></label>
+   <div class="rvchips">${["Starts too late","Ends too early","Starts too early","Ends too late","Too long","Boring","Wrong topic","Bad crop"].map(t=>`<button class="chip" data-chip="${t}">${t}</button>`).join("")}</div>
+   <textarea id="rvTx" rows="2" placeholder="For example: starts in the middle of the story, the punchline is cut off"></textarea>
+   <div class="row" style="gap:8px;margin-top:8px;flex-wrap:wrap"><button class="sm" data-redo>Redo with my comment</button><button class="g sm hide" data-undo>Undo</button><button class="g sm" data-next>Next clip</button></div>
+   <div class="mu small" data-nm aria-live="polite"></div></div>
+  <p class="mu small" style="margin-top:12px">Keys: right arrow = good, left arrow = not good, space = skip. Each answer and comment helps Clipsurge pick better next time.</p></div></div><div class="mfoot"><button class="g" data-x>Done</button></div>`);
  const q=x=>m.box.querySelector(x);const v=q("video");
  const show=()=>{if(i>=order.length){q(".rv").innerHTML=`<div style="padding:30px 10px"><b>All done.</b><p class="mu">You rated ${voted} clip${voted==1?"":"s"}. Thank you.</p></div>`;q("[data-x]").textContent="Close";cleanup();return}
   const c=order[i];v.src=`/files/${jid}/${c.file}?v=${c.rev||0}`;q("[data-n]").textContent=`Clip ${i+1} of ${order.length} · score ${c.score??"-"}`;q("[data-t]").textContent=c.title||"";
-  const w=((c.why&&c.why.items)||[]).filter(t=>t[1]>0).map(t=>t[0]).slice(0,2);q("[data-w]").textContent=w.length?"Why it was picked: "+w.join(", "):""};
- const answer=async d=>{if(i>=order.length)return;if(d){const c=order[i];const r=await post(`/api/jobs/${jid}/clips/${c.id}/vote`,{v:d});if(r.ok){voted++;const el=document.getElementById("clip"+c.id);if(el){el.dataset.vote=d;paintVote(el,d)}}}i++;show()};
- const key=e=>{if(e.key==="ArrowRight"){e.preventDefault();answer(1)}else if(e.key==="ArrowLeft"){e.preventDefault();answer(-1)}else if(e.key===" "&&e.target.tagName!=="BUTTON"){e.preventDefault();answer(0)}};
+  const w=((c.why&&c.why.items)||[]).filter(t=>t[1]>0).map(t=>t[0]).slice(0,2);q("[data-w]").textContent=w.length?"Why it was picked: "+w.join(", "):"";
+  q("#rvTx").value=c.note||"";q("[data-nm]").textContent="";q("[data-undo]").classList.toggle("hide",!c.redo_prev);
+  q(".rvnote").classList.toggle("hide",!(c.note||c.redo_prev))};
+ const openNote=()=>{q(".rvnote").classList.remove("hide");q("[data-nm]").textContent="Saved as not good. Say what is wrong to teach Clipsurge, or go to the next clip.";setTimeout(()=>q("#rvTx").focus(),50)};
+ const cur=()=>order[Math.min(i,order.length-1)];
+ const saveNote=async()=>{const c=cur(),tx=q("#rvTx").value.trim();const r=await post(`/api/jobs/${jid}/clips/${c.id}/note`,{text:tx});const d=await r.json().catch(()=>({}));
+  if(!r.ok){q("[data-nm]").textContent=(d.detail||"Could not save the comment")+(r.status===404||r.status===405?" Restart Clipsurge to finish updating.":"");return null}c.note=tx;
+  q("[data-nm]").textContent=tx?("Saved. Clipsurge will remember this"+(d.labels&&d.labels.length?` (${d.labels.join(", ").toLowerCase()})`:"")+" when it picks moments."):"Comment removed.";return d};
+ const waitDone=async c=>{for(let k=0;k<180;k++){await new Promise(r=>setTimeout(r,2000));let jj;try{jj=await jget("/api/jobs/"+jid)}catch(e){continue}
+   const x=(jj.clips||[]).find(y=>y.id===c.id);if(x&&x.status==="done"){Object.assign(c,x);if(cur()===c){v.src=`/files/${jid}/${x.file}?v=${x.rev||Date.now()}`;q("[data-nm]").textContent+=" Done, playing the new version."}return}
+   if(x&&x.status==="error"){q("[data-nm]").textContent="The new version could not be made: "+(x.error||"");return}}};
+ q("[data-chip]")&&m.box.querySelectorAll("[data-chip]").forEach(b=>b.onclick=()=>{const t=q("#rvTx");const s=b.dataset.chip.toLowerCase();if(!t.value.toLowerCase().includes(s))t.value=(t.value.trim()?t.value.trim()+", ":"")+s;t.focus()});
+ q("[data-next]").onclick=async()=>{const c=cur();if(q("#rvTx").value.trim()!==(c.note||"")&&!await saveNote())return;i++;show()};
+ q("[data-redo]").onclick=async()=>{const c=cur();if(!q("#rvTx").value.trim()){q("[data-nm]").textContent="Write or pick what is wrong first.";q("#rvTx").focus();return}
+  const b=q("[data-redo]");b.disabled=true;q("[data-nm]").textContent="Thinking about a better cut...";
+  try{if(!await saveNote())return;const r=await post(`/api/jobs/${jid}/clips/${c.id}/redo`,{text:q("#rvTx").value.trim()});const d=await r.json().catch(()=>({}));
+   if(!r.ok){q("[data-nm]").textContent=d.detail||"Could not redo the clip";return}
+   q("[data-nm]").textContent=d.message+(d.why?" "+d.why:"");if(d.changed){c.redo_prev=true;q("[data-undo]").classList.remove("hide");waitDone(c)}}
+  finally{b.disabled=false}};
+ q("[data-undo]").onclick=async()=>{const c=cur();const r=await post(`/api/jobs/${jid}/clips/${c.id}/redo/undo`,{});const d=await r.json().catch(()=>({}));
+  if(!r.ok){toast(d.detail||"Nothing to undo","err");return}c.redo_prev=null;q("[data-undo]").classList.add("hide");q("[data-nm]").textContent="Back to the old timing. Re-making the clip...";waitDone(c)};
+ const answer=async d=>{if(i>=order.length)return;if(d){const c=order[i];const r=await post(`/api/jobs/${jid}/clips/${c.id}/vote`,{v:d});if(r.ok){voted++;c.vote=d;const el=document.getElementById("clip"+c.id);if(el){el.dataset.vote=d;paintVote(el,d)}}
+  if(d<0){openNote();return}}i++;show()};
+ const key=e=>{if(["TEXTAREA","INPUT"].includes(e.target.tagName))return;if(e.key==="ArrowRight"){e.preventDefault();answer(1)}else if(e.key==="ArrowLeft"){e.preventDefault();answer(-1)}else if(e.key===" "&&e.target.tagName!=="BUTTON"){e.preventDefault();answer(0)}};
  const cleanup=()=>document.removeEventListener("keydown",key);document.addEventListener("keydown",key);
  q("[data-u]").onclick=()=>answer(1);q("[data-d]").onclick=()=>answer(-1);q("[data-s]").onclick=()=>answer(0);
  q("[data-x]").onclick=()=>{cleanup();m.close()};show()}
