@@ -64,7 +64,8 @@ def setup_plan():
     else: ai = {"size": "none recommended", "repo": "", "note": "This PC has little memory. Clipsurge works without an AI model; it uses loudness, speech and your goals."}
     model = llm.model_id("rating")
     return {"hw": hw, "vram": vram, "whisper": wp, "ai": ai, "ai_connected": model or "", "setup_done": bool(settings.get().get("setup_done")),
-            "projects": len(projects.all_projects())}
+            "projects": len(projects.all_projects()),
+            "captions_ok": __import__("clipsurge.config", fromlist=["x"]).ffmpeg_can_caption(), "captions_fix": "" if __import__("clipsurge.config", fromlist=["x"]).ffmpeg_can_caption() else __import__("clipsurge.config", fromlist=["x"]).NO_CAPTIONS}
 
 @app.get("/api/models/speech")
 def api_speech(): return models.speech_catalog()

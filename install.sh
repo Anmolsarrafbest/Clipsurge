@@ -63,6 +63,15 @@ elif have dnf; then sudo dnf install -y -q ffmpeg >/dev/null || fail "Install ff
 elif have pacman; then sudo pacman -S --noconfirm ffmpeg >/dev/null
 else fail "Install ffmpeg with your package manager and run this again."; fi
 have ffmpeg || fail "ffmpeg is still missing."
+# Homebrew's plain ffmpeg has no caption support (libass). Clipsurge needs it, so get the full build.
+if ! ffmpeg -hide_banner -filters 2>/dev/null | awk '{print $2}' | grep -qx ass; then
+  if [ "$OS" = "Darwin" ] && have brew; then
+    info "Your ffmpeg cannot add captions. Installing ffmpeg-full with Homebrew (Clipsurge uses it, your ffmpeg stays)"
+    brew install ffmpeg-full >/dev/null || fail "Could not install ffmpeg-full. Run: brew install ffmpeg-full"
+  else
+    info "Warning: your ffmpeg cannot add captions (no libass). Install a full ffmpeg from your package manager."
+  fi
+fi
 
 # ---------- 4. Python environment ----------
 step "Setting up Python packages (a few minutes)"

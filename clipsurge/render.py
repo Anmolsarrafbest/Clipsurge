@@ -584,6 +584,9 @@ def render_clip(video, info, tr, clip, out_path, layout="auto", cap_style="pop",
     n_cap = write_ass(work / ass_name, cap_words if captions else [], start, end, cap_style,
                       {**cp, "edits": ed.get("word_edits"), "title": title_ev, "censor": cens, "W": W, "H": H,
                        "emph": lk["emph"], "hook": hook}) if (captions or title_ev or hook) else 0
+    from .config import ffmpeg_can_caption, NO_CAPTIONS
+    if n_cap and not ffmpeg_can_caption():          # the clip still renders; the user is told why it has no captions
+        log(f"clip {clip['id']}: {NO_CAPTIONS}"); n_cap = 0
     decor = bool(broll or emojis)
     ass = f",ass=filename={ass_name}" if n_cap and not decor else ""
     fw, fh = info["width"], info["height"]

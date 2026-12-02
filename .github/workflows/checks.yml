@@ -20,9 +20,9 @@ jobs:
       - name: ffmpeg and fonts (Linux)
         if: runner.os == 'Linux'
         run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg fonts-dejavu-core fonts-noto-color-emoji fonts-noto-core
-      - name: ffmpeg (macOS)
+      - name: ffmpeg (macOS, with captions)
         if: runner.os == 'macOS'
-        run: brew install ffmpeg
+        run: brew install ffmpeg-full
       - name: ffmpeg (Windows)
         if: runner.os == 'Windows'
         run: choco install ffmpeg -y --no-progress
@@ -66,3 +66,5 @@ jobs:
           for i in $(seq 1 60); do sleep 2; curl -fs http://127.0.0.1:8498/api/status && break; done
           curl -fs http://127.0.0.1:8498/api/status >/dev/null || { cat "$RUNNER_TEMP/s2.log"; exit 1; }
           echo "installed app is up"
+      - name: installed app renders clips with captions
+        run: cd "$RUNNER_TEMP/Clipsurge" && ./.venv/bin/python tests/smoke_render.py

@@ -14,6 +14,7 @@ async function setupWizard(force){
   if(step==0)B.innerHTML=`<h3>Welcome to Clipsurge</h3><p class="mu">Everything runs on this computer. Here is what it found:</p>
    <div class="wizhw"><div><b>${g?esc(g.name):"No NVIDIA graphics card"}</b><span class="mu small">${g?`${Math.round(g.total)} GB video memory`:"Speech and rendering run on the processor (slower)"}</span></div>
    <div><b>${Math.round(P.hw.ram_total)} GB memory</b><span class="mu small">${P.hw.cores} processor threads</span></div></div>
+   ${P.captions_ok===false?`<div class="note bad"><b>Captions will not work yet.</b> ${esc(P.captions_fix)}</div>`:""}
    <p><b>Speech to text:</b> ${esc(P.whisper.model)} on the ${P.whisper.device=="cuda"?"graphics card":"processor"}. <span class="mu small">${esc(P.whisper.reason||"")}. Settings picks this for you; you can change it later.</span></p>`;
   else if(step==1){B.innerHTML=`<h3>What do you make?</h3><p class="mu small">These become the defaults. Every project, video and clip can change them.</p>
    <b>Video type</b><div class="cards">${[["auto","Anything","Clipsurge works it out"],["gaming","Gaming and streams","Webcam on top, game below; kills and wins count"],["podcast","Podcasts and talks","Follows whoever is speaking"],["tutorial","Tutorials","Steps and explanations"]].map(([v,t,d])=>card("w_mode",v,t,d,A.mode==v)).join("")}</div>
