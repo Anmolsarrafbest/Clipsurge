@@ -38,6 +38,8 @@ for name, ed in cases.items():
     probe = subprocess.run([FFPROBE, "-v", "error", "-select_streams", "v", "-show_entries", "stream=width,height", "-of", "csv=p=0", str(out)],
                            capture_output=True, text=True).stdout.strip() if out.exists() else ""
     check(f"render {name}", err is None and probe == f"{w},{h}", err or probe)
+    bad = [l for l in logs if any(k in str(l).lower() for k in ("fail", "skipped", "without", "error", "could not"))]
+    check(f"no step fell back in {name}", not bad, "; ".join(map(str, bad))[:300])
     if name == "square_jump": check("jump cuts took out the pause", (oi.get("jumpcut") or {}).get("saved", 0) > 1.5, str(oi.get("jumpcut")))
     if name == "vertical": check("emoji overlay", oi.get("emoji", 0) >= 1 or not osx.font("emoji"), f"emoji font: {osx.font('emoji')}")
     check(f"subtitle file {name}", out.with_suffix(".srt").exists())

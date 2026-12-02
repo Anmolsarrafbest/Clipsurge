@@ -321,7 +321,7 @@ def decorate(raw, out, W, H, ass_name, broll, emojis, emoji_y, dur, work, enc):
                   f"fade=t=in:st=0:d=0.25:alpha=1,fade=t=out:st={max(0, d - 0.25):.2f}:d=0.25:alpha=1,setpts=PTS-STARTPTS+{t:.3f}/TB[b{k}]")
         fc.append(f"{cur}[b{k}]overlay=0:0:eof_action=pass:enable='between(t,{t:.3f},{t + d:.3f})'[o{k}]"); cur = f"[o{k}]"; n += 1
     if ass_name:
-        fc.append(f"{cur}ass={ass_name}[as]"); cur = "[as]"
+        fc.append(f"{cur}ass=filename={ass_name}[as]"); cur = "[as]"
     for k, (t0, t1, png) in enumerate(emojis):
         cmd += ["-loop", "1", "-t", f"{dur:.2f}", "-i", Path(png).name]
         fc.append(f"[{n}:v]format=rgba,fade=t=in:st={t0:.2f}:d=0.15:alpha=1,fade=t=out:st={max(t0, t1 - 0.15):.2f}:d=0.15:alpha=1[e{k}]")

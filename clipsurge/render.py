@@ -585,7 +585,7 @@ def render_clip(video, info, tr, clip, out_path, layout="auto", cap_style="pop",
                       {**cp, "edits": ed.get("word_edits"), "title": title_ev, "censor": cens, "W": W, "H": H,
                        "emph": lk["emph"], "hook": hook}) if (captions or title_ev or hook) else 0
     decor = bool(broll or emojis)
-    ass = f",ass={ass_name}" if n_cap and not decor else ""
+    ass = f",ass=filename={ass_name}" if n_cap and not decor else ""
     fw, fh = info["width"], info["height"]
     ts = xs = cam = spk = None
     used = layout
@@ -713,7 +713,7 @@ def render_clip(video, info, tr, clip, out_path, layout="auto", cap_style="pop",
             dec.unlink(missing_ok=True)
             if n_cap:
                 fb = work / f"clip{clip['id']}_cap.mp4"
-                try: fx._run(["-i", raw.name, "-vf", f"ass={ass_name}", "-map", "0:v", "-map", "0:a?", "-c:a", "copy"] + _enc() + [fb.name], cwd=work); raw.unlink(missing_ok=True); fb.replace(raw)
+                try: fx._run(["-i", raw.name, "-vf", f"ass=filename={ass_name}", "-map", "0:v", "-map", "0:a?", "-c:a", "copy"] + _enc() + [fb.name], cwd=work); raw.unlink(missing_ok=True); fb.replace(raw)
                 except Exception: fb.unlink(missing_ok=True)
         for _, _, png in emojis: Path(png).unlink(missing_ok=True)
     if prog: prog(0.93, "Balancing loudness")

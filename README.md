@@ -49,6 +49,21 @@ Measured on Windows, November 2026. Most of it is one time.
 
 The disk sizes for Python 3.11 and ffmpeg are estimates; the other figures were measured. Local AI models are optional and separate (a small one is about 0.4 GB).
 
+## Install on macOS or Linux
+
+Open **Terminal** and run:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/unlimitedera/Clipsurge/main/install.sh | bash
+```
+
+It uses your Python 3.10 to 3.12 (or gets a private Python 3.11), installs ffmpeg with Homebrew or your package manager if it is missing (this may ask for your password), sets everything up in `~/Applications/Clipsurge` on a Mac or `~/.local/share/clipsurge` on Linux, and opens Clipsurge in your browser. Start it later with `start.sh` in that folder (on Linux it is also in your app menu).
+
+Good to know:
+- On a Mac, speech to text runs on the processor, so it is slower than on a PC with an NVIDIA card. Apple's graphics chip is not used for it.
+- On Linux with an NVIDIA card, the installer adds the GPU speech libraries like on Windows.
+- Every change to Clipsurge is checked automatically on macOS, Ubuntu and Windows: the installer runs from start to finish, the tests pass, and test clips are rendered in every shape. It has not yet been tried by hand on a real Mac.
+
 Full guide, options and troubleshooting: [docs/INSTALL.md](docs/INSTALL.md)
 
 ## What it does
@@ -108,7 +123,7 @@ The step by step tutorials are in [docs/USAGE.md](docs/USAGE.md).
 
 ## Requirements
 
-- Windows 10 or 11 (64 bit)
+- Windows 10 or 11 (64 bit), macOS 13 or newer, or a 64 bit Linux such as Ubuntu 22.04 or newer
 - 2 GB of free disk space for the install (5 GB with an NVIDIA card and the big speech model), plus space for your videos
 - 8 GB RAM or more. A graphics card from NVIDIA makes speech to text several times faster, but it is not required.
 - An internet connection to install, to download videos from links, and for narration voices

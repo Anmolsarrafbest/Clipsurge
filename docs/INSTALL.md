@@ -1,6 +1,6 @@
 # Install Clipsurge
 
-Clipsurge runs on Windows 10 and 11. The installer is a single PowerShell script.
+Clipsurge runs on Windows 10 and 11, macOS and Linux. On Windows the installer is a single PowerShell script; on macOS and Linux it is a single shell command (see [macOS and Linux](#macos-and-linux)).
 
 > Clipsurge is free to install and use, for personal or commercial work. Copying, reselling, hosting or modifying it is not allowed. See [LICENSE](../LICENSE).
 
@@ -36,7 +36,36 @@ Measured on Windows, November 2026. Most of it is one time.
 
 The disk sizes for Python 3.11 and ffmpeg are estimates; the other figures were measured. Local AI models are optional and separate (a small one is about 0.4 GB).
 
-## What the installer does
+## macOS and Linux
+
+Open **Terminal** and run:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/unlimitedera/Clipsurge/main/install.sh | bash
+```
+
+It uses your Python 3.10 to 3.12 (or gets a private Python 3.11), installs ffmpeg with Homebrew or your package manager if it is missing (this may ask for your password), sets everything up in `~/Applications/Clipsurge` on a Mac or `~/.local/share/clipsurge` on Linux, and opens Clipsurge in your browser. Start it later with `start.sh` in that folder (on Linux it is also in your app menu).
+
+Good to know:
+- On a Mac, speech to text runs on the processor, so it is slower than on a PC with an NVIDIA card. Apple's graphics chip is not used for it.
+- On Linux with an NVIDIA card, the installer adds the GPU speech libraries like on Windows.
+- Every change to Clipsurge is checked automatically on macOS, Ubuntu and Windows: the installer runs from start to finish, the tests pass, and test clips are rendered in every shape. It has not yet been tried by hand on a real Mac.
+
+Options for the macOS and Linux installer are set before `bash`:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/unlimitedera/Clipsurge/main/install.sh | CLIPSURGE_DIR=~/Clipsurge CLIPSURGE_CPU=1 bash
+```
+
+| Option | Meaning |
+|---|---|
+| `CLIPSURGE_DIR` | Install somewhere else |
+| `CLIPSURGE_CPU=1` | Skip the NVIDIA libraries (Linux) |
+| `CLIPSURGE_NOLAUNCH=1` | Do not open Clipsurge at the end |
+
+Run the same command again to update. Your projects, settings and keys in `data` and `secrets` are never touched. To uninstall, stop Clipsurge and delete the install folder (your videos and projects are inside it in `data`, so move them first if you want to keep them).
+
+## What the installer does (Windows)
 
 | Step | What happens |
 |---|---|
