@@ -59,12 +59,21 @@ MIN_AGE_DAYS = 3         # views are still climbing before this
 def _spearman(a, b):
     a, b = np.asarray(a, float), np.asarray(b, float)
     if len(a) < 5 or a.std() == 0 or b.std() == 0: return None
-    ra, rb = a.argsort().argsort().astype(float), b.argsort().argsort().astype(float)
+    ra, rb = _rank(a), _rank(b)                       # equal values share a rank
     return float(np.corrcoef(ra, rb)[0, 1])
+
+def _rank(v):
+    """0-based ranks; equal values get their average rank (the same on every computer)."""
+    v = np.asarray(v, float); order = np.argsort(v, kind="stable"); xs = v[order]; r = np.empty(len(v)); i = 0
+    while i < len(v):
+        j = i
+        while j + 1 < len(v) and xs[j + 1] - xs[i] <= 1e-9 * max(1.0, abs(xs[i])): j += 1
+        r[order[i:j + 1]] = (i + j) / 2; i = j + 1
+    return r
 
 def _pctl(vals):
     v = np.asarray(vals, float)
-    return (v.argsort().argsort() / max(1, len(v) - 1)) if len(v) > 1 else np.array([0.5])
+    return (_rank(v) / max(1, len(v) - 1)) if len(v) > 1 else np.array([0.5])
 
 def outcomes():
     """Real results of clips you posted, joined to the numbers the clip had when it was found.
@@ -220,7 +229,7 @@ def apply(cands, project=None):
         return None
     X = np.array([c["feat"] for c in cands], float)
     z = X @ m["w"] + m["b"]
-    rank = z.argsort().argsort() / max(1, len(z) - 1)
+    rank = _rank(z) / max(1, len(z) - 1)
     mu = X.mean(axis=0)
     for i, c in enumerate(cands):
         c["heur"] = (1 - m["alpha"]) * c["heur"] + m["alpha"] * 100 * rank[i]

@@ -287,10 +287,18 @@ def _brief_match(text, brief):
     return (best if bs >= 0.34 else ""), bs, avoided
 
 def _pct(x):
+    """Rank of each value from 0 (lowest) to 1 (highest). Equal values share the same rank (their average), so
+    ties never favour whichever moment comes later in the video, and the result is the same on every computer."""
     x = np.asarray(x, dtype=float)
     if len(x) < 2:
         return np.ones(len(x))
-    return x.argsort().argsort() / (len(x) - 1)
+    order = np.argsort(x, kind="stable"); xs = x[order]
+    ranks = np.empty(len(x)); i = 0
+    while i < len(x):
+        j = i
+        while j + 1 < len(x) and xs[j + 1] - xs[i] <= 1e-9 * max(1.0, abs(xs[i])): j += 1
+        ranks[order[i:j + 1]] = (i + j) / 2; i = j + 1
+    return ranks / (len(x) - 1)
 
 _LAST = []
 

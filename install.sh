@@ -30,6 +30,13 @@ if [ -z "$PY" ]; then
   elif have dnf; then sudo dnf install -y -q python3.11 >/dev/null || true; PY="$(command -v python3.11 || true)"
   fi
 fi
+if [ -z "$PY" ] || ! "$PY" -c 'import sys; sys.exit(0 if (3,10) <= sys.version_info[:2] <= (3,12) else 1)' 2>/dev/null; then
+  # newer systems ship only Python 3.13+: get a private Python 3.11 with uv (no password needed, kept inside your home folder)
+  info "Getting Python 3.11 with uv (from astral.sh)"
+  have uv || { curl -LsSf https://astral.sh/uv/install.sh | env UV_NO_MODIFY_PATH=1 sh >/dev/null 2>&1 || true; }
+  UV="$(command -v uv || echo "$HOME/.local/bin/uv")"
+  [ -x "$UV" ] && "$UV" python install 3.11 >/dev/null 2>&1 && PY="$("$UV" python find 3.11 2>/dev/null || true)"
+fi
 [ -n "$PY" ] || fail "Python 3.10, 3.11 or 3.12 is needed. Install Python 3.11 and run this again."
 info "Using $("$PY" --version) at $PY"
 if [ "$OS" = "Linux" ] && ! "$PY" -c 'import venv, ensurepip' 2>/dev/null; then

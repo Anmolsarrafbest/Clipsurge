@@ -741,3 +741,11 @@ def test_surgeai_extras_commands_and_safe_chains(monkeypatch):
     monkeypatch.setattr(agent, "_one", lambda j_, sid, pt: calls.append(pt) or ("This video is still being processed." if len(calls) == 1 else "Done."))
     out = agent.run_chain(j, "JX", ["clip 2:00 to 2:20", "rename it to X"])
     assert len(calls) == 1 and "stopped before step 2" in out
+
+def test_ties_share_a_rank_so_later_moments_get_no_free_boost():
+    from clipsurge import analyze, learn
+    assert list(analyze._pct([0, 0, 0, 5])) == [1 / 3, 1 / 3, 1 / 3, 1.0]
+    assert list(learn._pctl([2, 2])) == [0.5, 0.5]
+    tr = _tr(); en = np.full(360, 0.02); en[200:215] = 0.9          # loud moment, everything else equal
+    out = analyze.find_moments(None, tr, 360, "gaming", 3, 15, 40, lambda *_: None, energy=en, opts={"semantic": False})
+    assert out[0]["start"] < 215 and out[0]["end"] > 200 and out[0]["score"] - out[1]["score"] > 20
