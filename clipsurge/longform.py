@@ -58,7 +58,9 @@ def _run_bestof(jid, order, max_secs, ids):
     st = _state[jid]
     try:
         from .render import _enc
-        job = jobs.load(jid); jd = jobs.JOBS / jid; video = jd / job["video"]
+        job = jobs.load(jid); jd = jobs.JOBS / jid
+        if not job.get("video"): raise RuntimeError("This video was added with Save space, so only the sound is on this computer. Add it again with Save space off to make a best-of video.")
+        video = jd / job["video"]
         parts = bestof_plan(job, order, max_secs, ids)
         if len(parts) < 2: raise RuntimeError("Keep at least 2 clips that do not overlap first.")
         w, h = job["info"]["width"], job["info"]["height"]

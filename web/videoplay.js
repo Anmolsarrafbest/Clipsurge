@@ -15,7 +15,7 @@ function vplayInit(jid){
 
 async function vplayBuild(){
  const j=await jget("/api/jobs/"+VP.jid);
- if(!j.video){$("vpBody").innerHTML=`<p class="mu">The video is not downloaded yet. Come back when step 1 is done.</p>`;$("vpBody").dataset.ready="";return}
+ if(!j.video){$("vpBody").innerHTML=j.light?`<p class="mu">This video was added with Save space, so only its sound was downloaded. Open a clip to watch it, or add the video again with Save space off (Settings) to watch the whole thing here.</p>`:`<p class="mu">The video is not downloaded yet. Come back when step 1 is done.</p>`;$("vpBody").dataset.ready="";return}
  try{const h=await fetch(`/files/${VP.jid}/${encodeURIComponent(j.video)}`,{method:"HEAD"});if(!h.ok)throw 0}catch(e){
   $("vpBody").innerHTML=`<p class="mu">The downloaded video was deleted to free space. Get it again to watch it and mark clips.</p><button id="vpRefetch">Get the video again</button>`;$("vpBody").dataset.ready="";
   $("vpRefetch").onclick=async()=>{await post(`/api/jobs/${VP.jid}/redo`,{step:0,through_end:false});toast("Downloading the video again");$("vpBody").innerHTML=`<p class="mu">Downloading... open this again when the first step is done.</p>`};return}

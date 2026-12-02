@@ -30,7 +30,8 @@ def _score(img):
     return (min(sharp, 600) / 600) + 6 * min(area, 0.08) / 0.08 * 0.5 - (0.6 if bright < 35 or bright > 225 else 0)
 
 def best_time(jid, cid, n=10):
-    j = jobs.load(jid); c = next(x for x in j["clips"] if x["id"] == cid); video = jobs.JOBS / jid / j["video"]
+    from . import remote
+    j = jobs.load(jid); c = next(x for x in j["clips"] if x["id"] == cid); video = remote.picture(jid)
     a, b = float(c["start"]), float(c["end"]); best = (-9, (a + b) / 2)
     for k in range(n):
         t = a + (b - a) * (k + 0.5) / n; img = _frame(video, t)
@@ -74,7 +75,8 @@ def _wrap(draw, text, font, maxw):
 def make(jid, cid, t=None, text=None, pos="top", style="lime", upper=True):
     """Writes clips/clip<cid>_cover.jpg and returns its path relative to the job folder."""
     from PIL import Image, ImageDraw
-    j = jobs.load(jid); c = next(x for x in j["clips"] if x["id"] == cid); video = jobs.JOBS / jid / j["video"]
+    from . import remote
+    j = jobs.load(jid); c = next(x for x in j["clips"] if x["id"] == cid); video = remote.picture(jid)
     lk = fx.look(c.get("edit")); W, H = fx.SHAPES[lk["shape"]]
     t = float(t) if t is not None else best_time(jid, cid)
     img = _frame(video, t)

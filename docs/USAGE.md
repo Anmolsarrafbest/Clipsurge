@@ -296,6 +296,19 @@ On a video page, **Long video tools** has:
 - **Chapters:** a chapter list for the full video's description, made from the talking points (the AI model reads the video the first time, then it is saved). YouTube needs at least 3 chapters, each 10 seconds or longer, starting at 0:00; Clipsurge follows those rules. **Copy** puts them on the clipboard.
 - **Best-of video:** your kept clips cut from the original wide video and joined with short fades, in video order or best first, up to the length you pick. Overlapping clips become one part so nothing repeats. It comes with its own chapter list.
 
+## Save space for very long videos
+
+A 10 hour stream can be 20 GB. With Save space, Clipsurge downloads only the sound (about 1 GB for 10 hours), makes the
+transcript and finds the moments from it, then fetches just the seconds of picture each clip needs (about 20 MB per clip).
+
+- Settings, Video, Save space: **Auto** (default) turns it on for online videos longer than 2 hours or bigger than 4 GB.
+  **Always** uses it for every online video. **Off** always downloads the whole video.
+- Things that need the whole picture are skipped: reading on-screen text in gaming mode, picture motion, and best-of
+  videos. The webcam search looks at 10 frames instead of 30.
+- The editor's frame previews and covers read single frames from the site, so they take a few seconds each.
+- Re-timing a clip fetches a new short piece if the new edges fall outside the one already on disk.
+- Files on your computer are never affected: Save space only applies to links.
+
 ## 23. Where your data and secrets live
 
 Everything stays on your computer, in plain files inside the Clipsurge folder. Clipsurge does not encrypt them, so anyone who can open these files can read them.

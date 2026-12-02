@@ -199,7 +199,7 @@ function drawVideos(P){
    row.querySelector("[data-del]").onclick=async()=>{if(await confirmBox("Remove video",`Delete "${j.title||"this video"}" and all its clips from the project? Files on disk made by Clipsurge are deleted too.`,"Remove")){const r=await api("/api/jobs/"+j.id,{method:"DELETE"});if(!r.ok)toast((await r.json()).detail,"err");else row.remove()}};
    L.appendChild(row)}
   const {run,label}=vstate(j);
-  const img=row.querySelector("img");if(j.video&&!img.src)img.src=`/api/jobs/${j.id}/thumb`;
+  const img=row.querySelector("img");if((j.video||j.light)&&!img.src)img.src=`/api/jobs/${j.id}/thumb`;
   const t=row.querySelector(".vtitle");const tt=j.title||j.source;if(t.textContent!==tt)t.textContent=tt;
   row.querySelector(".vmeta").textContent=[j.info?fmt(j.info.duration)+" · "+j.info.width+"x"+j.info.height:"",j.clips.length?j.clips.length+" clips":""].filter(Boolean).join(" · ");
   const pr=row.querySelector(".vprog");

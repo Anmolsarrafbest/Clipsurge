@@ -949,3 +949,16 @@ def test_cut_to_speaker_trusts_lips_that_talk_not_drinking_or_fidgeting():
     # no voice model: lips alone, the burst from face 1 is too short to win a shot
     who = speaker.decide_lips(a, tk, None)
     assert set(who[:15 * F].tolist()) == {0} and who[-1] == 2
+
+def test_save_space_auto_rule_and_time_shift(monkeypatch):
+    from clipsurge import remote, settings
+    cur = settings.get()
+    for m, d, size, want in (("auto", 3 * 3600, 0, True), ("auto", 1800, 0, False), ("auto", 1800, 6 * 1024 ** 3, True),
+                             ("on", 60, 0, True), ("off", 9 * 3600, 0, False)):
+        monkeypatch.setattr(settings, "get", lambda m=m: {**cur, "video": {**cur["video"], "save_space": m}})
+        assert remote.wanted({"duration": d}, size=size) is want, (m, d, size)
+    tr = {"words": [{"w": "hi", "s": 3600.0, "e": 3600.5}], "segments": [{"text": "hi", "s": 3600.0, "e": 3601.0}], "language": "en"}
+    clip = {"id": 1, "start": 3600.0, "end": 3630.0, "hook_src": [3600.0, 3630.0]}
+    t2, c2 = remote.shifted(tr, clip, 3594.0)
+    assert (c2["start"], c2["end"]) == (6.0, 36.0) and c2["hook_src"] == [6.0, 36.0]
+    assert t2["words"][0]["s"] == 6.0 and t2["segments"][0]["e"] == 7.0 and tr["words"][0]["s"] == 3600.0   # original untouched

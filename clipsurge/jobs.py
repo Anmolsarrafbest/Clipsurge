@@ -140,7 +140,7 @@ def redo(jid, step, through_end=False):
             _drop_auto_webcam(j)
         j["state"] = "queued"; j["error"] = None
     if step <= 0:
-        for p in list(jd.glob("source.*")):
+        for p in list(jd.glob("source.*")) + list(jd.glob("sound.*")) + [jd / "light.json", jd / "stream.json"]:
             try: p.unlink()
             except Exception: pass
     elif step == 1:
@@ -214,7 +214,8 @@ def run_job(jid, start=0, stop=4):
         if start <= 0:
             stage(0, ["Read video info", "Download video", "Download audio", "Merge"] if is_url else ["Read file", "Copy file"])
             video, title, info = analyze.ingest(job["source"], jd, log, T)
-            update(jid, lambda j: j.update(title=title or j["title"], info=info, video=video.name))
+            light = bool(info.pop("light", False)); info.pop("full_size", None)
+            update(jid, lambda j: j.update(title=title or j["title"], info=info, **({"light": True, "sound": video.name, "video": None} if light else {"video": video.name})))
             try: from . import library; library.sync_async()      # the folder is named after the real title
             except Exception: pass
         else:
@@ -238,7 +239,9 @@ def run_job(jid, start=0, stop=4):
             yt = "youtube.com" in job["source"] or "youtu.be" in job["source"]
             use_chat = feat["chat_replay"] and extras.chat_site(job["source"]) is not None
             use_cmt = feat.get("comment_times", True) and yt
-            use_ocr = st["mode"] == "gaming" and feat["ocr"]
+            light = bool(load(jid).get("light"))
+            use_ocr = st["mode"] == "gaming" and feat["ocr"] and not light
+            if light and st["mode"] == "gaming" and feat["ocr"]: log("Save space: on-screen text is skipped (only the sound was downloaded)")
             use_ai = feat["llm_rating"] and bool(llm.model_id("rating"))
             names = (["Loudness map"] + (["Chat replay"] if use_chat else []) + (["Viewer comments"] if use_cmt else []) + (["Read on-screen text"] if use_ocr else [])
                      + (["Sound events"] if feat.get("sounds", True) else []) + (["Picture motion"] if feat.get("motion") else [])
@@ -273,7 +276,7 @@ def run_job(jid, start=0, stop=4):
                     ev = senses.sounds(jd / "audio.wav", info["duration"]); sig["sound"] = np.max([ev[k] for k in ev], axis=0)
                     T.done("Sound events", f"{int((sig['sound'] > 0.3).sum())} seconds with a notable sound")
                 except Exception as e: log(f"Sound events skipped ({type(e).__name__})"); T.done("Sound events", "skipped")
-            if feat.get("motion"):
+            if feat.get("motion") and not light:
                 T.set("Picture motion", None, "Measuring how much the picture changes")
                 try:
                     from . import senses
@@ -311,24 +314,28 @@ def run_job(jid, start=0, stop=4):
         log(traceback.format_exc()[-600:])
 
 def _ensure_source(jid, T, log):
-    """The source video, fetched again first if it was deleted from the Transfers tab to free disk space."""
+    """The source video (or, for Save space jobs, the sound), fetched again first if it was deleted to free disk space."""
     job = load(jid); jd = JOBS / jid
     if job.get("video") and (jd / job["video"]).exists(): return jd / job["video"]
+    if job.get("light") and job.get("sound") and (jd / job["sound"]).exists(): return jd / job["sound"]
     log("The source video was deleted to save space: getting it again")
     video, title, info = analyze.ingest(job["source"], jd, log, T)
-    update(jid, lambda j: j.update(info=info, video=video.name))
+    light = bool(info.pop("light", False)); info.pop("full_size", None)
+    update(jid, lambda j: j.update(info=info, **({"light": True, "sound": video.name, "video": None} if light else {"video": video.name})))
     return video
 
 def render_all(jid, tr, log, only=None):
     T = PROG.setdefault(jid, Tracker(jid))
     video = _ensure_source(jid, T, log)
     job = load(jid); st = job["settings"]; jd = JOBS / jid
+    light = bool(job.get("light")) and not (job.get("video") and (jd / job["video"]).exists())
+    if light: from . import remote
     if "webcam" not in job:   # find the webcam once per video, reuse for every clip
         if settings.get()["features"]["webcam_detect"]:
             try:
-                box = render.detect_webcam(video, job["info"]["duration"], job["info"]["width"],
-                                           job["info"]["height"],
-                                           prog=lambda f: T.set("Find webcam", f, f"{int(f * 100)}% of 30 sample frames"))
+                box = render.detect_webcam(remote.stream(jid)["v"] if light else video, job["info"]["duration"], job["info"]["width"],
+                                           job["info"]["height"], n=10 if light else 30,
+                                           prog=lambda f: T.set("Find webcam", f, f"{int(f * 100)}% of {10 if light else 30} sample frames"))
             except Cancelled: raise
             except Exception as e:
                 box = None; log(f"webcam detect: {e}")
@@ -355,11 +362,16 @@ def render_all(jid, tr, log, only=None):
             T.set(name, f, f"{int(f * 100)}% · {c['note']}")
         out = jd / "clips" / f"clip{cid}.mp4"; out.parent.mkdir(exist_ok=True)
         try:
-            oi = {}
-            used = render.render_clip(video, job["info"], tr, clip, out, st["layout"],
+            oi = {}; src, tr_c, clip_c, off = video, tr, clip, 0.0
+            if light:                         # fetch just this part of the picture, then render it like a normal source
+                cprog(0.01, "Fetching this part of the video")
+                src, off = remote.piece(jid, float(clip["start"]), float(clip["end"]), log=lambda m: log(f"clip {cid}: {m}"))
+                tr_c, clip_c = remote.shifted(tr, clip, off)
+            used = render.render_clip(src, job["info"], tr_c, clip_c, out, st["layout"],
                                       clip.get("caption_style") or st["captions"],
                                       st["captions"] != "off", log, cprog, st["mode"], job.get("webcam"),
                                       st.get("narration"), st.get("censor"), out_info=oi)
+            if off and oi.get("hook_src"): oi["hook_src"] = [round(oi["hook_src"][0] + off, 2), round(oi["hook_src"][1] + off, 2)]
             extra = {k: oi[k] for k in ("hook", "hook_src") if k in oi}
             setc(cid, status="done", file=f"clips/{out.name}", layout_used=used,
                  rev=clip.get("rev", 0) + 1, fx={k: v for k, v in oi.items() if k not in ("hook", "hook_src")}, **extra)

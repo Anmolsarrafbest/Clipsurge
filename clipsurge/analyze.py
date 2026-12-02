@@ -17,9 +17,38 @@ def probe(path):
     return {"duration": float(j["format"]["duration"]),
             "width": int(v["width"]), "height": int(v["height"])}
 
+def probe_sound(path):
+    out = subprocess.run([FFPROBE, "-v", "error", "-print_format", "json", "-show_format", str(path)], capture_output=True, text=True).stdout
+    return float(json.loads(out)["format"]["duration"])
+
+def _ingest_light(src, jobdir, log, T, y, info, hook):
+    """Save space: download only the sound; remember the picture's stream for later. Returns (sound_path, title, info)."""
+    import yt_dlp
+    from . import remote
+    s = remote.resolve(src, info)
+    (jobdir / "stream.json").write_text(json.dumps(s), "utf-8")
+    log("Save space: downloading only the sound now. Clipsurge fetches just the seconds of picture each clip needs later.")
+    opts = {**y.params, "format": "ba[ext=m4a]/ba/b", "outtmpl": str(jobdir / "sound.%(ext)s"), "progress_hooks": [hook], "postprocessor_hooks": []}
+    opts.pop("merge_output_format", None)
+    with yt_dlp.YoutubeDL(opts) as y2:
+        y2.extract_info(src, download=True)
+    files = [p for p in jobdir.glob("sound.*") if p.suffix not in (".part", ".json", ".ytdl")]
+    if not files: raise RuntimeError("download produced no sound file")
+    li = {"duration": probe_sound(files[0]), "width": s["width"], "height": s["height"], "light": True, "full_size": s.get("size") or 0}
+    (jobdir / "light.json").write_text(json.dumps({**li, "title": info.get("title")}), "utf-8")
+    if T:
+        for n in ("Download video", "Download audio", "Merge"): T.done(n, "sound only (Save space)" if n == "Download audio" else "skipped (Save space)")
+    return files[0], info.get("title"), li
+
 def ingest(src, jobdir, log, T=None):
     jobdir = Path(jobdir)
     title = None
+    snd = [p for p in jobdir.glob("sound.*") if p.suffix not in (".part", ".json", ".ytdl", ".tmp")]
+    if snd and (jobdir / "light.json").exists() and not list(jobdir.glob("*.part")):     # resume a Save space job
+        li = json.loads((jobdir / "light.json").read_text("utf-8")); li.pop("title", None)
+        if T:
+            for n in ("Read video info", "Download video", "Download audio", "Merge"): T.done(n, "already done")
+        return snd[0], None, li
     have = [p for p in jobdir.glob("source.*") if p.suffix not in (".part", ".json", ".ytdl", ".tmp")]
     if have and not list(jobdir.glob("*.part")):          # resume: download already finished
         try:
@@ -73,6 +102,10 @@ def ingest(src, jobdir, log, T=None):
             info = y.extract_info(src, download=False)
             title = info.get("title")
             T and T.done("Read video info", title or "")
+            from . import remote
+            size = sum(int(f.get("filesize") or f.get("filesize_approx") or 0) for f in (info.get("requested_formats") or [info]))
+            if remote.wanted(info, size=size):
+                return _ingest_light(src, jobdir, log, T, y, info, hook)
             y.process_ie_result(info, download=True)
         files = [p for p in jobdir.glob("source.*") if p.suffix not in (".part", ".json", ".ytdl")]
         if not files:

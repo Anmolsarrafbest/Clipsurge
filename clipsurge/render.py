@@ -45,7 +45,7 @@ def _detect_webcam_haar(video, duration, fw, fh, n=30, prog=None):
         t = duration * (0.04 + 0.92 * i / max(1, n - 1))
         r = subprocess.run([FFMPEG, "-v", "error", "-ss", f"{t:.2f}", "-i", str(video), "-frames:v", "1",
                             "-vf", f"scale={sw}:{sh}", "-f", "rawvideo", "-pix_fmt", "bgr24", "-"],
-                           capture_output=True, env=_ENV)
+                           capture_output=True, env=_ENV, timeout=60)
         if len(r.stdout) == sw * sh * 3:
             sm = np.frombuffer(r.stdout, np.uint8).reshape(sh, sw, 3)
             f = cas.detectMultiScale(cv2.cvtColor(sm, cv2.COLOR_BGR2GRAY), 1.2, 5, minSize=(30, 30))
@@ -82,7 +82,7 @@ def detect_webcam(video, duration, fw, fh, n=30, prog=None):
     for i in range(n):
         tt = duration * (0.04 + 0.92 * i / max(1, n - 1))
         r = subprocess.run([FFMPEG, "-v", "error", "-ss", f"{tt:.2f}", "-i", str(video), "-frames:v", "1",
-                            "-vf", f"scale={sw}:{sh}", "-f", "rawvideo", "-pix_fmt", "bgr24", "-"], capture_output=True, env=_ENV)
+                            "-vf", f"scale={sw}:{sh}", "-f", "rawvideo", "-pix_fmt", "bgr24", "-"], capture_output=True, env=_ENV, timeout=60)
         if len(r.stdout) == sw * sh * 3:
             im = np.frombuffer(r.stdout, np.uint8).reshape(sh, sw, 3)
             g = cv2.cvtColor(im, cv2.COLOR_BGR2GRAY).astype(np.float32)

@@ -254,6 +254,7 @@ def write_otio(job, jobdir):
     and other editors that read OpenTimelineIO (and CMX EDL)."""
     import opentimelineio as otio
     fps = 30.0
+    if not job.get("video"): return None          # Save space: there is no full video file to point the timeline at
     video = (Path(jobdir) / job["video"]).resolve()
     tl = otio.schema.Timeline(name=job["title"] or "Clipsurge")
     tr = otio.schema.Track(name="Clipsurge moments", kind=otio.schema.TrackKind.Video)

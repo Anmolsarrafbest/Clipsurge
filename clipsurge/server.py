@@ -400,7 +400,7 @@ def job_energy(jid: str):
     f = JOBS / jid / "energy.json"
     if not f.exists():
         j = jobs.load(jid)
-        e = analyze.audio_energy(JOBS / jid / j["video"])
+        e = analyze.audio_energy(JOBS / jid / (j.get("video") or j.get("sound")))
         mx = float(e.max()) or 1.0
         f.write_text(json.dumps([round(float(x) / mx, 3) for x in e]), "utf-8")
     return json.loads(f.read_text("utf-8"))
@@ -417,13 +417,12 @@ def job_frame(jid: str, t: float, w: int = 960):
     import subprocess
     from .render import _ENV
     from .config import FFMPEG
-    j = jobs.load(jid)
-    r = subprocess.run([FFMPEG, "-v", "error", "-ss", f"{max(0, t):.2f}", "-i", str(JOBS / jid / j["video"]),
-                        "-frames:v", "1", "-vf", f"scale={min(1920, w)}:-2", "-q:v", "4", "-f", "image2pipe", "-vcodec", "mjpeg", "-"],
-                       capture_output=True, env=_ENV)
-    if not r.stdout: raise HTTPException(404)
+    from . import remote
+    try: img = remote.frame(jid, t, w)      # the local file, or the site's stream for Save space videos
+    except Exception: img = b""
+    if not img: raise HTTPException(404)
     from fastapi.responses import Response
-    return Response(r.stdout, media_type="image/jpeg", headers={"Cache-Control": "max-age=3600"})
+    return Response(img, media_type="image/jpeg", headers={"Cache-Control": "max-age=3600"})
 
 @app.get("/api/jobs/{jid}/clips/{cid}/poster")
 def clip_poster(jid: str, cid: int):
@@ -442,8 +441,18 @@ def clip_poster(jid: str, cid: int):
 @app.get("/api/jobs/{jid}/thumb")
 def job_thumb(jid: str):
     j = jobs.load(jid)
+    at = min(30, max(1, (j.get("info") or {}).get("duration", 60) * 0.1))
+    if j.get("light") and not j.get("video"):       # Save space: one frame from the stream, kept on disk
+        t = JOBS / jid / "thumb.jpg"
+        if not t.exists():
+            from . import remote
+            try: img = remote.frame(jid, at, 480)
+            except Exception: img = b""
+            if not img: raise HTTPException(404)
+            t.write_bytes(img)
+        return FileResponse(t, headers={"Cache-Control": "max-age=86400"})
     if not j.get("video"): raise HTTPException(404)
-    t = fsbrowse.thumb(str(JOBS / jid / j["video"]), at=min(30, max(1, (j.get("info") or {}).get("duration", 60) * 0.1)))
+    t = fsbrowse.thumb(str(JOBS / jid / j["video"]), at=at)
     if not t: raise HTTPException(404)
     return FileResponse(t, headers={"Cache-Control": "max-age=86400"})
 
@@ -1294,6 +1303,8 @@ def _drop_source(jid):
     j = jobs.load(jid)
     if j["state"] in ("running", "queued"): raise HTTPException(400, "Wait for this video to finish first")
     freed = 0
+    try: from . import remote; freed += remote.clean(jid)      # Save space pieces: fetched again when needed
+    except Exception: pass
     for name in (j.get("video"), "audio.wav"):
         p = JOBS / jid / name if name else None
         if p and p.is_file():
