@@ -713,13 +713,31 @@ def _llm_rate(cands, mode, log, brief=None):
     try:
         from . import insights; wants += insights.llm_hint(mode)
     except Exception: pass
-    res = llm.chat_json(
-        "You pick viral short-video moments. For each candidate rate 0-100 how well it works "
+    sysmsg = ("You pick viral short-video moments. For each candidate rate 0-100 how well it works "
         "as a standalone short (hook, emotion, surprise, clear payoff). Write titles and hashtags in the same "
         "language and script as the transcript (never mix in English letters unless the transcript does). " + wants + "Reply ONLY with a JSON "
-        'array: [{"id":0,"score":0-100,"title":"max 8 words catchy title","hashtags":["#a","#b"],"idea":""}]',
-        f"Video type: {mode}\nCandidates:\n{json.dumps(items)}", role="rating")
-    if not isinstance(res, list):
-        log("LLM reply unusable: heuristic scoring only")
-        return {}
-    return {int(r["id"]): r for r in res if isinstance(r, dict) and "id" in r}
+        'array: [{"id":0,"score":0-100,"title":"max 8 words catchy title","hashtags":["#a","#b"],"idea":""}]')
+    # small batches, each saved as soon as it is rated: a slow local model that times out loses one batch, not all,
+    # and a retried job reuses every batch already rated instead of starting over
+    import hashlib
+    from .config import DATA
+    cdir = DATA / "cache" / "rating"; cdir.mkdir(parents=True, exist_ok=True)
+    out, failed, B = {}, 0, 10
+    for b0 in range(0, len(items), B):
+        part = items[b0:b0 + B]
+        key = hashlib.sha1(json.dumps([llm.model_id("rating"), mode, sysmsg, part], ensure_ascii=False).encode()).hexdigest()[:20]
+        f = cdir / f"{key}.json"; res = None
+        if f.exists():
+            try: res = json.loads(f.read_text("utf-8")) or None
+            except Exception: res = None
+        for attempt in range(2 if res is None else 0):
+            try: res = llm.chat_json(sysmsg, f"Video type: {mode}\nCandidates:\n{json.dumps(part)}", role="rating")
+            except Exception as e: res = None; log(f"AI rating batch {b0 // B + 1}: {type(e).__name__}")
+            if isinstance(res, list):
+                if res: f.write_text(json.dumps(res), "utf-8")         # an empty reply is not worth keeping
+                break
+        if not isinstance(res, list): failed += 1; continue
+        out.update({int(r["id"]): r for r in res if isinstance(r, dict) and "id" in r})
+    if failed: log(f"AI rating: {failed} of {(len(items) + B - 1) // B} batches got no usable reply; those moments use audio + speech scoring")
+    if not out: log("LLM reply unusable: heuristic scoring only")
+    return out

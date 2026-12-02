@@ -8,7 +8,7 @@ Idea: audio alone cannot say WHO talks on a single mic, so combine
 Faces come from YuNet (OpenCV FaceDetectorYN, much better than Haar on small or turned faces),
 Haar is the fallback when the model file is missing.
 """
-import subprocess
+import os, subprocess
 from pathlib import Path
 import cv2
 import numpy as np
@@ -173,11 +173,37 @@ def analyse(video, start, end, fw, fh, words, prog=None):
             others = [med[j] for j in vis if j != i]
             if len(others) >= 2 and med[i] > 2.2 * float(np.median(others)):
                 bad.add(i)
+    bad |= fake_faces(a)
     if bad:
         a["ids"] = [i for i in ids if i not in bad]
         a["tracks"] = {i: a["tracks"][i] for i in a["ids"]}
     return a
 
+
+def fake_faces(a):
+    """Faces that are not people: a poster, painting or photo (the box stays exactly still while its lips never move;
+    real people drift and the detector jitters on them), and faces printed on someone's clothes (smaller than a face
+    right above them, about two face heights lower, in at least half of the frames they share)."""
+    out = set(); ids = a["ids"]; T = a["tracks"]
+    for i in ids:
+        fr = sorted(T[i])
+        if len(fr) < 3 * FPS: continue
+        B = np.array([T[i][f] for f in fr], float); w = float(np.median(B[:, 2]))
+        cx, cy = B[:, 0] + B[:, 2] / 2, B[:, 1] + B[:, 3] / 2
+        still = max(np.std(cx), np.std(cy)) < 0.012 * w and np.std(B[:, 2]) < 0.015 * w
+        lips = np.nanmedian(a["scores"][i]) if np.isfinite(a["scores"][i]).any() else 0.0
+        if still and lips < 0.5: out.add(i)
+    for i in ids:
+        shared = printed = 0
+        for f, (x, y, w, h) in T[i].items():
+            above = [T[j][f] for j in ids if j != i and f in T[j]]
+            if not above: continue
+            shared += 1
+            for X, Y, Wd, Hd in above:
+                dx = abs((x + w / 2) - (X + Wd / 2)) / Wd; dy = ((y + h / 2) - (Y + Hd / 2)) / Hd
+                if h <= 0.85 * Hd and 1.2 <= dy <= 2.8 and dx <= 0.8: printed += 1; break
+        if shared >= 4 and printed >= 0.5 * shared: out.add(i)
+    return out
 
 def _shots(a):
     n, cuts = a["n"], a["cuts"] + [a["n"]]
@@ -386,9 +412,17 @@ def plan(video, start, end, fw, fh, words, prog=None, log=None, duration=None):
             if turns: vf = voice.frames(turns, a["n"], FPS)
         except Exception as e:
             log and log(f"Voice turns skipped ({type(e).__name__}: {e})")
+        try:                                   # 1st choice: the audio-visual speaker model (watches and listens)
+            from . import asd
+            if os.environ.get("CLIPSURGE_NO_ASD") != "1" and asd.ensure(log):
+                tk = asd.talk(video, start, end, fw, fh, a, FPS, prog=(lambda f: prog and prog(min(1.0, 0.7 + 0.3 * f))))
+                who = decide_lips(a, tk, vf); how = "speaker model" + ("+voice" if vf is not None else ""); a["talk"] = tk
+        except Exception as e:
+            who = None; log and log(f"Speaker model skipped ({type(e).__name__}: {e})")
         try:
             from . import lips
-            if lips.available() and lips.ensure(log):
+            if who is not None: pass
+            elif lips.available() and lips.ensure(log):
                 frames, rate = lips.measure(video, start, end, fw, fh, prog=(lambda f: prog and prog(min(1.0, 0.7 + 0.3 * f))))
                 tk = lips.talk(a, frames, rate, lips.envelope(video, start, end, len(frames), rate), FPS)
                 who = decide_lips(a, tk, vf); how = "lips" + ("+voice" if vf is not None else "")

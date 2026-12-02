@@ -962,3 +962,23 @@ def test_save_space_auto_rule_and_time_shift(monkeypatch):
     t2, c2 = remote.shifted(tr, clip, 3594.0)
     assert (c2["start"], c2["end"]) == (6.0, 36.0) and c2["hook_src"] == [6.0, 36.0]
     assert t2["words"][0]["s"] == 6.0 and t2["segments"][0]["e"] == 7.0 and tr["words"][0]["s"] == 3600.0   # original untouched
+
+def test_fake_faces_posters_and_shirt_prints_are_not_people():
+    from clipsurge import speaker
+    F = int(speaker.FPS); n = 10 * F; rng = np.random.default_rng(3)
+    host = {f: (800 + rng.normal(0, 6), 300 + rng.normal(0, 5), 200 + rng.normal(0, 3), 220) for f in range(n)}
+    shirt = {f: (host[f][0] + 60, host[f][1] + 2.0 * 220, 90, 100) for f in range(n)}                  # printed on the host's shirt
+    poster = {f: (100.0, 100.0, 150.0, 170.0) for f in range(n)}                                       # never moves
+    guest = {f: (1400 + rng.normal(0, 6), 320 + rng.normal(0, 5), 190, 210) for f in range(n)}
+    a = {"ids": [0, 1, 2, 3], "tracks": {0: host, 1: shirt, 2: poster, 3: guest}, "n": n,
+         "scores": {0: np.full(n, 2.0), 1: np.full(n, 0.1), 2: np.full(n, 0.0), 3: np.full(n, 1.5)}}
+    assert speaker.fake_faces(a) == {1, 2}
+
+def test_speaker_model_sound_features_match_the_reference():
+    from clipsurge import asd
+    x = (np.random.default_rng(0).normal(size=16000) * 3000).astype(np.float32)
+    m = asd.mfcc(x)
+    assert m.shape == (99, 13) and np.isfinite(m).all()
+    # first values of python_speech_features.mfcc(x, 16000, numcep=13, winlen=0.025, winstep=0.010), checked once
+    ref = np.array([21.9736, -37.1676, -10.4521, -12.4257, -11.5501, -10.4423, -1.9413, -0.7033, -5.0353, -9.7293, -2.8535, -1.5947, -0.8879], np.float32)
+    assert np.allclose(m[0], ref, atol=1e-3)
