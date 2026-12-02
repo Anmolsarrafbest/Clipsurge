@@ -1,13 +1,19 @@
 # Copyright (c) 2026 unlimitedera. All Rights Reserved.
-"""Update checker: compares this install with the main branch on GitHub and can update itself.
+"""Update checker: compares this install with the newest SIGNED update on GitHub and can update itself.
 
-Zip installs (made by install.ps1) remember their commit in `.version`. Git clones use `git pull --ff-only`.
+Every update is a GitHub release with a `clipsurge-update.json` manifest: the commit, the SHA-256 of every file in it,
+and an Ed25519 signature made with a private key that never leaves the author's computer (deploy/sign_update.py).
+Zip installs only accept an update when the signature matches PUBKEY below and every downloaded file matches the
+manifest (nothing missing, nothing extra, nothing changed). A hacked GitHub account alone cannot push code this way.
+Zip installs remember their commit in `.version`. Git clones (developers) use `git pull --ff-only`.
 Your data, secrets, .venv and tools folders are never touched."""
 import hashlib, json, os, py_compile, shutil, subprocess, sys, tempfile, threading, time, urllib.request, zipfile
 from pathlib import Path
 from .config import ROOT
 
 REPO = "unlimitedera/Clipsurge"
+PUBKEY = "Okg+G3tRkaXNjpQ+R/HFCrIObWwflru44rzPfUWlozs="          # Ed25519 public key of the update signing key (base64)
+MANIFEST = "clipsurge-update.json"
 BRANCH = "main"
 KEEP = {"data", "secrets", ".venv", "tools", ".git", "_demo", "__pycache__"}
 VFILE = ROOT / ".version"
@@ -25,6 +31,39 @@ def _get(url, timeout=15):
 def _git(*a):
     return subprocess.run(["git", *a], cwd=str(ROOT), capture_output=True, text=True, timeout=120,
                           **__import__('clipsurge.osx', fromlist=['bg']).bg())
+
+def _canon(m):
+    return json.dumps({k: v for k, v in m.items() if k != "sig"}, sort_keys=True, separators=(",", ":")).encode()
+
+def verify_manifest(m, pubkey=None):
+    """Raises unless the manifest is signed by the update key."""
+    import base64
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+    if not isinstance(m, dict) or m.get("app") != "Clipsurge" or not isinstance(m.get("files"), dict) or not m.get("sha"):
+        raise RuntimeError("The update description is not valid.")
+    try: Ed25519PublicKey.from_public_bytes(base64.b64decode(pubkey or PUBKEY)).verify(base64.b64decode(m.get("sig", "")), _canon(m))
+    except Exception: raise RuntimeError("The update's signature is not valid, so it was not installed.")
+    return m
+
+def tree_hashes(src):
+    """{relative/path: sha256} for every file under src."""
+    out = {}
+    for p in sorted(Path(src).rglob("*")):
+        if p.is_file(): out[p.relative_to(src).as_posix()] = hashlib.sha256(p.read_bytes()).hexdigest()
+    return out
+
+def check_tree(src, m):
+    """Raises unless the unpacked files are exactly the signed ones."""
+    got, want = tree_hashes(src), m["files"]
+    bad = sorted(set(got) ^ set(want)) + sorted(k for k in set(got) & set(want) if got[k] != want[k])
+    if bad: raise RuntimeError(f"The downloaded update does not match its signed file list ({len(bad)} files, for example {bad[0]}). Nothing was changed.")
+
+def latest_signed():
+    """The newest signed update: the manifest of the latest GitHub release, checked against PUBKEY."""
+    rel = json.loads(_get(f"https://api.github.com/repos/{REPO}/releases/latest"))
+    a = next((x for x in rel.get("assets", []) if x.get("name") == MANIFEST), None)
+    if not a: raise RuntimeError("The latest release has no signed update.")
+    return verify_manifest(json.loads(_get(a["browser_download_url"], 60)))
 
 def mode():
     return "git" if (ROOT / ".git").exists() else "zip"
@@ -51,9 +90,13 @@ def check(force=False):
     out = {"mode": mode(), "current": (cur or "")[:7], "current_date": cdate, "available": False,
            "latest": "", "latest_date": "", "message": "", "commits": [], "error": ""}
     try:
-        L = json.loads(_get(f"https://api.github.com/repos/{REPO}/commits/{BRANCH}"))
-        sha = L["sha"]; out.update(latest=sha[:7], full=sha, latest_date=L["commit"]["committer"]["date"],
-                                    message=L["commit"]["message"].split("\n")[0])
+        if mode() == "git":
+            L = json.loads(_get(f"https://api.github.com/repos/{REPO}/commits/{BRANCH}"))
+            sha = L["sha"]; out.update(latest=sha[:7], full=sha, latest_date=L["commit"]["committer"]["date"],
+                                        message=L["commit"]["message"].split("\n")[0])
+        else:                                                         # zip installs only ever move to a signed update
+            M = latest_signed(); sha = M["sha"]
+            out.update(latest=sha[:7], full=sha, latest_date=M.get("date", ""), message=M.get("note", ""), signed=True)
         if cur and cur != sha:
             try:
                 C = json.loads(_get(f"https://api.github.com/repos/{REPO}/compare/{cur}...{sha}"))
@@ -68,6 +111,8 @@ def check(force=False):
         elif not cur:
             out["available"] = True; out["unknown_version"] = True
             out["commits"] = [{"sha": sha[:7], "message": out["message"], "date": out["latest_date"]}]; out["count"] = 1
+    except RuntimeError as e:
+        out["error"] = str(e)
     except Exception as e:
         out["error"] = "Could not reach GitHub" + (" (rate limit, try later)" if "403" in str(e) else "")
     if not out["error"]:
@@ -114,11 +159,18 @@ def _apply(sha):
             _set(stage="Downloading the update", pct=10)
             tmp = Path(tempfile.mkdtemp(prefix="clipsurge-upd-"))
             try:
+                _set(stage="Checking the update's signature", pct=8)
+                M = latest_signed()
+                if M["sha"] != sha: raise RuntimeError("The signed update changed while updating. Try again.")
                 z = tmp / "u.zip"; z.write_bytes(_get(f"https://github.com/{REPO}/archive/{sha}.zip", 180))
                 _set(stage="Unpacking", pct=35)
-                with zipfile.ZipFile(z) as f: f.extractall(tmp / "x")
+                with zipfile.ZipFile(z) as f:
+                    for n in f.namelist():                          # never write outside the folder
+                        if n.startswith("/") or ".." in Path(n).parts: raise RuntimeError("The update contains an unsafe path.")
+                    f.extractall(tmp / "x")
                 src = next((tmp / "x").iterdir())
-                _set(stage="Checking the new files", pct=45)
+                _set(stage="Checking every file against the signed list", pct=45)
+                check_tree(src, M)
                 for p in src.rglob("*.py"):                         # a broken file must never replace a working install
                     py_compile.compile(str(p), cfile=str(tmp / "chk.pyc"), doraise=True)
                 _set(stage="Installing the new files", pct=55)

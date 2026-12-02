@@ -787,3 +787,51 @@ def test_community_model_is_only_used_when_its_signature_checks_out(monkeypatch,
     r = learn.pull(); assert not r["updated"] and r["trust"] == "bad" and not learn.COMM.exists()
     served["m"] = good                                                  # genuine: used and marked verified
     r = learn.pull(); assert r["updated"] and r["trust"] == "verified" and learn.community()["_trust"] == "verified"
+
+def _signed_update(tmp_path, files, key, sha="a" * 40):
+    import base64, io, zipfile, hashlib, json as _j
+    from clipsurge import updater
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        for n, b in files.items(): z.writestr(f"Clipsurge-{sha}/{n}", b)
+    m = {"app": "Clipsurge", "sha": sha, "date": "2026-12-02T00:00:00Z", "note": "test", "files": {n: hashlib.sha256(b).hexdigest() for n, b in files.items()}}
+    m["sig"] = base64.b64encode(key.sign(updater._canon(m))).decode()
+    return m, buf.getvalue()
+
+def test_updater_only_installs_a_correctly_signed_update(monkeypatch, tmp_path):
+    import base64, os as _os, json as _j
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from cryptography.hazmat.primitives import serialization
+    from clipsurge import updater
+    key, other = Ed25519PrivateKey.generate(), Ed25519PrivateKey.generate()
+    pub = base64.b64encode(key.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)).decode()
+    monkeypatch.setattr(updater, "PUBKEY", pub)
+    root = tmp_path / "install"; root.mkdir(); (root / "keep.py").write_text("old = 1\n")
+    monkeypatch.setattr(updater, "ROOT", root); monkeypatch.setattr(updater, "VFILE", root / ".version")
+    monkeypatch.setattr(updater, "_pip", lambda: None); monkeypatch.setattr(updater.time, "sleep", lambda *_: None)
+    launched = []
+    monkeypatch.setattr(updater.subprocess, "Popen", lambda *a, **k: launched.append(a))
+    class Exit(BaseException): pass
+    def _exit(code): raise Exit()
+    monkeypatch.setattr(_os, "_exit", _exit)
+    good = {"keep.py": b"new = 2\n", "web/app.js": b"x"}
+    def run(manifest, zipbytes):
+        served = {"m": manifest, "z": zipbytes}
+        monkeypatch.setattr(updater, "latest_signed", lambda: updater.verify_manifest(served["m"]))
+        monkeypatch.setattr(updater, "_get", lambda url, timeout=15: served["z"])
+        updater._state.update(stage="idle", error="")
+        try: updater._apply(manifest["sha"])
+        except Exit: return "installed"
+        return updater._state["error"]
+    m, z = _signed_update(tmp_path, good, other)                              # signed with the wrong key
+    assert "signature" in run(m, z) and (root / "keep.py").read_text() == "old = 1\n"
+    m, z = _signed_update(tmp_path, good, key)
+    _, z2 = _signed_update(tmp_path, {**good, "keep.py": b"evil = 1\n"}, key)   # a file changed after signing
+    assert "does not match" in run(m, z2) and (root / "keep.py").read_text() == "old = 1\n"
+    _, z3 = _signed_update(tmp_path, {**good, "extra.py": b"import os\n"}, key)  # an extra file
+    assert "does not match" in run(m, z3) and not (root / "extra.py").exists()
+    _, z4 = _signed_update(tmp_path, {"keep.py": good["keep.py"]}, key)          # a file missing
+    assert "does not match" in run(m, z4)
+    assert not launched
+    assert run(m, z) == "installed" and (root / "keep.py").read_text() == "new = 2\n" and (root / "web/app.js").exists()
+    assert _j.loads((root / ".version").read_text())["sha"] == m["sha"] and launched
