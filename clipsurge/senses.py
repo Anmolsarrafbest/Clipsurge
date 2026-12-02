@@ -39,7 +39,7 @@ def sounds(wav_path, duration=None):
 def motion(video, duration, fps=2):
     """(change per second 0..1, scene-cut seconds). Reads the picture at 64x36 grey, so it is cheap even for 4K."""
     p = subprocess.Popen([FFMPEG, "-v", "error", "-i", str(video), "-an", "-vf", f"fps={fps},scale=64:36:flags=area,format=gray", "-f", "rawvideo", "-"],
-                         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, creationflags=0x08000000 if os.name == "nt" else 0)
+                         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, **__import__('clipsurge.osx', fromlist=['bg']).bg())
     prev, diffs = None, []
     fs = 64 * 36
     while True:

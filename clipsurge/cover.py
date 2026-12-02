@@ -53,8 +53,9 @@ def _crop(img, ratio, game=False):
 
 def _font(size, arabic=False):
     from PIL import ImageFont
-    for f in (() if arabic else ("C:/Windows/Fonts/ariblk.ttf",)) + ("C:/Windows/Fonts/arialbd.ttf", "C:/Windows/Fonts/segoeuib.ttf", "/Library/Fonts/Arial Bold.ttf", "/usr/share/fonts/truetype/noto/NotoSansArabic-Bold.ttf", "/Library/Fonts/Arial Black.ttf",
-              "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"):
+    from . import osx
+    for f in [osx.font(k) for k in (("arabic", "bold") if arabic else ("black", "bold"))]:
+        if not f: continue
         try: return ImageFont.truetype(f, size)
         except Exception: pass
     return ImageFont.load_default()

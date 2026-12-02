@@ -69,7 +69,7 @@ def offload(item_id):
         except Exception: pass
         exe = shutil.which("lms") or next((str(c) for c in (Path.home() / ".lmstudio" / "bin" / "lms.exe", Path.home() / ".lmstudio" / "bin" / "lms") if c.exists()), None)
         if exe:
-            r = subprocess.run([exe, "unload", name], capture_output=True, text=True, timeout=30, creationflags=0x08000000)
+            r = subprocess.run([exe, "unload", name], capture_output=True, text=True, timeout=30, **__import__('clipsurge.osx', fromlist=['bg']).bg())
             if r.returncode == 0: return {"offloaded": [name]}
             raise RuntimeError((r.stderr or r.stdout or "LM Studio could not unload it").strip()[:200])
         raise RuntimeError(f"This version of LM Studio cannot be told to unload from here. Eject \"{name}\" in the LM Studio window instead.")

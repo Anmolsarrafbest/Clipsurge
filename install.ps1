@@ -25,7 +25,7 @@ function Have($c) { [bool](Get-Command $c -ErrorAction SilentlyContinue) }
 Write-Host ""
 Write-Host "Clipsurge installer" -ForegroundColor Green
 Write-Host "Copyright (c) 2026 unlimitedera. All Rights Reserved."
-Write-Host "Clipsurge is proprietary software. Installing and using it requires permission from the author (see LICENSE)."
+Write-Host "Free to install and use. See LICENSE."
 Write-Host "Install folder: $Dir"
 
 if ($env:OS -ne "Windows_NT") { Fail "This installer is for Windows." }

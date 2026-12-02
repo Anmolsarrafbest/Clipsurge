@@ -28,12 +28,12 @@ def get_settings():
     return {"settings": settings.public(), "presets": llm.PRESETS, "youtube": youtube.state(),
             "mcp": {
                 "json": {"mcpServers": {"clipsurge": {
-                    "command": str(ROOT / ".venv/Scripts/python.exe").replace("\\", "/"),
+                    "command": str(__import__("clipsurge.osx", fromlist=["x"]).venv_python(ROOT)).replace("\\", "/"),
                     "args": ["-m", "clipsurge.mcp_server"],
                     "env": {"PYTHONPATH": str(ROOT).replace("\\", "/")}}}},
                 "claude_code": f'claude mcp add clipsurge --env PYTHONPATH={str(ROOT).replace(chr(92), "/")} -- '
-                               f'{str(ROOT / ".venv/Scripts/python.exe").replace(chr(92), "/")} -m clipsurge.mcp_server',
-                "hermes": f'hermes mcp add clipsurge --command "{str(ROOT / ".venv/Scripts/python.exe").replace(chr(92), "/")}" '
+                               f'{str(__import__("clipsurge.osx", fromlist=["x"]).venv_python(ROOT)).replace(chr(92), "/")} -m clipsurge.mcp_server',
+                "hermes": f'hermes mcp add clipsurge --command "{str(__import__("clipsurge.osx", fromlist=["x"]).venv_python(ROOT)).replace(chr(92), "/")}" '
                           f'--env PYTHONPATH={str(ROOT).replace(chr(92), "/")} --args -m clipsurge.mcp_server'}}
 
 
@@ -170,7 +170,7 @@ def restart_service():
     except Exception: pass
     subprocess.Popen([sys.executable, "-m", "clipsurge.relaunch"], cwd=str(ROOT), close_fds=True,
                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                     creationflags=0x08000000 | 0x00000200)      # CREATE_NO_WINDOW | NEW_PROCESS_GROUP
+                     **__import__('clipsurge.osx', fromlist=['bg']).bg(True))      # CREATE_NO_WINDOW | NEW_PROCESS_GROUP
     threading.Timer(0.7, lambda: os._exit(0)).start()
     return {"restarting": True}
 
@@ -235,12 +235,11 @@ def open_folder(body: OpenIn):
         library.sync()
         pd = library.project_dir(body.project)
         if pd is None: raise HTTPException(404, "Project not found")
-        subprocess.Popen(["explorer", str(pd)]); return {"opened": str(pd)}
+        from . import osx; osx.reveal(pd); return {"opened": str(pd)}
     p = ((JOBS / body.job / (body.sub or "")) if body.job else JOBS).resolve()
     if p != JOBS.resolve() and JOBS.resolve() not in p.parents: raise HTTPException(400, "Not a Clipsurge folder")
     if not p.exists(): raise HTTPException(404, "That does not exist any more")
-    if p.is_file(): subprocess.Popen(["explorer", "/select,", str(p)])      # opens the folder with the file highlighted
-    else: subprocess.Popen(["explorer", str(p)])
+    from . import osx; osx.reveal(p, select=True)        # opens the folder with the file highlighted
     return {"opened": str(p)}
 
 @app.get("/api/memory")
@@ -685,7 +684,7 @@ async def learning_import(request: Request):
 @app.post("/api/learning/open-folder")
 def learning_open_folder():
     import os
-    try: os.startfile(str(learn.DIR)); return {"ok": True}
+    try: from . import osx; osx.reveal(learn.DIR); return {"ok": True}
     except Exception as e: raise HTTPException(400, f"Could not open the folder: {e}")
 
 @app.get("/api/learning/preview")
@@ -924,7 +923,7 @@ def tools_open(b: OpenIn):
     import os
     p = Path(b.path).resolve()
     if not str(p).startswith(str((DATA / "exports").resolve())): raise HTTPException(400, "Only export folders can be opened")
-    os.startfile(str(p)); return {"ok": True}
+    from . import osx; osx.open_file(p); return {"ok": True}
 
 @app.get("/api/tools/trend/words")
 def tools_trend_words():

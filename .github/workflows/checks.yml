@@ -1,0 +1,68 @@
+# Copyright (c) 2026 unlimitedera. All Rights Reserved.
+# Runs the tests and a render check on Windows, macOS and Linux, and the macOS/Linux installer end to end.
+name: checks
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: ffmpeg and fonts (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg fonts-dejavu-core fonts-noto-color-emoji fonts-noto-core
+      - name: ffmpeg (macOS)
+        if: runner.os == 'macOS'
+        run: brew install ffmpeg
+      - name: ffmpeg (Windows)
+        if: runner.os == 'Windows'
+        run: choco install ffmpeg -y --no-progress
+      - name: packages
+        run: |
+          python -m pip install --upgrade pip -q
+          python -m pip install -r requirements.txt -q
+          python -m pip install -r requirements-ocr.txt --no-deps -q
+          python -m pip install pytest -q
+      - name: tests
+        run: python -m pytest tests -q -p no:cacheprovider
+      - name: render check
+        run: python tests/smoke_render.py
+      - name: server starts
+        shell: bash
+        run: |
+          export CLIPSURGE_DATA="$RUNNER_TEMP/csdata" CLIPSURGE_PORT=8499
+          python -m clipsurge.server > "$RUNNER_TEMP/server.log" 2>&1 &
+          for i in $(seq 1 60); do sleep 2; curl -fs "http://127.0.0.1:8499/api/status" && break; done
+          curl -fs "http://127.0.0.1:8499/api/status" >/dev/null || { cat "$RUNNER_TEMP/server.log"; exit 1; }
+          curl -fs "http://127.0.0.1:8499/api/setup/plan" | head -c 300; echo
+          curl -fs "http://127.0.0.1:8499/" | grep -q "Clipsurge" && echo "page served"
+  installer:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: run install.sh (the real one, from this commit)
+        env:
+          CLIPSURGE_DIR: ${{ runner.temp }}/Clipsurge
+          CLIPSURGE_NOLAUNCH: "1"
+          CLIPSURGE_BRANCH: ${{ github.ref_name }}
+        run: bash install.sh
+      - name: installed app starts
+        run: |
+          cd "$RUNNER_TEMP/Clipsurge"
+          CLIPSURGE_DATA="$RUNNER_TEMP/csdata2" CLIPSURGE_PORT=8498 ./.venv/bin/python -m clipsurge.server > "$RUNNER_TEMP/s2.log" 2>&1 &
+          for i in $(seq 1 60); do sleep 2; curl -fs http://127.0.0.1:8498/api/status && break; done
+          curl -fs http://127.0.0.1:8498/api/status >/dev/null || { cat "$RUNNER_TEMP/s2.log"; exit 1; }
+          echo "installed app is up"

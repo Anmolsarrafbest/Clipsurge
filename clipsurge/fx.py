@@ -152,8 +152,11 @@ def emoji_plan(words, per, max_n=6, min_gap=2.5):
 
 def emoji_png(ch, path, size=150):
     from PIL import Image, ImageDraw, ImageFont
-    for f in ("C:/Windows/Fonts/seguiemj.ttf", "/System/Library/Fonts/Apple Color Emoji.ttc", "/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf"):
-        try: font = ImageFont.truetype(f, 109 if "Noto" in f else 120); break
+    from . import osx
+    font = None
+    f = osx.font("emoji")
+    for size in ((109,) if f and "Noto" in f else (120, 160, 96, 64, 48, 40, 32, 20)):     # bitmap emoji fonts only load at their own sizes
+        try: font = ImageFont.truetype(f, size); break
         except Exception: font = None
     if font is None: return None
     im = Image.new("RGBA", (220, 220), (0, 0, 0, 0)); d = ImageDraw.Draw(im)

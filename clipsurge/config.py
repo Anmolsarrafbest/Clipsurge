@@ -15,9 +15,10 @@ def _find(name):
     p = shutil.which(name)
     if p:
         return p
-    dirs = [Path.home() / "AppData/Local/Microsoft/WinGet/Links", *sorted((ROOT / "tools").glob("ffmpeg*/bin"))]
+    dirs = [Path.home() / "AppData/Local/Microsoft/WinGet/Links", *sorted((ROOT / "tools").glob("ffmpeg*/bin")),
+            Path("/opt/homebrew/bin"), Path("/usr/local/bin"), Path("/usr/bin")]
     for d in dirs:
-        c = d / (name + ".exe")
+        c = d / (name + (".exe" if os.name == "nt" else ""))
         if c.exists():
             return str(c)
     return name
@@ -32,6 +33,7 @@ def _cuda_dlls():
     for b in bases:
         for d in (b / "nvidia").glob("*/bin") if (b / "nvidia").exists() else []:
             os.environ["PATH"] = str(d) + os.pathsep + os.environ.get("PATH", "")
-            try: os.add_dll_directory(str(d))
-            except Exception: pass
+            if hasattr(os, "add_dll_directory"):
+                try: os.add_dll_directory(str(d))
+                except Exception: pass
 _cuda_dlls()

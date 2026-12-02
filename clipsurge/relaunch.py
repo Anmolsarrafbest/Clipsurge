@@ -18,4 +18,4 @@ if __name__ == "__main__":
         time.sleep(0.2)
     log = open(ROOT / "data" / "server.log", "ab")
     subprocess.Popen([sys.executable, "-m", "clipsurge.server"], cwd=str(ROOT), stdout=log, stderr=log,
-                     stdin=subprocess.DEVNULL, creationflags=0x08000000 | 0x00000200, close_fds=True)  # NO_WINDOW | NEW_PROCESS_GROUP
+                     stdin=subprocess.DEVNULL, **__import__('clipsurge.osx', fromlist=['bg']).bg(True), close_fds=True)  # NO_WINDOW | NEW_PROCESS_GROUP

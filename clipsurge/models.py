@@ -15,14 +15,10 @@ LOCAL_ID = "clipsurge-local"
 _UA = {"User-Agent": "clipsurge"}
 
 # ============================== hardware ==============================
-class _MEM(ctypes.Structure):
-    _fields_ = [("l", ctypes.c_ulong), ("load", ctypes.c_ulong), ("total", ctypes.c_ulonglong), ("avail", ctypes.c_ulonglong),
-                ("tp", ctypes.c_ulonglong), ("ap", ctypes.c_ulonglong), ("tv", ctypes.c_ulonglong), ("av", ctypes.c_ulonglong), ("ex", ctypes.c_ulonglong)]
-
 def hardware():
-    gb = 1024 ** 3
-    m = _MEM(); m.l = ctypes.sizeof(_MEM); ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(m))
-    hw = {"ram_total": m.total / gb, "ram_free": m.avail / gb, "cores": os.cpu_count() or 4, "gpus": []}
+    from . import osx
+    tot, free = osx.memory()
+    hw = {"ram_total": tot, "ram_free": free, "cores": os.cpu_count() or 4, "gpus": []}
     try:
         out = subprocess.run(["nvidia-smi", "--query-gpu=name,memory.total,memory.used,memory.free,driver_version",
                               "--format=csv,noheader,nounits"], capture_output=True, text=True, timeout=8).stdout
@@ -393,17 +389,36 @@ def plan_llm(path, want_ctx=8192):
 
 # ============================== llama.cpp runtime + server ==============================
 def runtime_exe():
-    for p in RUNTIME.rglob("llama-server.exe"): return p
-    return None
+    from . import osx
+    for p in RUNTIME.rglob(osx.exe("llama-server")): return p
+    import shutil as _sh
+    w = _sh.which("llama-server")                    # macOS/Linux: a llama.cpp installed with brew or the package manager
+    return Path(w) if w else None
 
 def install_runtime():
     key = "runtime:llama"
     def fn():
         r = httpx.get("https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=10", headers=_UA, timeout=20); r.raise_for_status()
         assets = {}
-        for rel in r.json():                      # newest release that actually ships Windows builds
-            assets = {a["name"]: a["browser_download_url"] for a in rel["assets"] if "-bin-win-" in a["name"]}
+        import platform, sys as _sys
+        tag = "-bin-win-" if os.name == "nt" else ("-bin-macos-" if _sys.platform == "darwin" else "-bin-ubuntu-")
+        for rel in r.json():                      # newest release that actually ships builds for this system
+            assets = {a["name"]: a["browser_download_url"] for a in rel["assets"] if tag in a["name"]}
             if assets: break
+        if os.name != "nt":
+            arch = "arm64" if platform.machine().lower() in ("arm64", "aarch64") else "x64"
+            pick = sorted(n for n in assets if n.startswith("llama-") and arch in n and n.endswith((".zip", ".tar.gz")) and "vulkan" not in n)[:1]
+            if not pick: raise RuntimeError("No llama.cpp build for this system in the latest release. Install it with your package manager (brew install llama.cpp).")
+            for n in pick:
+                z = RUNTIME / n; _stream(assets[n], z, key, n); _set(key, detail=f"Unpacking {n}")
+                if n.endswith(".zip"):
+                    with zipfile.ZipFile(z) as zf: zf.extractall(RUNTIME)
+                else:
+                    import tarfile
+                    with tarfile.open(z) as tf: tf.extractall(RUNTIME)
+                z.unlink(missing_ok=True)
+            for f in RUNTIME.rglob("llama-server"): f.chmod(0o755)
+            return {"exe": str(runtime_exe())}
         gpu = bool(hardware()["gpus"])
         pick = []
         if gpu:
@@ -469,7 +484,7 @@ def run_local(path, ctx=8192, ngl=None):
            "-ngl", str(plan["ngl"]), "-t", str(plan["threads"]), "--alias", name, "--no-webui"]
     log = open(DATA / "llama-server.log", "wb")
     _proc.update(p=subprocess.Popen(cmd, cwd=str(exe.parent), stdout=log, stderr=log, stdin=subprocess.DEVNULL,
-                                    creationflags=0x08000000), file=path, plan=plan, error=None)
+                                    **__import__('clipsurge.osx', fromlist=['bg']).bg()), file=path, plan=plan, error=None)
     cfg = settings.get()["ai"]; provs = [p for p in cfg["providers"] if p["id"] != LOCAL_ID]
     provs.append({"id": LOCAL_ID, "kind": "custom", "name": "Clipsurge local model", "base_url": f"http://127.0.0.1:{LOCAL_PORT}/v1",
                   "api_key": "", "model": name, "enabled": True})

@@ -44,9 +44,9 @@ def update(d):
 def _make_text(text):
     from PIL import Image, ImageDraw, ImageFont
     DIR.mkdir(parents=True, exist_ok=True)
-    for f in ("C:/Windows/Fonts/arialbd.ttf", "C:/Windows/Fonts/segoeuib.ttf", "C:/Windows/Fonts/arial.ttf"):
-        if Path(f).exists(): font = ImageFont.truetype(f, 120); break
-    else: font = ImageFont.load_default()
+    from . import osx
+    f = osx.font("bold") or osx.font("regular")
+    font = ImageFont.truetype(f, 120) if f else ImageFont.load_default()
     d = ImageDraw.Draw(Image.new("RGBA", (10, 10))); box = d.textbbox((0, 0), text, font=font)
     w, h = box[2] - box[0] + 40, box[3] - box[1] + 40
     img = Image.new("RGBA", (w, h), (0, 0, 0, 0)); dr = ImageDraw.Draw(img)

@@ -24,7 +24,7 @@ def _get(url, timeout=15):
 
 def _git(*a):
     return subprocess.run(["git", *a], cwd=str(ROOT), capture_output=True, text=True, timeout=120,
-                          creationflags=0x08000000)
+                          **__import__('clipsurge.osx', fromlist=['bg']).bg())
 
 def mode():
     return "git" if (ROOT / ".git").exists() else "zip"
@@ -91,12 +91,12 @@ REQ = ("requirements.txt", "requirements-ocr.txt", "requirements-gpu.txt")
 def _pip():
     py = sys.executable
     def run(*a): return subprocess.run([py, "-m", "pip", "install", "--quiet", "--disable-pip-version-check", *a],
-                                       cwd=str(ROOT), capture_output=True, text=True, creationflags=0x08000000)
+                                       cwd=str(ROOT), capture_output=True, text=True, **__import__('clipsurge.osx', fromlist=['bg']).bg())
     r = run("-r", "requirements.txt")
     if r.returncode: raise RuntimeError("Installing packages failed: " + (r.stderr or r.stdout)[-300:])
     if (ROOT / "requirements-ocr.txt").exists(): run("-r", "requirements-ocr.txt", "--no-deps")
     try:
-        if subprocess.run(["nvidia-smi"], capture_output=True, creationflags=0x08000000).returncode == 0 and (ROOT / "requirements-gpu.txt").exists():
+        if subprocess.run(["nvidia-smi"], capture_output=True, **__import__('clipsurge.osx', fromlist=['bg']).bg()).returncode == 0 and (ROOT / "requirements-gpu.txt").exists():
             run("-r", "requirements-gpu.txt")
     except Exception: pass
 
@@ -139,7 +139,7 @@ def _apply(sha):
         _set(stage="restarting", pct=95)
         time.sleep(0.6)
         subprocess.Popen([sys.executable, "-m", "clipsurge.relaunch"], cwd=str(ROOT), close_fds=True, stdin=subprocess.DEVNULL,
-                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=0x08000000 | 0x00000200)
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **__import__('clipsurge.osx', fromlist=['bg']).bg(True))
         time.sleep(0.7); os._exit(0)
     except Exception as e:
         _set(stage="error", error=str(e)[:400], pct=0)

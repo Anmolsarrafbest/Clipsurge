@@ -16,11 +16,14 @@ def safe(name, fallback="Untitled", limit=60):
     return fallback if not s or s.lower() in _RESERVED else s
 
 def _is_link(p):
+    if os.name != "nt": return os.path.islink(p)
     try: return bool(os.lstat(p).st_file_attributes & 0x400)      # FILE_ATTRIBUTE_REPARSE_POINT
     except (OSError, AttributeError): return False
 
 def _unlink(p):
-    try: os.rmdir(p)                      # removes only the junction, never what it points to
+    try:                                  # removes only the link, never what it points to
+        if os.name == "nt": os.rmdir(p)
+        else: os.unlink(p)
     except OSError: pass
 
 def project_dir(pid):
@@ -54,7 +57,7 @@ def sync():
                     except OSError: pass
             for link, target in want.items():
                 if link.exists() or _is_link(link) or not target.is_dir(): continue
-                subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(target)], capture_output=True, creationflags=0x08000000)
+                from . import osx; osx.link_dir(link, target)
         except Exception:
             pass
 
