@@ -97,6 +97,7 @@ def ingest(src, jobdir, log, T=None):
                 "progress_hooks": [hook], "postprocessor_hooks": [pp],
                 "socket_timeout": 20, "retries": 10, "fragment_retries": 10,
                 "http_chunk_size": 10 * 1024 * 1024,      # avoids YouTube throttling stalls
+                "throttledratelimit": 50 * 1024,           # stalled below 50 KB/s: yt-dlp gets a fresh address and carries on
                 "continuedl": True}
         node = shutil.which("node")
         if node:
@@ -184,6 +185,30 @@ def _collect(it, T, duration):
 LONG_AUDIO = 90 * 60      # longer than this: transcribe in parts
 PART = 30 * 60            # seconds per part
 
+def _sample_language(wav, log):
+    """Language spoken in 30 s samples at 15%, 50% and 85% of the audio, if at least two agree with confidence."""
+    import wave
+    try:
+        from faster_whisper import WhisperModel
+        m = None
+        for dev, ct in (("cuda", "float16"), ("cpu", "int8")):
+            try: m = WhisperModel("base", device=dev, compute_type=ct); break
+            except Exception: m = None
+        if m is None: return None
+        votes = []
+        with wave.open(str(wav)) as wf:
+            n, sr = wf.getnframes(), wf.getframerate()
+            for f in (0.15, 0.5, 0.85):
+                wf.setpos(int(n * f)); x = np.frombuffer(wf.readframes(30 * sr), dtype=np.int16).astype(np.float32) / 32768
+                if len(x) < 5 * sr: continue
+                lg, p, _ = m.detect_language(x, vad_filter=True)
+                if p >= 0.6: votes.append(lg)
+        del m
+        best = max(set(votes), key=votes.count) if votes else None
+        return best if best and votes.count(best) >= 2 else None
+    except Exception as e:
+        log(f"Language check skipped ({type(e).__name__})"); return None
+
 def _cut_points(wav, n_all, sr):
     """Part edges every PART seconds, each moved to the quietest half second within 30 s so no word is cut."""
     import wave
@@ -260,7 +285,14 @@ def transcribe(video, jobdir, log, T=None, duration=None, lang_req=None, model_r
     req = lang_req or ts.get("language", "auto")
     lang = None if req in ("auto", "", None) else req
     from . import models
-    pl = models.whisper_plan(model_req or ts.get("model") or WHISPER_MODEL, lang)
+    want = model_req or ts.get("model") or WHISPER_MODEL
+    if lang is None and want in (None, "", "auto"):
+        # "auto" language: find it first with a tiny model on three short samples. English then gets the fast
+        # English model (about 3x quicker than the all-language one: an hour saved on a 24 hour stream)
+        T and T.set("Load speech model", None, "Finding the spoken language")
+        found = _sample_language(wav, log)
+        if found == "en": lang = "en"; log("Spoken language: English (found from three samples)")
+    pl = models.whisper_plan(want, lang)
     name = pl["model"]
     kw = dict(word_timestamps=True, vad_filter=True, language=lang, condition_on_previous_text=False, beam_size=5,
               vad_parameters=dict(min_silence_duration_ms=500, speech_pad_ms=200))
@@ -532,7 +564,11 @@ def find_moments(video, tr, duration, mode, count, minlen, maxlen, log, extra=No
         except Exception as e:
             log(f"Meaning scoring skipped: {type(e).__name__}"); sem_i = np.zeros(len(scands)); sem_g = np.zeros(len(scands))
     if scands is not cands:                            # back to one value per moment (0 for the ones not read)
-        fi, fg = np.zeros(len(cands)), np.zeros(len(cands)); fi[sidx] = sem_i; fg[sidx] = sem_g; sem_i, sem_g = fi, fg
+        def _full(v):
+            v = np.asarray(v, float)
+            if len(v) == len(cands): return v          # never computed for the subset (no goals set, or the step was off)
+            f = np.zeros(len(cands)); f[sidx] = v; return f
+        sem_i, sem_g = _full(sem_i), _full(sem_g)
     for key, col in (("snd", "snd_weight"), ("mot", "mot_weight")):       # sound events and picture motion, when the signal is available
         ww = float(opts.get(col, settings.get()["features"].get(col, 0.0)))
         if ww > 0 and any(c[key] for c in cands):

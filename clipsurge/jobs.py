@@ -206,8 +206,9 @@ def run_job(jid, start=0, stop=4):
         job = load(jid); st = job["settings"]; jd = JOBS / jid
         feat = settings.get()["features"]
         is_url = job["source"].startswith(("http://", "https://"))
-        if is_url and start <= 2 and feat["chat_replay"]:          # YouTube chat downloads alongside the sound and transcript
-            try: extras.prefetch_chat(job["source"], jd)
+        around = settings.get()["video"].get("chat_scope") == "around"
+        if is_url and start <= 2 and feat["chat_replay"] and not around:   # YouTube chat downloads alongside the sound and transcript
+            try: extras.prefetch_chat(job["source"], jd, (job.get("info") or {}).get("duration"))
             except Exception: pass
         def _finish():
             _lap(); _tm["i"] = None
@@ -255,6 +256,11 @@ def run_job(jid, start=0, stop=4):
             T.set("Loudness map", None, "Measuring volume second by second")
             energy = analyze.audio_energy(video)
             T.done("Loudness map", f"{len(energy)} seconds measured")
+            if use_chat and around and info["duration"] > analyze.LONG_AUDIO and extras.chat_site(job["source"]) == "youtube":
+                secs = extras.loud_sections(energy, info["duration"])          # read chat only around the loudest moments
+                (jd / "chat_sections.json").write_text(json.dumps(secs), "utf-8")
+                log(f"Chat replay: reading only around {len(secs)} loud stretches ({int(sum(b - a for a, b in secs) // 60)} minutes of {int(info['duration'] // 60)})")
+                extras.prefetch_chat(job["source"], jd, info["duration"], secs)
             if use_chat:
                 T.set("Chat replay", None, "Fetching chat")
                 c = extras.chat_signal(job["source"], jd, info["duration"], log, st.get("range"),

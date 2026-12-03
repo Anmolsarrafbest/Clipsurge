@@ -13,7 +13,7 @@ DEFAULTS = {
                  "webcam_detect": True, "loudness": True, "native_only": True, "semantic": True, "snap_sentences": True, "complete_points": True, "ai_edges": True, "sounds": True, "motion": False},
     "memory": {"mode": "auto", "vram_gb": 0, "ram_gb": 0},
     "transcribe": {"model": "auto", "language": "auto", "device": "auto"},
-    "video": {"encoder": "auto", "lufs": -14, "caption_size": 84, "max_height": 1080, "save_space": "auto"},
+    "video": {"encoder": "auto", "lufs": -14, "caption_size": 84, "max_height": 1080, "save_space": "auto", "chat_scope": "whole"},
     "look": {"shape": "9:16", "jumpcut": False, "jc_gap": 0.45, "jc_fillers": True, "hook": "off", "hook_text": "",
              "emph": False, "emoji": False, "cap_lang": "", "broll": False, "pexels_key": "", "broll_dir": ""},
     "ai": {

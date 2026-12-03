@@ -28,12 +28,18 @@ def _load():
 def sounds(wav_path, duration=None):
     """{'laugh','crowd','shout','bang': array per second in 0..1}. wav: 16 kHz mono."""
     import wave
-    with wave.open(str(wav_path)) as w: a = np.frombuffer(w.readframes(w.getnframes()), dtype=np.int16).astype(np.float32) / 32768
-    s = _load(); sc = s["sess"].run(None, {s["sess"].get_inputs()[0].name: a})[0]            # one row per 0.48 s
-    n = int(duration or len(a) / 16000) + 1; out = {}
-    t = np.minimum((np.arange(len(sc)) * 0.48).astype(int), n - 1)
-    for g, ix in s["idx"].items():
-        v = sc[:, ix].max(axis=1); arr = np.zeros(n); np.maximum.at(arr, t, v); out[g] = arr
+    s = _load(); name = s["sess"].get_inputs()[0].name
+    CH = 16000 * 600                     # 10 minutes at a time (exactly 1250 steps of 0.48 s), so a 24 hour stream fits in memory
+    with wave.open(str(wav_path)) as w:
+        total = w.getnframes(); n = int(duration or total / 16000) + 1
+        out = {g: np.zeros(n) for g in s["idx"]}
+        for off in range(0, total, CH):
+            a = np.frombuffer(w.readframes(CH), dtype=np.int16).astype(np.float32) / 32768
+            if len(a) < 16000: break
+            sc = s["sess"].run(None, {name: a})[0]                                               # one row per 0.48 s
+            t = np.minimum((off / 16000 + np.arange(len(sc)) * 0.48).astype(int), n - 1)
+            for g, ix in s["idx"].items():
+                np.maximum.at(out[g], t, sc[:, ix].max(axis=1))
     return out
 
 def motion(video, duration, fps=2):

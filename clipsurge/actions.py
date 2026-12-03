@@ -387,7 +387,7 @@ def handle(j, text, last_id):
             if _re.search(rx, low):
                 return f"Just tell me: **{how}**. Use your clip's number, or say **all clips**. You can also do it in the clip editor, on the **Shape and extras** or **Captions** tab."
     if _re.search(r"\b(what can you do|what do you do|your (commands|abilities|skills)|^help\b|how do i (use|talk to) you|what.{0,20}(ask|tell) you)\b", low) or \
-       (HOW.search(s) and _re.search(r"\b(tags?|rename|caption|crop|trim|shorter|longer|delete|title|narrat|layout|clip)\b", low) and not _re.search(r"\bhow (do|can|would|does) (i|we) (get|make) (more|my|good)", low)):
+       (HOW.search(s) and not _re.search(r"\bwhy\b", low) and _re.search(r"\b(tags?|rename|caption|crop|trim|shorter|longer|delete|title|narrat|layout|clip)\b", low) and not _re.search(r"\bhow (do|can|would|does) (i|we) (get|make) (more|my|good)", low)):
         return HELP
     if not s or HOW.search(s) and not _re.search(r"\bfor clip\b", low): return None
     sq = _re.search(r"\bwhat(?:'s| is)?\s+(?:the\s+)?(shape|aspect(?: ratio)?|size|format)\b.{0,20}\bclip\s*#?(\d{1,3})", low)

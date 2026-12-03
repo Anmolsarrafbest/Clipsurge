@@ -89,19 +89,57 @@ def _kick_pages(url, duration, rng, log, max_calls=900):
 
 _OFFSET = re.compile(r'"videoOffsetTimeMsec":\s*"(-?\d+)"')     # yt-dlp writes it with or without a space
 _PREFETCH = {}           # job folder -> thread downloading its YouTube chat in the background
+_CHATPROG = {}           # job folder -> share of the chat read so far (parallel reader)
 
-def _yt_chat_download(url, jobdir):
+def _yt_id(url):
+    m = re.search(r"(?:v=|youtu\.be/|/live/|/shorts/)([\w-]{11})", url)
+    return m.group(1) if m else None
+
+def _yt_chat_download(url, jobdir, duration=None, sections=None):
+    """Parallel sections first (minutes instead of hours on long streams); yt-dlp's one-page-at-a-time reader if that fails."""
+    vid = _yt_id(url)
+    if vid and (duration or sections):
+        try:
+            from . import ytchat
+            key = str(jobdir)
+            if ytchat.download(vid, duration or 0, Path(jobdir) / "chat.live_chat.json", log=lambda *_: None,
+                               prog=lambda f: _CHATPROG.__setitem__(key, f), sections=sections):
+                return
+        except Exception:
+            pass
+    if sections: return                       # "around moments" only makes sense with the parallel reader
     import yt_dlp
     with yt_dlp.YoutubeDL({"skip_download": True, "writesubtitles": True, "quiet": True, "no_warnings": True,
                            "subtitleslangs": ["live_chat"], "outtmpl": str(Path(jobdir) / "chat")}) as y:
         y.download([url])
 
-def prefetch_chat(url, jobdir):
-    """Start fetching a YouTube chat replay right away, so it downloads while the sound downloads and is transcribed
-    (a 24 hour stream's chat is over a million messages and takes a couple of hours to fetch)."""
+def prefetch_chat(url, jobdir, duration=None, sections=None):
+    """Start fetching a YouTube chat replay right away, so it downloads while the sound downloads and is transcribed."""
     key = str(jobdir)
     if chat_site(url) != "youtube" or key in _PREFETCH or next(Path(jobdir).glob("chat*.live_chat.json"), None): return
-    th = threading.Thread(target=lambda: _safe(_yt_chat_download, url, jobdir), daemon=True); _PREFETCH[key] = th; th.start()
+    if duration is None and sections is None:
+        try:
+            import yt_dlp
+            with yt_dlp.YoutubeDL({"quiet": True, "no_warnings": True, "skip_download": True}) as y:
+                duration = float(y.extract_info(url, download=False, process=False).get("duration") or 0) or None
+        except Exception: duration = None
+    th = threading.Thread(target=lambda: _safe(_yt_chat_download, url, jobdir, duration, sections), daemon=True)
+    _PREFETCH[key] = th; th.start()
+
+def loud_sections(energy, duration, n=40, pad=300, gap=600):
+    """Stretches of +-pad seconds around the n loudest moments (each judged against the half hour around it, at least
+    gap seconds apart), merged where they touch. For reading chat only where something is likely happening."""
+    from .analyze import _local_z
+    z = _local_z(np.convolve(np.asarray(energy, float), np.ones(15) / 15, "same")); picks = []
+    for t in np.argsort(-z):
+        if all(abs(int(t) - p) >= gap for p in picks): picks.append(int(t))
+        if len(picks) >= n: break
+    out = []
+    for t in sorted(picks):
+        a, b = max(0, t - pad), min(int(duration), t + pad)
+        if out and a <= out[-1][1]: out[-1][1] = max(out[-1][1], b)
+        else: out.append([a, b])
+    return [(int(a), int(b)) for a, b in out]
 
 def _safe(fn, *a):
     try: fn(*a)
@@ -143,14 +181,19 @@ def chat_signal(url, jobdir, duration, log, rng=None, prog=None):
         if th is None and not next(Path(jobdir).glob("chat*.live_chat.json"), None):
             prefetch_chat(url, jobdir); th = _PREFETCH.get(str(jobdir))
         while th is not None and th.is_alive():      # show how far the chat download has got
-            got = _chat_reached(jobdir)
-            if prog: prog(min(0.99, got / max(1.0, duration)), f"Chat read up to {fmt_time(got)} of {fmt_time(duration)}")
+            f = _CHATPROG.get(str(jobdir))
+            if f is None: f = _chat_reached(jobdir) / max(1.0, duration)
+            if prog: prog(min(0.99, f), f"Chat read: {int(min(0.99, f) * 100)}% of {fmt_time(duration)}")
             th.join(5)
-        _PREFETCH.pop(str(jobdir), None)
+        _PREFETCH.pop(str(jobdir), None); _CHATPROG.pop(str(jobdir), None)
         f = next(Path(jobdir).glob("chat*.live_chat.json"), None)
         if not f:
             return None
-        sig = np.zeros(int(duration) + 2)
+        sig = np.zeros(int(duration) + 2); cov = None
+        sf = Path(jobdir) / "chat_sections.json"
+        if sf.exists():                                              # only parts of the chat were read
+            cov = np.zeros(len(sig), bool)
+            for a, b in json.loads(sf.read_text("utf-8")): cov[int(a):int(b)] = True
         with open(f, encoding="utf-8", errors="ignore") as h:       # line by line: the file can be gigabytes
             for line in h:
                 m = _OFFSET.search(line)
@@ -161,6 +204,8 @@ def chat_signal(url, jobdir, duration, log, rng=None, prog=None):
         k = np.ones(5) / 5
         sm = np.convolve(sig, k, "same")
         log(f"Chat replay: {int(sig.sum())} messages")
+        if cov is not None and cov.any():                  # normal level = the parts read; never a spike where nothing was read
+            z = (sm - sm[cov].mean()) / (sm[cov].std() + 1e-6); z[~cov] = np.minimum(z[~cov], 0.0); return z
         return (sm - sm.mean()) / (sm.std() + 1e-6)
     except Exception as e:
         log(f"No chat replay ({type(e).__name__})")

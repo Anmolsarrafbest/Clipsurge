@@ -1008,3 +1008,27 @@ def test_long_streams_judge_loudness_against_the_half_hour_around():
     x = np.concatenate([np.full(3600, 0.5), np.full(3600, 0.1)]); x[5400] = 0.4    # loud first hour; one spike in the quiet hour
     z = analyze._local_z(x)
     assert z[5400] > 5 and abs(z[1000]) < 1e-6          # the spike stands out; a steady loud stretch does not
+
+def test_chat_around_loud_moments_picks_spread_out_stretches():
+    from clipsurge import extras
+    e = np.full(4 * 3600, 0.1); e[[1000, 1100, 5000, 9000, 13000]] = 1.0          # 1000 and 1100 are one moment
+    secs = extras.loud_sections(e, len(e), n=4, pad=300, gap=600)
+    starts = [a for a, b in secs]
+    assert len(secs) == 4 and all(b - a <= 900 for a, b in secs) and any(a <= 1000 < b for a, b in secs)
+    assert all(secs[k][1] <= secs[k + 1][0] for k in range(len(secs) - 1))
+
+def test_youtube_chat_message_ids():
+    from clipsurge import ytchat
+    act = {"replayChatItemAction": {"actions": [{"addChatItemAction": {"item": {"liveChatTextMessageRenderer": {"id": "abc"}}}}]}}
+    assert ytchat._msg_id(act) == "abc" and ytchat._msg_id({}) is None
+
+def test_long_video_meaning_subset_without_goals(monkeypatch):
+    from clipsurge import analyze, semantic
+    monkeypatch.setattr(analyze, "SEM_MAX", 5)
+    monkeypatch.setattr(semantic, "interest", lambda texts: np.linspace(0, 1, len(texts)))
+    segs = [{"s": i * 10.0, "e": i * 10.0 + 9.5, "text": f"something happens here number {i} wow"} for i in range(60)]
+    words = [{"w": "x", "s": s["s"], "e": s["e"]} for s in segs]
+    tr = {"segments": segs, "words": words, "language": "en"}
+    clips = analyze.find_moments(None, tr, 600.0, "auto", 3, 20, 40, lambda *_: None, energy=np.random.default_rng(0).random(601),
+                                 brief={}, opts={"semantic": True, "complete": False, "snap": False})
+    assert len(clips) == 3

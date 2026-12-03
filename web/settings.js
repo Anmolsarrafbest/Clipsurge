@@ -91,6 +91,7 @@ function renderSettings(){
   <label>Loudness target (LUFS)<input type="number" id="v_lufs" value="${S.video.lufs}"></label>
   <label>Caption size<input type="number" id="v_caption_size" min="40" max="140" value="${S.video.caption_size}"></label>
   <label>Download quality (max)<select id="v_max_height">${opt(S.video.max_height,[[480,"480p (fastest)"],[720,"720p"],[1080,"1080p (default)"],[1440,"1440p"],[2160,"4K (slow, huge)"]])}</select></label>
+  <label>Chat on long streams<select id="v_chat_scope">${opt(S.video.chat_scope||"whole",[["whole","Read the whole chat (a 24 hour stream: about 15 to 20 minutes)"],["around","Only around the loudest moments (a few minutes, may miss chat-only highlights)"]])}</select></label>
   <label>Save space<select id="v_save_space">${opt(S.video.save_space||"auto",[["auto","Auto: for videos over 2 hours or 4 GB"],["on","Always for online videos"],["off","Off: download the whole video"]])}</select></label>
   <p class="mu small">Save space downloads only the sound, finds the moments, then fetches just the seconds of picture each clip needs. A 20 GB stream becomes a few hundred MB. Reading on-screen text, picture motion and best-of videos need the whole video, so they are skipped.</p></div></div>
 
@@ -245,7 +246,7 @@ async function saveSettings(){
   defaults:{mode:v("d_mode"),count:+v("d_count"),layout:v("d_layout"),minlen:+v("d_minlen"),maxlen:+v("d_maxlen"),captions:v("d_captions")},
   features:Object.fromEntries(["llm_rating","ocr","chat_replay","webcam_detect","loudness","native_only"].map(k=>[k,c("f_"+k)])),
   transcribe:{model:v("t_model"),language:v("t_language")||"auto",device:v("t_device")},
-  video:{encoder:v("v_encoder"),lufs:+v("v_lufs"),caption_size:+v("v_caption_size"),max_height:+v("v_max_height"),save_space:v("v_save_space")},
+  video:{encoder:v("v_encoder"),lufs:+v("v_lufs"),caption_size:+v("v_caption_size"),max_height:+v("v_max_height"),save_space:v("v_save_space"),chat_scope:v("v_chat_scope")},
   narration:{enabled:c("n_enabled"),title_caption:c("n_caption"),voice:v("n_voice"),volume:+v("n_volume")||1},
   look:{shape:v("lk_shape"),hook:v("lk_hook"),cap_lang:v("lk_cap_lang"),jumpcut:c("lk_jumpcut"),jc_fillers:c("lk_jc_fillers"),jc_gap:+v("lk_jc_gap")||0.45,emph:c("lk_emph"),emoji:c("lk_emoji"),broll:c("lk_broll"),broll_dir:v("lk_broll_dir"),pexels_key:v("lk_pexels")},
   surgeai:{web:c("sa_web"),search_key:v("sa_key")},censor:{enabled:c("c_on"),words:v("c_words")},youtube:{privacy:v("y_privacy"),smart_tags:c("y_smart"),learn:c("y_learn")},obs:{host:v("o_host"),port:+v("o_port"),password:v("o_password")}};

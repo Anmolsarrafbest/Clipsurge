@@ -535,8 +535,9 @@ def answer(scope, sid, focus, messages):
             ctx, sources = _web.context(last, topic, topic)
             if ctx: sysmsg += "\n\nLIVE INTERNET DATA (fetched just now, public): use it for trends, tags and analytics, and name where an idea came from. Only suggest tags that really fit the video.\n" + ctx
         except Exception: pass
-    def run(extra=""):
-        return llm.stream_chat([{"role": "system", "content": sysmsg + extra}] + messages, role="rating")
+    long_ok = bool(_re.search(r"\b(in detail|detailed|explain (it )?more|step by step|full (guide|list|plan)|elaborate|tell me more|go deeper|longer answer)\b", last, _re.I))
+    def run(extra=""):          # short by default (long replies were a chore to read); a cap backs up the instruction
+        return llm.stream_chat([{"role": "system", "content": sysmsg + extra}] + messages, role="rating", max_tokens=1400 if long_ok else 380)
     if j is not None and MISSED.search(last):
         yield missed_answer(j); return        # facts from the data: a model only copies the list, and small ones refuse or invent
     buf = ""; it = run()
@@ -598,7 +599,9 @@ SYSTEM = ("You are SurgeAI, the friendly assistant inside Clipsurge, a tool that
           "Be concrete and short: bullet points, ready to copy titles and #hashtags. Only suggest tags that really describe the video: misleading tags are spam and break "
           "platform rules. You cannot promise a video will go viral, so say so if asked. The briefing contains the real transcript with times, the loudness of each moment and a list of moments not clipped yet: use it to answer questions about missed moments, give times (m:ss) and quote the words. Never say you lack access to the video or stream: you have the data in the briefing. If the data is thin, say what is missing. "
           "You can also DO things for the creator on a video page: clip a moment from your list (\"clip number 3\"), clip by what is said (\"clip the part where he says ...\"), clip by times, rename a clip (\"rename clip 5 to ...\") and delete a clip (\"delete clip 5\", with confirmation). If asked whether you can, say yes and show the exact words to use. Never say you cannot edit or clip videos. "
-          "Reply in the language the user writes in.")
+          "Reply in the language the user writes in. "
+          "LENGTH: answer first, in at most 4 short sentences or 5 short bullets (under 90 words). No headings, no intro, no recap, "
+          "no list of things you can do unless asked. Give longer, step by step answers only when the user asks for more detail.")
 
 def build(scope, sid, focus=None):
     if scope == "video":
