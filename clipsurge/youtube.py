@@ -53,6 +53,15 @@ def save_client(text=None, client_id=None, client_secret=None):
     TOKEN.unlink(missing_ok=True)       # a new client needs a new sign-in
 
 def disconnect(forget_client=False):
+    """Cancel Clipsurge's access at Google (best effort, needs internet), then delete the sign-in from this computer."""
+    try:
+        t = json.loads(TOKEN.read_text("utf-8")) if TOKEN.exists() else {}
+        tok = t.get("refresh_token") or t.get("token")
+        if tok:
+            import urllib.request, urllib.parse
+            urllib.request.urlopen(urllib.request.Request("https://oauth2.googleapis.com/revoke",
+                data=urllib.parse.urlencode({"token": tok}).encode(), headers={"Content-Type": "application/x-www-form-urlencoded"}), timeout=10)
+    except Exception: pass
     TOKEN.unlink(missing_ok=True)
     if forget_client: CLIENT.unlink(missing_ok=True)
 

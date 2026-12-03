@@ -32,6 +32,15 @@ def save_client(client_key, client_secret):
     SECRETS.mkdir(exist_ok=True); CLIENT.write_text(json.dumps({"client_key": ck, "client_secret": cs}), "utf-8")
 
 def disconnect(forget_client=False):
+    """Cancel Clipsurge's access at TikTok (best effort, needs internet), then delete the sign-in from this computer."""
+    try:
+        c = _client() or {}; t = json.loads(TOKEN.read_text("utf-8")) if TOKEN.exists() else {}
+        if c.get("client_key") and t.get("access_token"):
+            import urllib.request, urllib.parse
+            urllib.request.urlopen(urllib.request.Request("https://open.tiktokapis.com/v2/oauth/revoke/",
+                data=urllib.parse.urlencode({"client_key": c["client_key"], "client_secret": c.get("client_secret", ""), "token": t["access_token"]}).encode(),
+                headers={"Content-Type": "application/x-www-form-urlencoded"}), timeout=10)
+    except Exception: pass
     TOKEN.unlink(missing_ok=True)
     if forget_client: CLIENT.unlink(missing_ok=True)
 

@@ -171,7 +171,7 @@ Clipsurge works without one. With an AI model it rates moments, writes titles an
 
 ## Privacy
 
-Videos, transcripts, clips and settings stay on your computer, and nothing is uploaded unless you press upload. The optional community model shares only anonymous numbers, after you turn it on and preview exactly what would be sent. [Where your data and secrets live](docs/USAGE.md#23-where-your-data-and-secrets-live) lists every file that holds keys or sign-ins.
+Videos, transcripts, clips and settings stay on your computer, and nothing is uploaded unless you press upload. The optional community model shares only anonymous numbers, after you turn it on and preview exactly what would be sent. [Where your data and secrets live](docs/USAGE.md#23-where-your-data-and-secrets-live) lists every file that holds keys or sign-ins. Full details: [Privacy Policy](PRIVACY.md) · [Terms of use](TERMS.md) · contact [unlimitederaa@proton.me](mailto:unlimitederaa@proton.me)
 
 ## Updates
 
