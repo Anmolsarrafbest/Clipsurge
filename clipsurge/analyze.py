@@ -331,14 +331,21 @@ def looping(text):
 
 # ---------- 3. find moments ----------
 def audio_energy(video):
-    """RMS loudness per second."""
-    p = subprocess.run([FFMPEG, "-v", "error", "-i", str(video), "-vn", "-ac", "1",
-                        "-ar", "8000", "-f", "s16le", "-"], capture_output=True)
-    a = np.frombuffer(p.stdout, dtype=np.int16).astype(np.float32) / 32768
-    n = len(a) // 8000
-    if n == 0:
-        return np.zeros(1)
-    return np.sqrt((a[: n * 8000].reshape(n, 8000) ** 2).mean(axis=1))
+    """RMS loudness per second. Read a minute at a time, so a 24 hour stream needs a few MB, not gigabytes."""
+    p = subprocess.Popen([FFMPEG, "-v", "error", "-i", str(video), "-vn", "-ac", "1",
+                          "-ar", "8000", "-f", "s16le", "-"], stdout=subprocess.PIPE)
+    out, sec = [], 8000 * 2
+    try:
+        while True:
+            buf = p.stdout.read(sec * 60)
+            n = len(buf) // sec
+            if n:
+                a = np.frombuffer(buf[:n * sec], dtype=np.int16).astype(np.float32) / 32768
+                out.append(np.sqrt((a.reshape(n, 8000) ** 2).mean(axis=1)))
+            if len(buf) < sec * 60: break
+    finally:
+        p.stdout.close(); p.wait()
+    return np.concatenate(out) if out else np.zeros(1)
 
 HYPE = re.compile(r"\b(no way|oh my god|omg|insane|crazy|unbelievable|what the|holy|wow|"
                   r"never|secret|nobody|everyone|biggest|worst|best|mistake|truth|"
@@ -411,6 +418,17 @@ def parse_range(s):
     a, b = parse_time(m.group(1)), parse_time(m.group(2))
     return [a, b] if a is not None and b is not None and b - a >= 10 else None
 
+def _local_z(x, win=1800):
+    """How far each second stands out from the `win` seconds around it (rolling mean and spread)."""
+    x = np.asarray(x, float); n = len(x)
+    if n < 2: return np.zeros(n)
+    c1 = np.concatenate([[0.0], np.cumsum(x)]); c2 = np.concatenate([[0.0], np.cumsum(x * x)])
+    i = np.arange(n); a = np.clip(i - win // 2, 0, n); b = np.clip(i + win // 2 + 1, 0, n); k = b - a
+    m = (c1[b] - c1[a]) / k; v = np.maximum((c2[b] - c2[a]) / k - m * m, 0)
+    return (x - m) / (np.sqrt(v) + 1e-6)
+
+SEM_MAX = 4000      # moments read by the meaning model (a 24 hour stream has 30 000+)
+
 def find_moments(video, tr, duration, mode, count, minlen, maxlen, log, extra=None, T=None, energy=None, brief=None, project=None, lang=None, opts=None, sig=None):
     sig = sig or {}
     opts = opts or {}
@@ -424,7 +442,14 @@ def find_moments(video, tr, duration, mode, count, minlen, maxlen, log, extra=No
         energy = audio_energy(video)
         T and T.done("Loudness map")
     T and T.set("Score moments", 0.1, "Building candidate clips")
-    z = (energy - energy.mean()) / (energy.std() + 1e-6)
+    long_v = duration > LONG_AUDIO
+    if long_v:          # a long stream gets louder and quieter and its chat busier and calmer over the hours: judge each
+        # moment against the half hour around it, or the loudest hour wins every pick
+        energy = np.asarray(energy, float); z = _local_z(energy)
+        extra = [_local_z(np.asarray(ex, float)) for ex in (extra or [])]
+        log("Long video: loudness and chat are compared with the half hour around each moment")
+    else:
+        z = (energy - energy.mean()) / (energy.std() + 1e-6)
     for ex in (extra or []):   # chat spikes, on-screen text hits
         n = min(len(z), len(ex))
         z[:n] = z[:n] + ex[:n]
@@ -472,36 +497,42 @@ def find_moments(video, tr, duration, mode, count, minlen, maxlen, log, extra=No
     brief = brief or {}
     sem_on = opts.get("semantic", settings.get()["features"].get("semantic", True))
     sem_i = np.zeros(len(cands)); sem_g = np.zeros(len(cands))
+    scands = cands                                     # long videos: the meaning model reads only the most promising moments
+    if sem_on and len(cands) > SEM_MAX:
+        sidx = np.sort(np.argsort([-c["heur"] for c in cands], kind="stable")[:SEM_MAX]); scands = [cands[q] for q in sidx]
+        log(f"Long video: reading the meaning of the {SEM_MAX} most promising of {len(cands)} moments")
     if sem_on:                                          # what the words MEAN, in any language
         try:
             T and T.set("Score moments", 0.3, "Reading what each moment is about")
-            raw = semantic.interest([c["text"] for c in cands]) if any(c["text"] for c in cands) else np.zeros(len(cands))
+            raw = semantic.interest([c["text"] for c in scands]) if any(c["text"] for c in scands) else np.zeros(len(scands))
             sem_i = _pct(raw); sw = float(opts.get("sem_weight", settings.get()["features"].get("sem_weight", 0.0)))   # off: the benchmark found no gain
             if sw > 0:
-                for n, c in enumerate(cands): c["heur"] = (1 - sw) * c["heur"] + sw * 100 * sem_i[n]
+                for n, c in enumerate(scands): c["heur"] = (1 - sw) * c["heur"] + sw * 100 * sem_i[n]
             try:
                 from . import competitors
                 kws = (competitors.hints() or {}).get("keywords") or []
             except Exception: kws = []
-            if kws and any(c["text"] for c in cands):             # words that did well for similar channels: a small nudge, never the main reason
-                sg_ = semantic.goal_match([c["text"] for c in cands], [" ".join(kws)])
-                for n, c in enumerate(cands): c["heur"] = min(100, c["heur"] + 10 * sg_[n])
+            if kws and any(c["text"] for c in scands):             # words that did well for similar channels: a small nudge, never the main reason
+                sg_ = semantic.goal_match([c["text"] for c in scands], [" ".join(kws)])
+                for n, c in enumerate(scands): c["heur"] = c["heur"] + 10 * sg_[n]
                 log("Competitor hints applied: " + ", ".join(kws[:5]))
             try:
                 from . import comptext, competitors
-                ts = comptext.score([c["text"] for c in cands], [c["e"] - c["s"] for c in cands]) if competitors.text_model_on() else None
+                ts = comptext.score([c["text"] for c in scands], [c["e"] - c["s"] for c in scands]) if competitors.text_model_on() else None
             except Exception: ts = None
-            if ts is not None and len(ts) == len(cands):          # how much the words sound like standout shorts of similar channels (only used after passing its check)
+            if ts is not None and len(ts) == len(scands):          # how much the words sound like standout shorts of similar channels (only used after passing its check)
                 pt = _pct(ts)
-                for n, c in enumerate(cands): c["heur"] = float(min(100, max(0, c["heur"] + 8 * (2 * pt[n] - 1))))
-                log("Competitor transcript model applied to " + str(len(cands)) + " moments")
+                for n, c in enumerate(scands): c["heur"] = float(c["heur"] + 8 * (2 * pt[n] - 1))
+                log("Competitor transcript model applied to " + str(len(scands)) + " moments")
             goals = list(brief.get("ideas", [])) + ([brief["prompt"]] if brief.get("prompt") else [])
             if goals:
-                sem_g = semantic.goal_match([c["text"] for c in cands], goals)
-                avoid = semantic.goal_match([c["text"] for c in cands], list(brief.get("avoid", [])))
-                for n, c in enumerate(cands): c["heur"] = min(100, c["heur"] + 30 * sem_g[n]) - 35 * avoid[n]
+                sem_g = semantic.goal_match([c["text"] for c in scands], goals)
+                avoid = semantic.goal_match([c["text"] for c in scands], list(brief.get("avoid", [])))
+                for n, c in enumerate(scands): c["heur"] = c["heur"] + 30 * sem_g[n] - 35 * avoid[n]
         except Exception as e:
-            log(f"Meaning scoring skipped: {type(e).__name__}"); sem_i = np.zeros(len(cands)); sem_g = np.zeros(len(cands))
+            log(f"Meaning scoring skipped: {type(e).__name__}"); sem_i = np.zeros(len(scands)); sem_g = np.zeros(len(scands))
+    if scands is not cands:                            # back to one value per moment (0 for the ones not read)
+        fi, fg = np.zeros(len(cands)), np.zeros(len(cands)); fi[sidx] = sem_i; fg[sidx] = sem_g; sem_i, sem_g = fi, fg
     for key, col in (("snd", "snd_weight"), ("mot", "mot_weight")):       # sound events and picture motion, when the signal is available
         ww = float(opts.get(col, settings.get()["features"].get(col, 0.0)))
         if ww > 0 and any(c[key] for c in cands):
@@ -514,7 +545,7 @@ def find_moments(video, tr, duration, mode, count, minlen, maxlen, log, extra=No
             idea, bs, avoided = _brief_match(c["text"], brief)
             c["_bs"], c["_po"] = bs, _prompt_overlap(c["text"], brief)
             c["idea"] = idea
-            c["heur"] = min(100, c["heur"] + 35 * bs + 40 * _prompt_overlap(c["text"], brief)) - (45 if avoided else 0)
+            c["heur"] = c["heur"] + 35 * bs + 40 * _prompt_overlap(c["text"], brief) - (45 if avoided else 0)
     rngl = max(1.0, maxlen - minlen)
     for n, c in enumerate(cands):                      # the numbers the learner works with (all 0..1)
         c["feat"] = [round(float(v), 3) for v in (cols[0][n], cols[1][n], cols[2][n], cols[3][n], hooks[n], min(1, c["_bs"]),
@@ -525,7 +556,9 @@ def find_moments(video, tr, duration, mode, count, minlen, maxlen, log, extra=No
     lm = learn.apply(cands, project)
     if lm:
         log(f"Ranking with what Clipsurge learned from your choices ({lm['source']}, {int(lm['alpha']*100)}% weight)")
+    # scores are not capped while ranking: capped at 100, many moments tie and the earliest one always won
     cands.sort(key=lambda c: -c["heur"])
+    for c in cands: c["heur_raw"] = c["heur"]; c["heur"] = float(min(100, max(0, c["heur"])))
     keep = []
     for c in cands:  # non-max suppression
         if all(min(c["e"], k["e"]) - max(c["s"], k["s"]) < 0.2 * (c["e"] - c["s"]) for k in keep):

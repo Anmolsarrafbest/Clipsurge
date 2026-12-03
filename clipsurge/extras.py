@@ -87,7 +87,38 @@ def _kick_pages(url, duration, rng, log, max_calls=900):
     log(f"Kick chat: read {len(res)} moments, every {int(step)} s")
     return res
 
-def chat_signal(url, jobdir, duration, log, rng=None):
+_OFFSET = re.compile(r'"videoOffsetTimeMsec":\s*"(-?\d+)"')     # yt-dlp writes it with or without a space
+_PREFETCH = {}           # job folder -> thread downloading its YouTube chat in the background
+
+def _yt_chat_download(url, jobdir):
+    import yt_dlp
+    with yt_dlp.YoutubeDL({"skip_download": True, "writesubtitles": True, "quiet": True, "no_warnings": True,
+                           "subtitleslangs": ["live_chat"], "outtmpl": str(Path(jobdir) / "chat")}) as y:
+        y.download([url])
+
+def prefetch_chat(url, jobdir):
+    """Start fetching a YouTube chat replay right away, so it downloads while the sound downloads and is transcribed
+    (a 24 hour stream's chat is over a million messages and takes a couple of hours to fetch)."""
+    key = str(jobdir)
+    if chat_site(url) != "youtube" or key in _PREFETCH or next(Path(jobdir).glob("chat*.live_chat.json"), None): return
+    th = threading.Thread(target=lambda: _safe(_yt_chat_download, url, jobdir), daemon=True); _PREFETCH[key] = th; th.start()
+
+def _safe(fn, *a):
+    try: fn(*a)
+    except Exception: pass
+
+def _chat_reached(jobdir):
+    """Latest chat time (seconds) in the file being downloaded."""
+    f = next(iter(sorted(Path(jobdir).glob("chat*.live_chat.json*"), key=lambda p: -p.stat().st_mtime)), None)
+    if not f: return 0.0
+    try:
+        with open(f, "rb") as h:
+            h.seek(max(0, f.stat().st_size - 400_000)); tail = h.read().decode("utf-8", "ignore")
+        v = [int(x) for x in _OFFSET.findall(tail)]
+        return max(v) / 1000 if v else 0.0
+    except OSError: return 0.0
+
+def chat_signal(url, jobdir, duration, log, rng=None, prog=None):
     site = chat_site(url)
     if site in ("twitch", "kick"):
         try:
@@ -107,19 +138,24 @@ def chat_signal(url, jobdir, duration, log, rng=None):
     if site != "youtube":
         return None
     try:
-        import yt_dlp
-        with yt_dlp.YoutubeDL({"skip_download": True, "writesubtitles": True, "quiet": True,
-                               "no_warnings": True, "subtitleslangs": ["live_chat"],
-                               "outtmpl": str(Path(jobdir) / "chat")}) as y:
-            y.download([url])
+        from .progress import fmt_time
+        th = _PREFETCH.get(str(jobdir))
+        if th is None and not next(Path(jobdir).glob("chat*.live_chat.json"), None):
+            prefetch_chat(url, jobdir); th = _PREFETCH.get(str(jobdir))
+        while th is not None and th.is_alive():      # show how far the chat download has got
+            got = _chat_reached(jobdir)
+            if prog: prog(min(0.99, got / max(1.0, duration)), f"Chat read up to {fmt_time(got)} of {fmt_time(duration)}")
+            th.join(5)
+        _PREFETCH.pop(str(jobdir), None)
         f = next(Path(jobdir).glob("chat*.live_chat.json"), None)
         if not f:
             return None
         sig = np.zeros(int(duration) + 2)
-        for line in f.read_text("utf-8", "ignore").splitlines():
-            m = re.search(r'"videoOffsetTimeMsec":"(-?\d+)"', line)
-            if m and 0 <= int(m.group(1)) / 1000 < len(sig):
-                sig[int(int(m.group(1)) / 1000)] += 1
+        with open(f, encoding="utf-8", errors="ignore") as h:       # line by line: the file can be gigabytes
+            for line in h:
+                m = _OFFSET.search(line)
+                if m and 0 <= int(m.group(1)) / 1000 < len(sig):
+                    sig[int(int(m.group(1)) / 1000)] += 1
         if sig.sum() < 20:
             return None
         k = np.ones(5) / 5

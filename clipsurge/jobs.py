@@ -206,6 +206,9 @@ def run_job(jid, start=0, stop=4):
         job = load(jid); st = job["settings"]; jd = JOBS / jid
         feat = settings.get()["features"]
         is_url = job["source"].startswith(("http://", "https://"))
+        if is_url and start <= 2 and feat["chat_replay"]:          # YouTube chat downloads alongside the sound and transcript
+            try: extras.prefetch_chat(job["source"], jd)
+            except Exception: pass
         def _finish():
             _lap(); _tm["i"] = None
             tm = (load(jid).get("timings") or {})
@@ -254,7 +257,8 @@ def run_job(jid, start=0, stop=4):
             T.done("Loudness map", f"{len(energy)} seconds measured")
             if use_chat:
                 T.set("Chat replay", None, "Fetching chat")
-                c = extras.chat_signal(job["source"], jd, info["duration"], log, st.get("range"))
+                c = extras.chat_signal(job["source"], jd, info["duration"], log, st.get("range"),
+                                       prog=lambda f, d: T.set("Chat replay", f, d))
                 if c is not None: extra.append(c)
                 T.done("Chat replay")
             if use_cmt:

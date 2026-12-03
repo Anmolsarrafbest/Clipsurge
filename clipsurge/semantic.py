@@ -64,7 +64,7 @@ def embed(texts, kind="passage", batch=32):
         v = (h * m).sum(1) / np.clip(m.sum(1), 1, None); v /= np.linalg.norm(v, axis=1, keepdims=True) + 1e-9
         v = np.round(v, 3); v /= np.linalg.norm(v, axis=1, keepdims=True) + 1e-9      # rounded: the same text always gives the same numbers, whatever it was batched with
         for (i, k, _), vec in zip(chunk, v): _cache[k] = out[i] = vec.astype(np.float32)
-    if len(_cache) > 20000: _cache.clear()
+    if len(_cache) > max(20000, 3 * len(texts)): _cache.clear()      # never so small that the next call starts over
     return np.vstack(out) if out else np.zeros((0, 384), np.float32)
 
 def interest(texts):

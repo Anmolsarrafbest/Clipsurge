@@ -992,3 +992,19 @@ def test_long_audio_is_cut_at_quiet_points(tmp_path, monkeypatch):
     monkeypatch.setattr(analyze, "PART", 40)
     pts = analyze._cut_points(tmp_path / "a.wav", len(x), sr)
     assert pts[0] == 0 and pts[-1] == len(x) and 38 * sr <= pts[1] <= 39 * sr
+
+def test_youtube_chat_offsets_are_read_with_or_without_a_space(tmp_path, monkeypatch):
+    from clipsurge import extras
+    lines = [json.dumps({"replayChatItemAction": {"actions": []}, "videoOffsetTimeMsec": str(1000 * (i % 50))}) for i in range(300)]
+    lines += ['{"replayChatItemAction":{},"videoOffsetTimeMsec":"7000"}'] * 30
+    (tmp_path / "chat.live_chat.json").write_text("\n".join(lines), "utf-8")
+    monkeypatch.setattr(extras, "chat_site", lambda u: "youtube")
+    z = extras.chat_signal("https://youtube.com/watch?v=x", tmp_path, 60, lambda *_: None)
+    assert z is not None and int(np.argmax(z)) in range(5, 10)
+    assert extras._chat_reached(tmp_path) >= 49.0
+
+def test_long_streams_judge_loudness_against_the_half_hour_around():
+    from clipsurge import analyze
+    x = np.concatenate([np.full(3600, 0.5), np.full(3600, 0.1)]); x[5400] = 0.4    # loud first hour; one spike in the quiet hour
+    z = analyze._local_z(x)
+    assert z[5400] > 5 and abs(z[1000]) < 1e-6          # the spike stands out; a steady loud stretch does not
