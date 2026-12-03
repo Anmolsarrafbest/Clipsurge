@@ -1551,7 +1551,40 @@
   "Stop this upload? Nothing gets published, and you can upload it again later.": "यह अपलोड रोकें? कुछ भी पब्लिश नहीं होगा, आप बाद में फिर अपलोड कर सकते हैं।",
   "Too late to cancel: TikTok already has the whole video and is publishing it.": "रद्द करने में देर हो गई: TikTok के पास पूरा वीडियो है और वह उसे पब्लिश कर रहा है।",
   "This upload is not running.": "यह अपलोड नहीं चल रहा है।",
-  "Uploading to TikTok": "TikTok पर अपलोड हो रहा है"
+  "Uploading to TikTok": "TikTok पर अपलोड हो रहा है",
+  "Make a quick draft with your changes and play it here. Nothing is saved.": "आपके बदलावों के साथ एक जल्दी ड्राफ़्ट बनाकर यहीं चलाता है। कुछ भी सेव नहीं होता।",
+  "Making preview…": "प्रीव्यू बन रहा है…",
+  "Could not make a preview": "प्रीव्यू नहीं बन सका",
+  "Preview failed": "प्रीव्यू फ़ेल हुआ",
+  "show saved clip": "सेव की गई क्लिप दिखाएँ",
+  "Preview of your changes (not saved, draft quality) ·": "आपके बदलावों का प्रीव्यू (सेव नहीं, ड्राफ़्ट क्वालिटी) ·",
+  "The source video was deleted to save space. Use Save and render instead.": "जगह बचाने के लिए असली वीडियो हटाया गया था। इसके बजाय सेव और रेंडर करें।",
+  "Fetching this part of the video": "वीडियो का यह हिस्सा लाया जा रहा है",
+  "Reshare finder": "रीशेयर फ़ाइंडर",
+  "Finds short, popular clips that you may repost, best first by views per day. Resharing turns the whole short into one clip in a project, writes the creator's name on screen, and adds a credit line with the original link to every upload description.": "छोटी, लोकप्रिय क्लिप्स ढूँढता है जिन्हें आप दोबारा पोस्ट कर सकते हैं, रोज़ के व्यूज़ के हिसाब से। रीशेयर करने पर पूरा शॉर्ट प्रोजेक्ट में एक क्लिप बनता है, क्रिएटर का नाम स्क्रीन पर आता है, और हर अपलोड विवरण में असली लिंक के साथ क्रेडिट लाइन जुड़ती है।",
+  "Memes": "मीम्स",
+  "Cute animals": "प्यारे जानवर",
+  "Funny pets": "मज़ेदार पालतू",
+  "Fails": "फ़ेल्स",
+  "Satisfying": "सैटिस्फ़ाइंग",
+  "Wholesome": "दिल छूने वाले",
+  "Sports moments": "खेल के पल",
+  "Funny kids": "मज़ेदार बच्चे",
+  "optional topic, for example: golden retriever": "वैकल्पिक विषय, जैसे: golden retriever",
+  "Find clips": "क्लिप्स ढूँढें",
+  "Searching... (about 30 s)": "खोज रहे हैं... (लगभग 30 सेकंड)",
+  "Only videos with a Creative Commons license (reuse is allowed with credit)": "सिर्फ़ Creative Commons लाइसेंस वाले वीडियो (क्रेडिट देकर दोबारा इस्तेमाल की अनुमति)",
+  "The uploader sets that license. If a clip shows someone else's cartoon, show, movie or music, the uploader could not license it, so skip those.": "यह लाइसेंस अपलोड करने वाला चुनता है। अगर क्लिप में किसी और का कार्टून, शो, फ़िल्म या म्यूज़िक है, तो वह उसे लाइसेंस नहीं कर सकता था, इसलिए उन्हें छोड़ दें।",
+  "Without a reuse license, credit alone is not permission. Ask the creator first, or the platform can remove the clip and give your channel a strike.": "दोबारा इस्तेमाल के लाइसेंस के बिना सिर्फ़ क्रेडिट देना अनुमति नहीं है। पहले क्रिएटर से पूछें, वरना प्लेटफ़ॉर्म क्लिप हटा सकता है और चैनल पर स्ट्राइक दे सकता है।",
+  "Add to project": "प्रोजेक्ट में जोड़ें",
+  "CC BY: reuse allowed": "CC BY: दोबारा इस्तेमाल की अनुमति",
+  "No reuse license": "दोबारा इस्तेमाल का लाइसेंस नहीं",
+  "Reshare": "रीशेयर",
+  "This video does not allow reuse. Only continue if the creator gave you permission. Credit is added either way.": "यह वीडियो दोबारा इस्तेमाल की अनुमति नहीं देता। तभी आगे बढ़ें जब क्रिएटर ने अनुमति दी हो। क्रेडिट हर हाल में जुड़ेगा।",
+  "I have permission": "मेरे पास अनुमति है",
+  "Adding...": "जोड़ रहे हैं...",
+  "Could not add it": "जोड़ा नहीं जा सका",
+  "Create a project first": "पहले एक प्रोजेक्ट बनाएँ"
  },
  "patterns": [
   [
@@ -2202,6 +2235,36 @@
   [
    "{0} MB download",
    "{0} MB डाउनलोड",
+   1
+  ],
+  [
+   "Preview {0}%",
+   "प्रीव्यू {0}%",
+   1
+  ],
+  [
+   "Preview {0}% · {1}",
+   "प्रीव्यू {0}% · {1}",
+   1
+  ],
+  [
+   "{0} views · {1}/day · {2} s",
+   "{0} व्यूज़ · {1}/दिन · {2} सेकंड",
+   1
+  ],
+  [
+   "Nothing found for {0}. Try another kind or topic.",
+   "{0} के लिए कुछ नहीं मिला। कोई और टाइप या विषय आज़माएँ।",
+   1
+  ],
+  [
+   "Nothing found for {0}. Try another kind or topic, or allow videos without a license.",
+   "{0} के लिए कुछ नहीं मिला। कोई और टाइप या विषय आज़माएँ, या बिना लाइसेंस वाले वीडियो दिखाएँ।",
+   1
+  ],
+  [
+   "Added. \"{0}\" goes on screen and in the description.",
+   "जोड़ दिया। \"{0}\" स्क्रीन पर और विवरण में आएगा।",
    1
   ]
  ]

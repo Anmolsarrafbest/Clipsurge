@@ -527,6 +527,19 @@ def edit_clip(jid: str, cid: int, e: ClipEdit, render: bool = False):
     if render and _clip(job, cid)["status"] == "queued": jobs.rerender(jid, [cid])
     return _clip(job, cid)
 
+@app.post("/api/jobs/{jid}/clips/{cid}/preview")
+def clip_preview_start(jid: str, cid: int, e: ClipEdit):
+    """Draft render of unsaved editor changes, to watch before saving."""
+    data = {k: v for k, v in e.model_dump(exclude_none=True).items() if k in ("start", "end", "edit", "caption_style")}
+    if data.get("end", 99) - data.get("start", 0) < 3: raise HTTPException(400, "clip too short")
+    try: jobs.load(jid)
+    except Exception: raise HTTPException(404, "No such video")
+    return jobs.preview(jid, cid, data)
+
+@app.get("/api/jobs/{jid}/clips/{cid}/preview")
+def clip_preview_state(jid: str, cid: int):
+    return jobs.PREVIEWS.get((jid, cid)) or {"state": "none"}
+
 @app.get("/api/jobs/{jid}/chapters")
 def job_chapters(jid: str, lang: str = "en"):
     """YouTube chapters for the full video, from the talking points (made first if needed, using the AI model)."""
@@ -962,6 +975,31 @@ def tools_open(b: OpenIn):
     p = Path(b.path).resolve()
     if not str(p).startswith(str((DATA / "exports").resolve())): raise HTTPException(400, "Only export folders can be opened")
     from . import osx; osx.open_file(p); return {"ok": True}
+
+class HuntReq(BaseModel):
+    topic: str = ""
+    kind: str = "memes"
+    cc_only: bool = True
+
+@app.post("/api/tools/reshare/hunt")
+def reshare_hunt(b: HuntReq):
+    from . import reshare
+    try: return reshare.hunt(b.topic, b.kind, b.cc_only)
+    except Exception as e: raise HTTPException(502, f"YouTube search failed: {type(e).__name__}")
+
+class ReshareReq(BaseModel):
+    item: dict
+    project: str
+    ack: bool = False
+
+@app.post("/api/tools/reshare")
+def reshare_start(b: ReshareReq):
+    from . import reshare
+    if not b.item.get("cc") and not b.ack:
+        raise HTTPException(409, "This video has no reuse license. Confirm that you have the creator's permission first.")
+    try: j = reshare.start(b.item, b.project)
+    except ValueError as e: raise HTTPException(400, str(e))
+    return {"id": j["id"], "project": b.project, "credit": reshare.credit_of(b.item)}
 
 @app.get("/api/tools/trend/words")
 def tools_trend_words():

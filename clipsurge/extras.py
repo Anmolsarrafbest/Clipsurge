@@ -511,8 +511,9 @@ def sched_loop():
                         c = next(c for c in job["clips"] if c["id"] == it["clip"])
                         def stop_check(f, sid=it["id"]):
                             if sid in _SCHED_STOP: raise InterruptedError("cancelled")
+                        from . import reshare
                         url = youtube.upload(JOBS / it["job"] / c["file"], c["title"],
-                                             " ".join(c.get("tags", [])), c.get("tags"), settings.get()["youtube"]["privacy"], prog=stop_check)
+                                             reshare.with_credit(it["job"], " ".join(c.get("tags", []))), c.get("tags"), settings.get()["youtube"]["privacy"], prog=stop_check)
                         def setu(j, url=url, cid=it["clip"]):
                             next(x for x in j["clips"] if x["id"] == cid)["youtube"] = url
                         jobs.update(it["job"], setu)

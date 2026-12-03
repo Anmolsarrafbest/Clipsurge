@@ -295,7 +295,13 @@ def run_job(jid, start=0, stop=4):
                     sig["motion"] = np.load(mf) if mf.exists() else senses.motion(video, info["duration"])[0]; np.save(mf, sig["motion"])
                     T.done("Picture motion")
                 except Exception as e: log(f"Picture motion skipped ({type(e).__name__})"); T.done("Picture motion", "skipped")
-            clips = analyze.find_moments(video, tr, info["duration"], st["mode"], int(st["count"]),
+            if st.get("whole"):                # a short reshared as it is: one clip, the whole video
+                words = " ".join(s["text"].strip() for s in tr.get("segments", []))
+                clips = [{"id": 1, "start": 0.0, "end": round(float(info["duration"]), 2), "score": 100, "title": (load(jid).get("title") or "Clip")[:90],
+                          "tags": [], "text": words[:600], "idea": "Reshare", "feat": [], "why": "Reshared short, with credit",
+                          "lang": tr.get("language") or "en", "mode": st["mode"], "approved": True, "status": "pending",
+                          "credit": (st.get("credit") or {}).get("screen")}]
+            else: clips = analyze.find_moments(video, tr, info["duration"], st["mode"], int(st["count"]),
                                          float(st["minlen"]), float(st["maxlen"]), log, extra, T, energy, job.get("brief"), job.get("project"), tr.get("language"),
                                          opts={"range": st.get("range")} if st.get("range") else None, sig=sig)
             rg = st.get("range")
@@ -392,6 +398,44 @@ def render_all(jid, tr, log, only=None):
         except Exception as e:
             setc(cid, status="error"); log(f"clip {cid}: {e}"); T.done(name, "failed")
         T.clips.pop(cid, None)
+
+PREVIEWS = {}      # (jid, cid) -> {"state", "f", "note", "file", "error", "t"}
+
+def preview(jid, cid, changes):
+    """Render the clip with unsaved editor changes into a separate draft file, so the user can watch it before saving.
+    Same pipeline as the real render (crop, captions, look), fastest encode. The saved clip and its file are untouched."""
+    key = (jid, int(cid)); cur = PREVIEWS.get(key)
+    if cur and cur["state"] == "running": return cur
+    P = PREVIEWS[key] = {"state": "running", "f": 0.0, "note": "Starting", "file": None, "error": None, "t": time.time()}
+    def go():
+        try:
+            job = load(jid); st = job["settings"]; jd = JOBS / jid
+            clip = dict(next(c for c in job["clips"] if c["id"] == int(cid))); clip.update(changes)
+            if clip["end"] - clip["start"] < 3: raise ValueError("The clip is shorter than 3 seconds.")
+            tr = analyze.load_transcript(jd / "transcript.json")
+            def prog(f, note=None):
+                P["f"] = max(P["f"], min(0.99, float(f or 0)))
+                if note: P["note"] = note
+            log = lambda m: None
+            src, tr_c, clip_c, off = None, tr, clip, 0.0
+            if job.get("video") and (jd / job["video"]).exists(): src = jd / job["video"]
+            elif job.get("light"):
+                from . import remote
+                prog(0.01, "Fetching this part of the video")
+                src, off = remote.piece(jid, float(clip["start"]), float(clip["end"]), log=log)
+                tr_c, clip_c = remote.shifted(tr, clip, off)
+            else: raise FileNotFoundError("The source video was deleted to save space. Use Save and render instead.")
+            out = jd / "clips" / f"preview{cid}.mp4"; out.parent.mkdir(exist_ok=True)
+            render.DRAFT.on = True
+            try:
+                render.render_clip(src, job["info"], tr_c, clip_c, out, st["layout"], clip.get("caption_style") or st["captions"],
+                                   st["captions"] != "off", log, prog, st["mode"], job.get("webcam"), st.get("narration"), st.get("censor"), out_info={})
+            finally: render.DRAFT.on = False
+            P.update(state="done", f=1.0, note="Ready", file=f"clips/{out.name}", t=time.time())
+        except Exception as e:
+            P.update(state="error", error=str(e)[:300] or type(e).__name__)
+    threading.Thread(target=go, daemon=True).start()
+    return P
 
 def rerender(jid, ids):
     def go():

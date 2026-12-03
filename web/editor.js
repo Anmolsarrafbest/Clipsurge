@@ -17,9 +17,9 @@ async function openEditor(jid,cid,onSaved){
  const sub=(k)=>(ed()[k]=ed()[k]||{});
  const m=modal(`<div class="ed"><div class="edhead"><div><b>Edit clip</b> <span class="mu">${esc(clip.title||"")}</span></div><button class="g sm" data-close>Close</button></div>
   <div class="edbody"><aside class="edprev"><div class="phone sm"><video controls loop playsinline preload="metadata"></video><div class="ph hide"><span class="pt"></span><div class="bar"><b></b></div></div></div>
-   <div class="mu small" data-status></div><div class="mu small" data-len></div></aside>
+   <div class="small" data-pvtag style="display:none;color:var(--lime)"></div><div class="mu small" data-status></div><div class="mu small" data-len></div></aside>
   <section class="edmain"><div class="tabs" role="tablist">${[["timing","Timing"],["crop","Crop"],["captions","Captions"],["sound","Sound"],["look","Look"],["extras","Shape and extras"],["cover","Cover"]].map(([k,t])=>`<button role="tab" data-t="${k}">${t}</button>`).join("")}</div><div class="edpanel" data-panel></div></section></div>
-  <div class="mfoot"><button class="g" data-reset>Reset edits</button><span class="grow"></span><button class="g" data-save>Save</button><button data-render>Save and render</button></div></div>`,{full:true,sticky:true});
+  <div class="mfoot"><button class="g" data-reset>Reset edits</button><span class="grow"></span><button class="g" data-prev title="Make a quick draft with your changes and play it here. Nothing is saved.">Preview</button><button class="g" data-save>Save</button><button data-render>Save and render</button></div></div>`,{full:true,sticky:true});
  const q=s=>m.box.querySelector(s);
  q("[data-close]").onclick=()=>m.close();
  const vid=q("video");
@@ -227,6 +227,22 @@ async function openEditor(jid,cid,onSaved){
   const r=await post(`/api/jobs/${jid}/clips/${cid}?render=${render}`,payload());
   if(!r.ok){toast((await r.json()).detail||"Could not save","err");return false}
   onSaved&&onSaved();return true}
+ const pvtag=q("[data-pvtag]");
+ function showSaved(){pvtag.style.display="none";setVideo()}
+ q("[data-prev]").onclick=async()=>{
+  const btn=q("[data-prev]");btn.disabled=true;const old=btn.textContent;btn.textContent="Making preview…";
+  const ph=q(".ph"),bar=ph.querySelector("b"),pt=ph.querySelector(".pt");
+  const r=await post(`/api/jobs/${jid}/clips/${cid}/preview`,payload());
+  if(!r.ok){toast((await r.json().catch(()=>({}))).detail||"Could not make a preview","err");btn.disabled=false;btn.textContent=old;return}
+  ph.classList.remove("hide");vid.pause();vid.classList.add("hide");
+  for(;;){await new Promise(res=>setTimeout(res,700));if(!document.body.contains(m.box))return;
+   const p=await jget(`/api/jobs/${jid}/clips/${cid}/preview`);const pc=Math.round((p.f||0)*100);
+   pt.textContent=`Preview ${pc}%`+(p.note&&p.state=="running"?` · ${p.note}`:"");bar.style.width=pc+"%";
+   if(p.state=="done"){ph.classList.add("hide");vid.src=`/files/${jid}/${p.file}?t=${Date.now()}`;vid.classList.remove("hide");vid.play().catch(()=>{});
+    pvtag.innerHTML=`Preview of your changes (not saved, draft quality) · <a href="#" data-back>show saved clip</a>`;pvtag.style.display="";
+    pvtag.querySelector("[data-back]").onclick=e=>{e.preventDefault();showSaved()};break}
+   if(p.state=="error"){ph.classList.add("hide");vid.classList.remove("hide");toast(p.error||"Preview failed","err");break}}
+  btn.disabled=false;btn.textContent=old};
  q("[data-save]").onclick=async()=>{if(await save(false))toast("Saved")};
  q("[data-reset]").onclick=async()=>{if(await confirmBox("Reset edits","Remove all edits from this clip and go back to the project's automatic look?","Reset")){S.ed={};S.start=clip.start;S.end=clip.end;lenInfo();panel()}};
  q("[data-render]").onclick=async()=>{
@@ -234,7 +250,7 @@ async function openEditor(jid,cid,onSaved){
   const ph=q(".ph"),bar=ph.querySelector("b"),pt=ph.querySelector(".pt");ph.classList.remove("hide");vid.classList.add("hide");
   for(;;){await new Promise(r=>setTimeout(r,900));const j=await jget("/api/jobs/"+jid),c=j.clips.find(x=>x.id==cid);
    const p=Math.round(((j.cprog||{})[cid]?.f||0)*100);pt.textContent=c.status=="rendering"?`Rendering ${p}%`:"Waiting in queue";bar.style.width=p+"%";
-   if(c.status=="done"){S.file=c.file;S.rev=c.rev;ph.classList.add("hide");setVideo();vid.play().catch(()=>{});toast("Clip rendered");break}
+   if(c.status=="done"){S.file=c.file;S.rev=c.rev;ph.classList.add("hide");pvtag.style.display="none";setVideo();vid.play().catch(()=>{});toast("Clip rendered");break}
    if(c.status=="error"){ph.classList.add("hide");vid.classList.remove("hide");toast("Render failed. See the log on the video page.","err");break}}
   btn.disabled=false;onSaved&&onSaved()};
  panel()}

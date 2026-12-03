@@ -1551,7 +1551,40 @@
   "Stop this upload? Nothing gets published, and you can upload it again later.": "¿Detener esta subida? No se publica nada y puedes volver a subirla después.",
   "Too late to cancel: TikTok already has the whole video and is publishing it.": "Demasiado tarde para cancelar: TikTok ya tiene el video completo y lo está publicando.",
   "This upload is not running.": "Esta subida no está en curso.",
-  "Uploading to TikTok": "Subiendo a TikTok"
+  "Uploading to TikTok": "Subiendo a TikTok",
+  "Make a quick draft with your changes and play it here. Nothing is saved.": "Crea un borrador rápido con tus cambios y lo reproduce aquí. No se guarda nada.",
+  "Making preview…": "Creando vista previa…",
+  "Could not make a preview": "No se pudo crear la vista previa",
+  "Preview failed": "Falló la vista previa",
+  "show saved clip": "ver el clip guardado",
+  "Preview of your changes (not saved, draft quality) ·": "Vista previa de tus cambios (sin guardar, calidad de borrador) ·",
+  "The source video was deleted to save space. Use Save and render instead.": "El video original se borró para ahorrar espacio. Usa Guardar y renderizar.",
+  "Fetching this part of the video": "Descargando esta parte del video",
+  "Reshare finder": "Buscador para compartir",
+  "Finds short, popular clips that you may repost, best first by views per day. Resharing turns the whole short into one clip in a project, writes the creator's name on screen, and adds a credit line with the original link to every upload description.": "Encuentra clips cortos y populares que puedes volver a publicar, ordenados por vistas al día. Al compartir, el short entero se convierte en un clip de un proyecto, el nombre del creador aparece en pantalla y cada descripción de subida incluye una línea de crédito con el enlace original.",
+  "Memes": "Memes",
+  "Cute animals": "Animales tiernos",
+  "Funny pets": "Mascotas graciosas",
+  "Fails": "Fails",
+  "Satisfying": "Satisfactorios",
+  "Wholesome": "Conmovedores",
+  "Sports moments": "Momentos deportivos",
+  "Funny kids": "Niños graciosos",
+  "optional topic, for example: golden retriever": "tema opcional, por ejemplo: golden retriever",
+  "Find clips": "Buscar clips",
+  "Searching... (about 30 s)": "Buscando... (unos 30 s)",
+  "Only videos with a Creative Commons license (reuse is allowed with credit)": "Solo videos con licencia Creative Commons (se pueden reutilizar dando crédito)",
+  "The uploader sets that license. If a clip shows someone else's cartoon, show, movie or music, the uploader could not license it, so skip those.": "Ese licencia la pone quien sube el video. Si el clip muestra una serie, película, dibujo o música de otra persona, no podía licenciarlo, así que sáltalo.",
+  "Without a reuse license, credit alone is not permission. Ask the creator first, or the platform can remove the clip and give your channel a strike.": "Sin licencia de reutilización, dar crédito no es permiso. Pregunta antes al creador, o la plataforma puede borrar el clip y sancionar tu canal.",
+  "Add to project": "Añadir al proyecto",
+  "CC BY: reuse allowed": "CC BY: se puede reutilizar",
+  "No reuse license": "Sin licencia de reutilización",
+  "Reshare": "Compartir",
+  "This video does not allow reuse. Only continue if the creator gave you permission. Credit is added either way.": "Este video no permite reutilizarlo. Continúa solo si el creador te dio permiso. El crédito se añade igualmente.",
+  "I have permission": "Tengo permiso",
+  "Adding...": "Añadiendo...",
+  "Could not add it": "No se pudo añadir",
+  "Create a project first": "Crea un proyecto primero"
  },
  "patterns": [
   [
@@ -2202,6 +2235,36 @@
   [
    "{0} MB download",
    "{0} MB de descarga",
+   1
+  ],
+  [
+   "Preview {0}%",
+   "Vista previa {0}%",
+   1
+  ],
+  [
+   "Preview {0}% · {1}",
+   "Vista previa {0}% · {1}",
+   1
+  ],
+  [
+   "{0} views · {1}/day · {2} s",
+   "{0} vistas · {1}/día · {2} s",
+   1
+  ],
+  [
+   "Nothing found for {0}. Try another kind or topic.",
+   "No se encontró nada para {0}. Prueba otro tipo o tema.",
+   1
+  ],
+  [
+   "Nothing found for {0}. Try another kind or topic, or allow videos without a license.",
+   "No se encontró nada para {0}. Prueba otro tipo o tema, o permite videos sin licencia.",
+   1
+  ],
+  [
+   "Added. \"{0}\" goes on screen and in the description.",
+   "Añadido. \"{0}\" aparece en pantalla y en la descripción.",
    1
   ]
  ]

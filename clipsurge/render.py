@@ -1,6 +1,6 @@
 # Copyright (c) 2026 unlimitedera. All Rights Reserved.
 """Stages 4-7: smart crop, captions, audio polish, export."""
-import os, shutil, subprocess, sys
+import os, shutil, subprocess, sys, threading
 from functools import lru_cache
 from pathlib import Path
 import cv2
@@ -319,8 +319,13 @@ def _nvenc_ok():
                         "-c:v", "h264_nvenc", "-f", "null", "-"], capture_output=True, env=_ENV)
     return r.returncode == 0
 
+DRAFT = threading.local()      # set while rendering an editor preview: fastest encode, same look
+
 def _enc():
     choice = settings.get()["video"]["encoder"]
+    if getattr(DRAFT, "on", False):
+        if choice == "nvenc" or (choice == "auto" and _nvenc_ok()): return ["-c:v", "h264_nvenc", "-preset", "p1", "-cq", "28", "-b:v", "0"]
+        return ["-c:v", "libx264", "-preset", "ultrafast", "-crf", "28"]
     if choice == "nvenc" or (choice == "auto" and _nvenc_ok()):
         return ["-c:v", "h264_nvenc", "-preset", "p5", "-cq", "21", "-b:v", "0"]
     return ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20"]
@@ -737,6 +742,11 @@ def render_clip(video, info, tr, clip, out_path, layout="auto", cap_style="pop",
     for f in work.glob(f"clip{clip['id']}_jc.mp4"): f.unlink(missing_ok=True)
     try: extras.write_srt(out_path.with_suffix(".srt"), cap_words, start, end, cens)      # before branding, which shifts it
     except Exception as e: log(f"clip {clip['id']}: subtitle file skipped ({type(e).__name__})")
+    if clip.get("credit"):                     # reshared video: the original creator's name stays on screen
+        try:
+            from . import reshare
+            if reshare.burn(out_path, clip["credit"], work, log): log(f"clip {clip['id']}: credit added on screen")
+        except Exception as e: log(f"clip {clip['id']}: credit text skipped ({type(e).__name__})")
     try:
         from . import brand
         if brand.active():

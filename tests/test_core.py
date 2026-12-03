@@ -1072,3 +1072,17 @@ def test_upload_can_be_cancelled_before_anything_is_published(monkeypatch, tmp_p
         _t.sleep(0.05)
     assert s["state"] == "cancelled" and published == [] and s["progress"] < 0.5
     assert transfers.cancel(u["id"])["ok"] is False                      # nothing left to stop
+
+def test_reshare_credit_goes_in_descriptions_once_and_only_for_reshares(monkeypatch):
+    from clipsurge import reshare, jobs
+    item = {"url": "https://www.youtube.com/watch?v=abcdefghijk", "channel": "Cat Lady", "handle": "@catlady", "cc": True}
+    cr = reshare.credit_of(item)
+    assert cr["screen"] == "Credit: @catlady" and "CC BY" in cr["line"] and item["url"] in cr["line"]
+    jobsdb = {"R": {"settings": {"credit": cr}}, "N": {"settings": {}}}
+    monkeypatch.setattr(jobs, "load", lambda jid: jobsdb[jid])
+    d = reshare.with_credit("R", "so cute #cat")
+    assert d.startswith("Original video by Cat Lady (@catlady)") and d.endswith("so cute #cat")
+    assert reshare.with_credit("R", d) == d                               # never twice
+    assert reshare.with_credit("N", "plain") == "plain"                    # normal clips untouched
+    assert "permission" not in reshare.credit_of(dict(item, cc=False))["line"].lower()
+    assert reshare.is_cc({"license": "Creative Commons Attribution license (reuse allowed)"}) and not reshare.is_cc({"license": None})

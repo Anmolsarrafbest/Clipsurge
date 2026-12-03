@@ -1551,7 +1551,40 @@
   "Stop this upload? Nothing gets published, and you can upload it again later.": "Parar este envio? Nada é publicado e você pode enviar de novo depois.",
   "Too late to cancel: TikTok already has the whole video and is publishing it.": "Tarde demais para cancelar: o TikTok já tem o vídeo inteiro e está publicando.",
   "This upload is not running.": "Este envio não está em andamento.",
-  "Uploading to TikTok": "Enviando para o TikTok"
+  "Uploading to TikTok": "Enviando para o TikTok",
+  "Make a quick draft with your changes and play it here. Nothing is saved.": "Faz um rascunho rápido com suas mudanças e toca aqui. Nada é salvo.",
+  "Making preview…": "Criando prévia…",
+  "Could not make a preview": "Não foi possível criar a prévia",
+  "Preview failed": "A prévia falhou",
+  "show saved clip": "ver o corte salvo",
+  "Preview of your changes (not saved, draft quality) ·": "Prévia das suas mudanças (não salva, qualidade de rascunho) ·",
+  "The source video was deleted to save space. Use Save and render instead.": "O vídeo original foi apagado para economizar espaço. Use Salvar e renderizar.",
+  "Fetching this part of the video": "Baixando esta parte do vídeo",
+  "Reshare finder": "Buscador de repost",
+  "Finds short, popular clips that you may repost, best first by views per day. Resharing turns the whole short into one clip in a project, writes the creator's name on screen, and adds a credit line with the original link to every upload description.": "Encontra cortes curtos e populares que você pode repostar, ordenados por visualizações por dia. Ao repostar, o short inteiro vira um corte em um projeto, o nome do criador aparece na tela e cada descrição de envio ganha uma linha de crédito com o link original.",
+  "Memes": "Memes",
+  "Cute animals": "Animais fofos",
+  "Funny pets": "Pets engraçados",
+  "Fails": "Fails",
+  "Satisfying": "Satisfatórios",
+  "Wholesome": "Fofos e emocionantes",
+  "Sports moments": "Momentos de esporte",
+  "Funny kids": "Crianças engraçadas",
+  "optional topic, for example: golden retriever": "tema opcional, por exemplo: golden retriever",
+  "Find clips": "Buscar cortes",
+  "Searching... (about 30 s)": "Buscando... (cerca de 30 s)",
+  "Only videos with a Creative Commons license (reuse is allowed with credit)": "Só vídeos com licença Creative Commons (pode reutilizar dando crédito)",
+  "The uploader sets that license. If a clip shows someone else's cartoon, show, movie or music, the uploader could not license it, so skip those.": "Quem envia o vídeo escolhe essa licença. Se o corte mostra desenho, série, filme ou música de outra pessoa, ela não podia licenciar isso, então pule esses.",
+  "Without a reuse license, credit alone is not permission. Ask the creator first, or the platform can remove the clip and give your channel a strike.": "Sem licença de reuso, dar crédito não é permissão. Pergunte ao criador antes, ou a plataforma pode remover o corte e dar um strike no seu canal.",
+  "Add to project": "Adicionar ao projeto",
+  "CC BY: reuse allowed": "CC BY: reuso permitido",
+  "No reuse license": "Sem licença de reuso",
+  "Reshare": "Repostar",
+  "This video does not allow reuse. Only continue if the creator gave you permission. Credit is added either way.": "Este vídeo não permite reuso. Só continue se o criador deu permissão. O crédito é adicionado de qualquer forma.",
+  "I have permission": "Tenho permissão",
+  "Adding...": "Adicionando...",
+  "Could not add it": "Não foi possível adicionar",
+  "Create a project first": "Crie um projeto primeiro"
  },
  "patterns": [
   [
@@ -2202,6 +2235,36 @@
   [
    "{0} MB download",
    "{0} MB para baixar",
+   1
+  ],
+  [
+   "Preview {0}%",
+   "Prévia {0}%",
+   1
+  ],
+  [
+   "Preview {0}% · {1}",
+   "Prévia {0}% · {1}",
+   1
+  ],
+  [
+   "{0} views · {1}/day · {2} s",
+   "{0} visualizações · {1}/dia · {2} s",
+   1
+  ],
+  [
+   "Nothing found for {0}. Try another kind or topic.",
+   "Nada encontrado para {0}. Tente outro tipo ou tema.",
+   1
+  ],
+  [
+   "Nothing found for {0}. Try another kind or topic, or allow videos without a license.",
+   "Nada encontrado para {0}. Tente outro tipo ou tema, ou permita vídeos sem licença.",
+   1
+  ],
+  [
+   "Added. \"{0}\" goes on screen and in the description.",
+   "Adicionado. \"{0}\" vai na tela e na descrição.",
    1
   ]
  ]

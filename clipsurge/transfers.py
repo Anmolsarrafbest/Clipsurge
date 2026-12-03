@@ -46,6 +46,15 @@ def list_uploads():
 def start_upload(jid, cid, title, file, privacy, tags, description=None, meta=None, platform="youtube"):
     from . import youtube, jobs
     path = JOBS / jid / file
+    try:
+        from . import reshare
+        if description is None:            # the same default each uploader would use
+            hs = ["#" + x.lstrip("#").replace(" ", "") for x in (tags or [])[:5] if x.strip()]
+            base = (title or "") + (" " + " ".join(hs) if hs else "") if platform == "tiktok" else " ".join(tags or [])
+        else: base = description
+        withc = reshare.with_credit(jid, base)
+        if withc != base: description = withc          # only reshared clips change
+    except Exception: pass
     u = {"id": uuid.uuid4().hex[:8], "jid": jid, "cid": cid, "title": title or "Clip", "file": file,
          "size": path.stat().st_size if path.exists() else 0, "privacy": privacy, "state": "queued",
          "progress": 0.0, "url": None, "error": None, "t0": time.time(), "t1": None,

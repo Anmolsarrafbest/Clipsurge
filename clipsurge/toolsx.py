@@ -82,6 +82,11 @@ def build(jid, cids):
                f"YOUTUBE SHORTS\nTitle: {title[:90]} #Shorts\nTags: {', '.join(tags)}\n\n"
                + (f"POSTING TIMES that did well for similar channels (your time zone): {best}\n\n" if best else "")
                + "Check each platform's current rules and add the platform's own sound or labels if you need them. You stay responsible for what you post.\n")
+        try:                                   # reshared clip: the credit goes with every platform's text
+            from . import reshare
+            cr = reshare.with_credit(jid, "")
+            if cr: txt = f"CREDIT (keep this in every post)\n{cr}\n\n" + txt
+        except Exception: pass
         (d / "captions.txt").write_text(txt, "utf-8"); files.append("captions.txt"); done.append({"title": title, "folder": d.name, "files": files})
     return {"folder": str(root), "clips": done}
 

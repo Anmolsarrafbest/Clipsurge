@@ -731,3 +731,11 @@ ol.guide{margin:10px 0;padding-left:20px;display:grid;gap:7px}ol.guide code{padd
 .rvchips .chip{padding:4px 10px;border-radius:999px;border:1px solid var(--ln);background:transparent;color:inherit;font-size:12px;cursor:pointer}
 .rvchips .chip:hover{border-color:var(--lime)}
 .rvnote textarea{width:100%;resize:vertical;min-height:56px}
+
+/* reshare finder */
+.rsgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:14px;margin-top:12px}
+.rscard{background:var(--s2,var(--s1));border:1px solid var(--ln);border-radius:4px;padding:10px}
+.rscard img{width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:3px;display:block;margin-bottom:8px}
+.rscard .utt{font-size:13px;line-height:1.3;min-height:34px}
+.rsk{cursor:pointer}.rsk.on{background:var(--lime);color:var(--ink);border-color:var(--lime)}
+.rscc{display:flex;gap:10px;align-items:center;margin-top:12px;font-size:13px;text-transform:none;letter-spacing:0}.rscc input{width:auto;margin:0}

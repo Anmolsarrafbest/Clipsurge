@@ -1551,7 +1551,40 @@
   "Stop this upload? Nothing gets published, and you can upload it again later.": "إيقاف هذا الرفع؟ لن يُنشر شيء، ويمكنك رفعه مرة أخرى لاحقًا.",
   "Too late to cancel: TikTok already has the whole video and is publishing it.": "فات وقت الإلغاء: لدى TikTok الفيديو كاملًا ويقوم بنشره.",
   "This upload is not running.": "هذا الرفع لا يعمل الآن.",
-  "Uploading to TikTok": "جارٍ الرفع إلى TikTok"
+  "Uploading to TikTok": "جارٍ الرفع إلى TikTok",
+  "Make a quick draft with your changes and play it here. Nothing is saved.": "ينشئ مسودة سريعة بتعديلاتك ويشغّلها هنا. لا يُحفظ شيء.",
+  "Making preview…": "جارٍ إنشاء المعاينة…",
+  "Could not make a preview": "تعذّر إنشاء المعاينة",
+  "Preview failed": "فشلت المعاينة",
+  "show saved clip": "عرض المقطع المحفوظ",
+  "Preview of your changes (not saved, draft quality) ·": "معاينة تعديلاتك (غير محفوظة، جودة مسودة) ·",
+  "The source video was deleted to save space. Use Save and render instead.": "حُذف الفيديو الأصلي لتوفير المساحة. استخدم الحفظ والتصدير بدلًا من ذلك.",
+  "Fetching this part of the video": "جارٍ جلب هذا الجزء من الفيديو",
+  "Reshare finder": "البحث عن مقاطع لإعادة النشر",
+  "Finds short, popular clips that you may repost, best first by views per day. Resharing turns the whole short into one clip in a project, writes the creator's name on screen, and adds a credit line with the original link to every upload description.": "يجد مقاطع قصيرة ورائجة يمكنك إعادة نشرها، مرتبة حسب المشاهدات اليومية. عند إعادة النشر يصبح المقطع القصير كاملًا مقطعًا واحدًا في مشروع، ويظهر اسم صانعه على الشاشة، ويُضاف سطر نسب مع الرابط الأصلي إلى كل وصف رفع.",
+  "Memes": "ميمز",
+  "Cute animals": "حيوانات لطيفة",
+  "Funny pets": "حيوانات أليفة مضحكة",
+  "Fails": "مواقف فاشلة",
+  "Satisfying": "مُرضية",
+  "Wholesome": "لطيفة ومؤثرة",
+  "Sports moments": "لحظات رياضية",
+  "Funny kids": "أطفال مضحكون",
+  "optional topic, for example: golden retriever": "موضوع اختياري، مثلًا: golden retriever",
+  "Find clips": "ابحث عن مقاطع",
+  "Searching... (about 30 s)": "جارٍ البحث... (نحو 30 ث)",
+  "Only videos with a Creative Commons license (reuse is allowed with credit)": "فقط الفيديوهات بترخيص المشاع الإبداعي (يُسمح بإعادة الاستخدام مع النسب)",
+  "The uploader sets that license. If a clip shows someone else's cartoon, show, movie or music, the uploader could not license it, so skip those.": "الرافع هو من يختار هذا الترخيص. إذا ظهر في المقطع كرتون أو مسلسل أو فيلم أو موسيقى لغيره فلا يحق له ترخيصه، فتجاوز هذه المقاطع.",
+  "Without a reuse license, credit alone is not permission. Ask the creator first, or the platform can remove the clip and give your channel a strike.": "بدون ترخيص لإعادة الاستخدام لا يكفي النسب كإذن. اسأل صانع المحتوى أولًا، وإلا قد تحذف المنصة المقطع وتعاقب قناتك.",
+  "Add to project": "أضف إلى مشروع",
+  "CC BY: reuse allowed": "CC BY: يُسمح بإعادة الاستخدام",
+  "No reuse license": "بدون ترخيص لإعادة الاستخدام",
+  "Reshare": "إعادة نشر",
+  "This video does not allow reuse. Only continue if the creator gave you permission. Credit is added either way.": "هذا الفيديو لا يسمح بإعادة الاستخدام. تابع فقط إذا منحك صانعه الإذن. يُضاف النسب في كل الأحوال.",
+  "I have permission": "لدي إذن",
+  "Adding...": "جارٍ الإضافة...",
+  "Could not add it": "تعذّرت الإضافة",
+  "Create a project first": "أنشئ مشروعًا أولًا"
  },
  "patterns": [
   [
@@ -2202,6 +2235,36 @@
   [
    "{0} MB download",
    "تنزيل {0} MB",
+   1
+  ],
+  [
+   "Preview {0}%",
+   "معاينة {0}%",
+   1
+  ],
+  [
+   "Preview {0}% · {1}",
+   "معاينة {0}% · {1}",
+   1
+  ],
+  [
+   "{0} views · {1}/day · {2} s",
+   "{0} مشاهدة · {1}/يوم · {2} ث",
+   1
+  ],
+  [
+   "Nothing found for {0}. Try another kind or topic.",
+   "لم يُعثر على شيء لـ {0}. جرّب نوعًا أو موضوعًا آخر.",
+   1
+  ],
+  [
+   "Nothing found for {0}. Try another kind or topic, or allow videos without a license.",
+   "لم يُعثر على شيء لـ {0}. جرّب نوعًا أو موضوعًا آخر، أو اسمح بالفيديوهات بدون ترخيص.",
+   1
+  ],
+  [
+   "Added. \"{0}\" goes on screen and in the description.",
+   "تمت الإضافة. يظهر \"{0}\" على الشاشة وفي الوصف.",
    1
   ]
  ]
