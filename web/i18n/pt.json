@@ -1544,7 +1544,14 @@
   "YouTube is not connected. Sign in under Settings > Accounts, then try again.": "O YouTube não está conectado. Entre em Configurações > Contas e tente de novo.",
   "at that time; if the PC was off, it goes up when you start it again.": "nesse horário; se o PC estava desligado, sobe quando você ligá-lo de novo.",
   "only for a server you run yourself; without a key anyone who controls the address could change your clip ranking": "só para um servidor seu; sem chave, quem controlar o endereço poderia mudar a ordem dos seus cortes",
-  "empty = use whatever is loaded": "vazio = usar o que estiver carregado"
+  "empty = use whatever is loaded": "vazio = usar o que estiver carregado",
+  "Stopping…": "Parando…",
+  "Upload cancelled. Nothing was published.": "Envio cancelado. Nada foi publicado.",
+  "Stop this upload. Nothing gets published.": "Parar este envio. Nada é publicado.",
+  "Stop this upload? Nothing gets published, and you can upload it again later.": "Parar este envio? Nada é publicado e você pode enviar de novo depois.",
+  "Too late to cancel: TikTok already has the whole video and is publishing it.": "Tarde demais para cancelar: o TikTok já tem o vídeo inteiro e está publicando.",
+  "This upload is not running.": "Este envio não está em andamento.",
+  "Uploading to TikTok": "Enviando para o TikTok"
  },
  "patterns": [
   [

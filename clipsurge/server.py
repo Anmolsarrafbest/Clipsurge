@@ -1268,6 +1268,9 @@ def upload_clip(jid: str, cid: int, privacy: str = "", body: UploadBody | None =
 @app.get("/api/uploads")
 def uploads_list(): return transfers.list_uploads()
 
+@app.post("/api/uploads/{uid}/cancel")
+def upload_cancel(uid: str): return transfers.cancel(uid)
+
 @app.delete("/api/uploads")
 def uploads_clear(uid: str | None = None):
     transfers.clear(uid); return {"ok": True}

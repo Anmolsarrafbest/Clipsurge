@@ -129,7 +129,7 @@ function schDraw(){
    ${i.state=="done"&&i.url?`<a class="btn g sm" href="${esc(i.url)}" target="_blank" rel="noopener">Open</a>`:""}
    ${i.state=="error"?`<button class="g sm" data-retry="${i.id}">Try again</button>`:""}
    ${i.state=="waiting"?`<button class="g sm" data-move="${i.id}">Change time</button>`:""}
-   ${i.state!="uploading"?`<button class="g sm" data-cancel="${i.id}" data-waiting="${i.state=="waiting"?1:""}" title="${i.state=="waiting"?"Cancel this upload":"Remove from the list"}">${i.state=="waiting"?"Cancel":"✕"}</button>`:""}</div>`;
+   <button class="g sm" data-cancel="${i.id}" data-waiting="${i.state!="done"&&i.state!="error"?1:""}" title="${i.state=="uploading"?"Stop this upload. Nothing gets published.":i.state=="waiting"?"Cancel this upload":"Remove from the list"}">${i.state=="waiting"||i.state=="uploading"?"Cancel":"✕"}</button></div>`;
  const days=[];pend.forEach(i=>{const k=dayLabel(i.when),g=days.find(x=>x[0]==k);g?g[1].push(i):days.push([k,[i]])});
  const wire=el=>{
   el.querySelectorAll("[data-cancel]").forEach(b=>b.onclick=async()=>{

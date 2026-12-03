@@ -464,10 +464,12 @@ def sched_ensure_ids(items):
         if not i.get("id"): i["id"] = uuid.uuid4().hex[:10]
     return items
 
+_SCHED_STOP = set()
+
 def sched_cancel(sid):
     items = sched_ensure_ids(sched_list()); it = next((i for i in items if i["id"] == sid), None)
     if not it: raise KeyError(sid)
-    if it["state"] == "uploading": raise ValueError("It is uploading right now and cannot be cancelled")
+    if it["state"] == "uploading": _SCHED_STOP.add(sid); return     # stopped before the last piece: nothing is published
     items.remove(it); sched_save(items)
 
 def sched_move(sid, when_ts):
@@ -507,12 +509,16 @@ def sched_loop():
                     try:
                         job = jobs.load(it["job"])
                         c = next(c for c in job["clips"] if c["id"] == it["clip"])
+                        def stop_check(f, sid=it["id"]):
+                            if sid in _SCHED_STOP: raise InterruptedError("cancelled")
                         url = youtube.upload(JOBS / it["job"] / c["file"], c["title"],
-                                             " ".join(c.get("tags", [])), c.get("tags"), settings.get()["youtube"]["privacy"])
+                                             " ".join(c.get("tags", [])), c.get("tags"), settings.get()["youtube"]["privacy"], prog=stop_check)
                         def setu(j, url=url, cid=it["clip"]):
                             next(x for x in j["clips"] if x["id"] == cid)["youtube"] = url
                         jobs.update(it["job"], setu)
                         it["state"] = "done"; it["url"] = url
+                    except InterruptedError:
+                        _SCHED_STOP.discard(it["id"]); items.remove(it)      # cancelled by the user: off the schedule
                     except Exception as e:
                         it["state"] = "error"; it["error"] = f"{type(e).__name__}: {e}"
                     changed = True

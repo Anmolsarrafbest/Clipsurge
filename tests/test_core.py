@@ -411,7 +411,7 @@ def test_scheduler_blocks_duplicates_and_can_cancel_move_and_retry(tmp_path, mon
     moved = extras.sched_move(a["id"], _t.time() + 9000); assert moved["state"] == "waiting" and moved["when"] > _t.time() + 8000
     extras.sched_cancel(b["id"]); assert [i["id"] for i in extras.sched_list()] == [a["id"]]
     items = extras.sched_list(); items[0]["state"] = "uploading"; extras.sched_save(items)
-    with pytest.raises(ValueError): extras.sched_cancel(a["id"])                          # cannot cancel mid-upload
+    extras.sched_cancel(a["id"]); assert a["id"] in extras._SCHED_STOP; extras._SCHED_STOP.discard(a["id"])   # mid-upload: asks the upload to stop
     with pytest.raises(KeyError): extras.sched_cancel("nope")
     items[0]["state"] = "error"; extras.sched_save(items); assert extras.sched_move(a["id"], _t.time() + 5)["state"] == "waiting"
 
@@ -1053,3 +1053,22 @@ def test_interface_translations_are_complete():
     files = glob.glob(str(Path(__file__).resolve().parent.parent / "web" / "i18n" / "*.json"))
     assert len(files) >= 4
     for f in files: assert m.check(f) == [], f
+
+def test_upload_can_be_cancelled_before_anything_is_published(monkeypatch, tmp_path):
+    import time as _t
+    from clipsurge import transfers, youtube
+    monkeypatch.setattr(transfers, "FILE", tmp_path / "transfers.json"); monkeypatch.setattr(transfers, "JOBS", tmp_path)
+    (tmp_path / "j").mkdir(); (tmp_path / "j" / "c.mp4").write_bytes(b"x" * 100)
+    published = []
+    def fake_upload(path, title, desc, tags, privacy, prog=None):        # 1 piece every 50 ms; the video exists only after the last
+        for k in range(1, 41): _t.sleep(0.05); prog(k / 40)
+        published.append(title); return "https://youtube.com/shorts/x"
+    monkeypatch.setattr(youtube, "upload", fake_upload)
+    u = transfers.start_upload("j", 1, "T", "c.mp4", "private", [])
+    _t.sleep(0.3); assert transfers.cancel(u["id"])["ok"]
+    for _ in range(40):
+        s = next(x for x in transfers.list_uploads() if x["id"] == u["id"])
+        if s["state"] != "uploading": break
+        _t.sleep(0.05)
+    assert s["state"] == "cancelled" and published == [] and s["progress"] < 0.5
+    assert transfers.cancel(u["id"])["ok"] is False                      # nothing left to stop

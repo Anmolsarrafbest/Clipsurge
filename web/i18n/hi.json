@@ -1544,7 +1544,14 @@
   "YouTube is not connected. Sign in under Settings > Accounts, then try again.": "YouTube कनेक्ट नहीं है। सेटिंग्स > अकाउंट में साइन इन करके फिर कोशिश करें।",
   "at that time; if the PC was off, it goes up when you start it again.": "उस समय; अगर PC बंद था, तो दोबारा चालू करने पर अपलोड होगा।",
   "only for a server you run yourself; without a key anyone who controls the address could change your clip ranking": "सिर्फ़ अपने चलाए सर्वर के लिए; बिना की के, पता नियंत्रित करने वाला कोई भी आपकी क्लिप रैंकिंग बदल सकता है",
-  "empty = use whatever is loaded": "खाली = जो लोड है वही इस्तेमाल करें"
+  "empty = use whatever is loaded": "खाली = जो लोड है वही इस्तेमाल करें",
+  "Stopping…": "रोका जा रहा है…",
+  "Upload cancelled. Nothing was published.": "अपलोड रद्द हुआ। कुछ भी पब्लिश नहीं हुआ।",
+  "Stop this upload. Nothing gets published.": "यह अपलोड रोकें। कुछ भी पब्लिश नहीं होगा।",
+  "Stop this upload? Nothing gets published, and you can upload it again later.": "यह अपलोड रोकें? कुछ भी पब्लिश नहीं होगा, आप बाद में फिर अपलोड कर सकते हैं।",
+  "Too late to cancel: TikTok already has the whole video and is publishing it.": "रद्द करने में देर हो गई: TikTok के पास पूरा वीडियो है और वह उसे पब्लिश कर रहा है।",
+  "This upload is not running.": "यह अपलोड नहीं चल रहा है।",
+  "Uploading to TikTok": "TikTok पर अपलोड हो रहा है"
  },
  "patterns": [
   [

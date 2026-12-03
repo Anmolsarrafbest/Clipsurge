@@ -30,13 +30,14 @@ function drawTray(){
  tray.classList.toggle("shut",!upTrayOpen);
  const html=items.map(u=>{
   const pct=Math.round((u.progress||0)*100);
-  const st=u.state=="done"?`<a href="${u.url}" target="_blank" rel="noopener" class="ulink">${esc(u.url.replace("https://",""))}</a>`:u.state=="error"?`<span class="err small">${esc(u.error||"Failed")}</span>`:`<span class="mu small">${u.state=="queued"?"Waiting to start":"Uploading to YouTube"} · ${sz((u.size||0)*(u.progress||0))} of ${sz(u.size||0)}</span>`;
-  return `<div class="uit ${u.state}" data-u="${u.id}"><div class="row sp"><span class="utt">${esc(u.title)}</span><span class="mono small">${u.state=="done"?"Done":u.state=="error"?"Failed":pct+"%"}</span></div>
+  const st=u.state=="done"?`<a href="${u.url}" target="_blank" rel="noopener" class="ulink">${esc(u.url.replace("https://",""))}</a>`:u.state=="error"||u.state=="cancelled"?`<span class="${u.state=="error"?"err":"mu"} small">${esc(u.error||"Failed")}</span>`:`<span class="mu small">${u.state=="queued"?"Waiting to start":(u.platform=="tiktok"?"Uploading to TikTok":"Uploading to YouTube")} · ${sz((u.size||0)*(u.progress||0))} of ${sz(u.size||0)}</span>`;
+  return `<div class="uit ${u.state}" data-u="${u.id}"><div class="row sp"><span class="utt">${esc(u.title)}</span><span class="mono small">${u.state=="done"?"Done":u.state=="error"?"Failed":u.state=="cancelled"?"Cancelled":pct+"%"}</span></div>
    <div class="bar sm ub"><b style="width:${u.state=="done"?100:pct}%"></b></div>
-   <div class="row sp">${st}<span class="uact">${u.state=="done"?`<button class="uib" data-copy="${esc(u.url)}">Copy link</button>`:""}${u.state=="error"?`<button class="uib" data-retry="${u.jid}|${u.cid}|${u.platform||"youtube"}">Retry</button>`:""}${active(u)?"":`<button class="uib" data-dis="${u.id}" title="Remove from this box">✕</button>`}</span></div></div>`}).join("");
+   <div class="row sp">${st}<span class="uact">${u.state=="done"?`<button class="uib" data-copy="${esc(u.url)}">Copy link</button>`:""}${u.state=="error"||u.state=="cancelled"?`<button class="uib" data-retry="${u.jid}|${u.cid}|${u.platform||"youtube"}">Retry</button>`:""}${active(u)?`<button class="uib" data-cancel="${u.id}" title="Stop this upload. Nothing gets published.">Cancel</button>`:`<button class="uib" data-dis="${u.id}" title="Remove from this box">✕</button>`}</span></div></div>`}).join("");
  const list=tray.querySelector(".ulist");
  morphInto(list,html);
  list.querySelectorAll("[data-copy]").forEach(b=>b.onclick=()=>{navigator.clipboard.writeText(b.dataset.copy);b.textContent="Copied"});
+ list.querySelectorAll("[data-cancel]").forEach(b=>b.onclick=()=>upCancel(b));
  list.querySelectorAll("[data-dis]").forEach(b=>b.onclick=()=>{const d=upDis();d.add(b.dataset.dis);upDisSave(d);drawTray()});
  list.querySelectorAll("[data-retry]").forEach(b=>b.onclick=()=>{const [j,c,p]=b.dataset.retry.split("|");uploadDialog(j,c,p)});
  requestAnimationFrame(()=>document.documentElement.style.setProperty("--trayh",(tray.offsetHeight+30)+"px"))}
@@ -52,15 +53,24 @@ async function transfersView(){
  $("dlClr").onclick=async()=>{await api("/api/downloads",{method:"DELETE"});transfersLoad()};
  drawTransfersUploads();transfersLoad();
  poll(async()=>{if(view!="transfers")return;await transfersLoad()},5000)}
+async function upCancel(b){
+ const msg="Stop this upload? Nothing gets published, and you can upload it again later.";
+ if(!(window.confirmBox?await confirmBox("Cancel upload",msg,"Cancel upload"):confirm(msg)))return;
+ b.disabled=true;b.textContent="Stopping…";
+ const r=await api("/api/uploads/"+b.dataset.cancel+"/cancel",{method:"POST"});
+ let j=null;try{j=r&&r.json?await r.json():r}catch(e){}
+ if(j&&j.ok===false&&j.message)(window.toast?toast(j.message,"err"):alert(j.message));
+ upKick()}
 function drawTransfersUploads(){
  const el=$("upList");if(!el)return;
  const h=UP.length?UP.map(u=>{const pct=Math.round((u.progress||0)*100);
   return `<div class="trow ${u.state}"><div class="grow"><div class="utt">${esc(u.title)}</div><div class="mu small">${when(u.t0)} · ${u.privacy||""} · ${sz(u.size||0)}</div>
-   ${active(u)?`<div class="bar sm ub"><b style="width:${pct}%"></b></div>`:""}${u.state=="error"?`<div class="err small">${esc(u.error||"")}</div>`:""}</div>
-   <div class="trt">${u.state=="done"?`<a href="${u.url}" target="_blank" rel="noopener" class="btn g sm">Open</a><button class="g sm" data-copy="${esc(u.url)}">Copy link</button>`:u.state=="error"?`<button class="g sm" data-retry="${u.jid}|${u.cid}|${u.platform||"youtube"}">Retry</button>`:`<b class="mono">${pct}%</b>`}
+   ${active(u)?`<div class="bar sm ub"><b style="width:${pct}%"></b></div>`:""}${u.state=="error"||u.state=="cancelled"?`<div class="${u.state=="error"?"err":"mu"} small">${esc(u.error||"")}</div>`:""}</div>
+   <div class="trt">${u.state=="done"?`<a href="${u.url}" target="_blank" rel="noopener" class="btn g sm">Open</a><button class="g sm" data-copy="${esc(u.url)}">Copy link</button>`:u.state=="error"||u.state=="cancelled"?`<button class="g sm" data-retry="${u.jid}|${u.cid}|${u.platform||"youtube"}">Retry</button>`:`<b class="mono">${pct}%</b><button class="g sm" data-cancel="${u.id}" title="Stop this upload. Nothing gets published.">Cancel</button>`}
    ${active(u)?"":`<button class="g sm" data-rm="${u.id}" title="Remove from history">✕</button>`}</div></div>`}).join(""):`<p class="mu small" style="margin-top:12px">Nothing uploaded yet. Use Upload to YouTube on a finished clip.</p>`;
  morphInto(el,h);
  el.querySelectorAll("[data-copy]").forEach(b=>b.onclick=()=>{navigator.clipboard.writeText(b.dataset.copy);b.textContent="Copied"});
+ el.querySelectorAll("[data-cancel]").forEach(b=>b.onclick=()=>upCancel(b));
  el.querySelectorAll("[data-rm]").forEach(b=>b.onclick=async()=>{await api("/api/uploads?uid="+b.dataset.rm,{method:"DELETE"});upKick()});
  el.querySelectorAll("[data-retry]").forEach(b=>b.onclick=()=>{const [j,c,p]=b.dataset.retry.split("|");uploadDialog(j,c,p)})}
 async function transfersLoad(){

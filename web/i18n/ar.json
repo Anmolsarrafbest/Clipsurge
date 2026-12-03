@@ -1544,7 +1544,14 @@
   "YouTube is not connected. Sign in under Settings > Accounts, then try again.": "YouTube غير متصل. سجّل الدخول من الإعدادات > الحسابات ثم أعد المحاولة.",
   "at that time; if the PC was off, it goes up when you start it again.": "في ذلك الوقت؛ وإذا كان الجهاز مغلقًا يُنشر عند تشغيله مجددًا.",
   "only for a server you run yourself; without a key anyone who controls the address could change your clip ranking": "فقط لخادم تديره بنفسك؛ بدون مفتاح يمكن لأي شخص يتحكم في العنوان تغيير ترتيب مقاطعك",
-  "empty = use whatever is loaded": "فارغ = استخدام النموذج المحمّل"
+  "empty = use whatever is loaded": "فارغ = استخدام النموذج المحمّل",
+  "Stopping…": "جارٍ الإيقاف…",
+  "Upload cancelled. Nothing was published.": "أُلغي الرفع. لم يُنشر شيء.",
+  "Stop this upload. Nothing gets published.": "إيقاف هذا الرفع. لن يُنشر شيء.",
+  "Stop this upload? Nothing gets published, and you can upload it again later.": "إيقاف هذا الرفع؟ لن يُنشر شيء، ويمكنك رفعه مرة أخرى لاحقًا.",
+  "Too late to cancel: TikTok already has the whole video and is publishing it.": "فات وقت الإلغاء: لدى TikTok الفيديو كاملًا ويقوم بنشره.",
+  "This upload is not running.": "هذا الرفع لا يعمل الآن.",
+  "Uploading to TikTok": "جارٍ الرفع إلى TikTok"
  },
  "patterns": [
   [
