@@ -980,11 +980,12 @@ class HuntReq(BaseModel):
     topic: str = ""
     kind: str = "memes"
     cc_only: bool = True
+    form: str = "shorts"
 
 @app.post("/api/tools/reshare/hunt")
 def reshare_hunt(b: HuntReq):
     from . import reshare
-    try: return reshare.hunt(b.topic, b.kind, b.cc_only)
+    try: return reshare.hunt(b.topic, b.kind, b.cc_only, form="videos" if b.form == "videos" else "shorts")
     except Exception as e: raise HTTPException(502, f"YouTube search failed: {type(e).__name__}")
 
 class ReshareReq(BaseModel):

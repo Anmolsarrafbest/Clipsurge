@@ -408,42 +408,96 @@ async function brandLoad(){
     const r=await fetch("/api/tools/brand/bumper/"+w,{method:"POST",body:fd});if(!r.ok)toast((await r.json().catch(()=>({}))).detail||"Could not use that video","err");else toast(w+" ready");brandLoad()}})}}
 
 /* ---------------- reshare finder ---------------- */
-const RS={kind:"memes",topic:"",cc:true,busy:false,res:null,proj:null,done:{}};
+const RS={kind:"memes",topic:"",cc:true,form:"shorts",busy:false,res:null,proj:null,done:{},seq:0,projects:null};
 const RS_KINDS=[["memes","Memes"],["cute","Cute animals"],["pets","Funny pets"],["fails","Fails"],["satisfying","Satisfying"],["wholesome","Wholesome"],["sports","Sports moments"],["kids","Funny kids"]];
+const rsNum=n=>n>=1e6?(n/1e6).toFixed(1)+"M":n>=1e3?Math.round(n/1e3)+"K":String(n);
+const rsDur=s=>s>=3600?`${Math.floor(s/3600)}:${String(Math.floor(s%3600/60)).padStart(2,"0")}:${String(Math.floor(s%60)).padStart(2,"0")}`:`${Math.floor(s/60)}:${String(Math.floor(s%60)).padStart(2,"0")}`;
+async function rsProjects(){try{RS.projects=await jget("/api/projects")}catch(e){RS.projects=RS.projects||[]}
+ if(!RS.proj||!RS.projects.some(p=>p.id==RS.proj))RS.proj=RS.projects.length?RS.projects[0].id:null}
 async function reshareLoad(){
  if(view!="tools"||toolsTab!="reshare")return;
  const host=$("toolsBody");if(!host)return;
- if(!RS.projects){try{RS.projects=await jget("/api/projects")}catch(e){RS.projects=[]}if(!RS.proj&&RS.projects.length)RS.proj=RS.projects[0].id}
- const num=n=>n>=1e6?(n/1e6).toFixed(1)+"M":n>=1e3?Math.round(n/1e3)+"K":String(n);
- const it=RS.res?RS.res.items:[];
- const html=`<div class="card"><h3>Reshare finder</h3>
-  <p class="mu small">Finds short, popular clips that you may repost, best first by views per day. Resharing turns the whole short into one clip in a project, writes the creator's name on screen, and adds a credit line with the original link to every upload description.</p>
-  <div class="tlchk" style="margin:8px 0">${RS_KINDS.map(([k,t])=>`<button class="chip rsk ${RS.kind==k?"on":""}" data-rk="${k}" aria-pressed="${RS.kind==k}">${t}</button>`).join("")}</div>
-  <div class="row" style="gap:8px;justify-content:flex-start;align-items:center;flex-wrap:wrap"><input type="text" id="rsT" value="${esc(RS.topic)}" placeholder="optional topic, for example: golden retriever" style="flex:1;min-width:260px">
-   <button id="rsGo" ${RS.busy?"disabled":""}>${RS.busy?"Searching... (about 30 s)":"Find clips"}</button></div>
+ if(!RS.projects)await rsProjects();
+ if(!host.querySelector("#rsT")){      // the controls are drawn once, so typing is never interrupted
+  host.dataset.h="";host.innerHTML=`<div class="card"><h3>Reshare finder</h3>
+  <p class="mu small">Finds popular clips that you may repost, best first by views per day. Resharing writes the creator's name on screen and adds a credit line with the original link to every upload description. A short becomes one clip; in a normal video Clipsurge finds the best moments.</p>
+  <div class="row" style="gap:10px;justify-content:flex-start;align-items:center;flex-wrap:wrap;margin:8px 0">
+   <div class="seg" role="group" aria-label="Kind of video"><button data-rf="shorts">Shorts</button><button data-rf="videos">Videos</button></div>
+   <div class="tlchk" style="margin:0">${RS_KINDS.map(([k,t])=>`<button class="chip rsk" data-rk="${k}">${t}</button>`).join("")}</div></div>
+  <div class="row" style="gap:8px;justify-content:flex-start;align-items:center;flex-wrap:wrap"><input type="search" id="rsT" value="${esc(RS.topic)}" placeholder="optional topic, for example: golden retriever" style="flex:1;min-width:260px">
+   <button id="rsGo"></button></div>
   <div class="rscc"><input type="checkbox" id="rsCC" ${RS.cc?"checked":""}><span>Only videos with a Creative Commons license (reuse is allowed with credit)</span></div>
   <p class="mu small" style="margin:6px 0 0">The uploader sets that license. If a clip shows someone else's cartoon, show, movie or music, the uploader could not license it, so skip those.</p>
-  ${RS.cc?"":`<p class="small" style="color:var(--org);margin:6px 0 0">Without a reuse license, credit alone is not permission. Ask the creator first, or the platform can remove the clip and give your channel a strike.</p>`}</div>
-  ${RS.res?(it.length?`<div class="card" style="margin-top:14px"><div class="row sp"><h3 style="margin:0">${it.length} clips</h3>
-   <label class="small">Add to project <select id="rsP">${(RS.projects||[]).map(p=>`<option value="${esc(p.id)}" ${p.id==RS.proj?"selected":""}>${esc(p.name)}</option>`).join("")}</select></label></div>
-   <div class="rsgrid">${it.map((d,i)=>`<div class="rscard"><a href="${esc(d.url)}" target="_blank" rel="noopener"><img loading="lazy" src="${esc(d.thumb)}" alt=""></a>
+  <p class="small" id="rsWarn" style="color:var(--org);margin:6px 0 0">Without a reuse license, credit alone is not permission. Ask the creator first, or the platform can remove the clip and give your channel a strike.</p></div>
+  <div id="rsRes"></div>`;
+  const auto=debounce(()=>rsSearch(),900);
+  $("rsT").oninput=e=>{RS.topic=e.target.value;auto()};
+  $("rsT").onkeydown=e=>{if(e.key=="Enter"){e.preventDefault();rsSearch()}};
+  $("rsGo").onclick=()=>rsSearch();
+  $("rsCC").onchange=e=>{RS.cc=e.target.checked;rsControls();if(RS.res)rsSearch()};
+  host.querySelectorAll("[data-rk]").forEach(b=>b.onclick=()=>{RS.kind=b.dataset.rk;rsControls();rsSearch()});
+  host.querySelectorAll("[data-rf]").forEach(b=>b.onclick=()=>{if(RS.form==b.dataset.rf)return;RS.form=b.dataset.rf;rsControls();rsSearch()});
+ }
+ rsControls();rsResults()}
+function rsControls(){
+ const h=$("toolsBody");if(!h||!$("rsT"))return;
+ h.querySelectorAll("[data-rk]").forEach(b=>{const on=b.dataset.rk==RS.kind;b.classList.toggle("on",on);b.setAttribute("aria-pressed",on)});
+ h.querySelectorAll("[data-rf]").forEach(b=>{const on=b.dataset.rf==RS.form;b.classList.toggle("on",on);b.setAttribute("aria-pressed",on)});
+ $("rsGo").textContent=RS.busy?"Searching...":"Find clips";
+ $("rsWarn").style.display=RS.cc?"none":""}
+async function rsSearch(){
+ const my=++RS.seq;RS.busy=true;rsControls();rsResults();
+ const r=await post("/api/tools/reshare/hunt",{topic:RS.topic,kind:RS.kind,cc_only:RS.cc,form:RS.form});
+ if(my!==RS.seq)return;                // a newer search started: drop this answer
+ if(r.ok)RS.res=await r.json();else toast((await r.json().catch(()=>({}))).detail||"Search failed","err");
+ RS.busy=false;rsControls();rsResults()}
+function rsResults(){
+ const el=$("rsRes");if(!el)return;
+ const it=RS.res?RS.res.items:[];
+ const busy=RS.busy?`<div class="card" style="margin-top:14px"><p class="mu">${RS.form=="videos"?"Searching videos":"Searching shorts"}${RS.topic.trim()?` about "${esc(RS.topic.trim())}"`:""}... (about 30 s)</p><div class="bar sm ub"><b class="indet"></b></div></div>`:"";
+ const projSel=`<label class="small">Add to project <select id="rsP">${(RS.projects||[]).map(p=>`<option value="${esc(p.id)}" ${p.id==RS.proj?"selected":""}>${esc(p.name)}</option>`).join("")}<option value="__new">+ New project...</option></select></label>`;
+ const card=(d,i)=>`<div class="rscard"><button class="rsthumb" data-play="${i}" title="Watch here"><img loading="lazy" src="${esc(d.thumb)}" alt=""><span class="rsdur mono">${rsDur(d.duration)}</span><span class="rsplay">▶</span></button>
     <div class="utt notr" dir="auto" title="${esc(d.title)}">${esc(d.title.slice(0,70))}</div>
-    <div class="mu small"><span class="notr">${esc(d.handle||d.channel)}</span> · ${num(d.views)} views · ${num(d.per_day)}/day · ${Math.round(d.duration)} s</div>
-    <div class="row sp" style="margin-top:6px"><span class="chip ${d.cc?"idea":""}" title="${esc(d.license)}">${d.cc?"CC BY: reuse allowed":"No reuse license"}</span>
-     ${RS.done[d.id]?`<a class="btn g sm" href="#/p/${esc(RS.done[d.id])}">Open project</a>`:`<button class="sm" data-rs="${i}">Reshare</button>`}</div></div>`).join("")}</div></div>`
-   :`<div class="card" style="margin-top:14px"><p class="mu">Nothing found for ${esc(RS.res.query)}. Try another kind or topic${RS.cc?", or allow videos without a license":""}.</p></div>`):""}`;
- if(host.dataset.h===html)return;
- host.dataset.h=html;host.innerHTML=html;
- host.querySelectorAll("[data-rk]").forEach(b=>b.onclick=()=>{RS.kind=b.dataset.rk;reshareLoad()});
- $("rsT").oninput=e=>{RS.topic=e.target.value};$("rsT").onkeydown=e=>{if(e.key=="Enter")$("rsGo").click()};
- $("rsCC").onchange=e=>{RS.cc=e.target.checked;reshareLoad()};
- if($("rsP"))$("rsP").onchange=e=>{RS.proj=e.target.value};
- $("rsGo").onclick=async()=>{RS.busy=true;reshareLoad();const r=await post("/api/tools/reshare/hunt",{topic:RS.topic,kind:RS.kind,cc_only:RS.cc});
-  if(r.ok)RS.res=await r.json();else toast((await r.json().catch(()=>({}))).detail||"Search failed","err");RS.busy=false;reshareLoad()};
- host.querySelectorAll("[data-rs]").forEach(b=>b.onclick=async()=>{const d=it[+b.dataset.rs];if(!RS.proj){toast("Create a project first","err");return}
-  let ack=false;
-  if(!d.cc){ack=await confirmBox("No reuse license","This video does not allow reuse. Only continue if the creator gave you permission. Credit is added either way.","I have permission");if(!ack)return}
-  b.disabled=true;b.textContent="Adding...";
-  const r=await post("/api/tools/reshare",{item:d,project:RS.proj,ack});
-  if(!r.ok){toast((await r.json().catch(()=>({}))).detail||"Could not add it","err");b.disabled=false;b.textContent="Reshare";return}
-  RS.done[d.id]=RS.proj;toast(`Added. "${(await r.json()).credit.screen}" goes on screen and in the description.`);reshareLoad()})}
+    <div class="mu small"><span class="notr">${esc(d.handle||d.channel)}</span> · ${rsNum(d.views)} views · ${rsNum(d.per_day)}/day</div>
+    <div class="row sp" style="margin-top:6px"><span class="chip ${d.cc?"idea":""}" title="${esc(d.license)}">${d.cc?"CC BY: reuse allowed":"No reuse license"}</span>${rsBtn(d,i)}</div></div>`;
+ const res=RS.res?(it.length?`<div class="card" style="margin-top:14px;${RS.busy?"opacity:.45":""}"><div class="row sp"><h3 style="margin:0">${it.length} ${RS.res.form=="videos"?"videos":"shorts"}</h3>${projSel}</div>
+   <div class="rsgrid">${it.map(card).join("")}</div></div>`
+   :`<div class="card" style="margin-top:14px"><p class="mu">Nothing found. Try another kind or topic${RS.cc?", or allow videos without a license":""}.</p></div>`):"";
+ const html=busy+res;if(el.dataset.h===html)return;el.dataset.h=html;el.innerHTML=html;
+ if($("rsP"))$("rsP").onchange=async e=>{
+  if(e.target.value!="__new"){RS.proj=e.target.value;return}
+  const name=await rsAsk("New project","Name of the new project");
+  if(!name){e.target.value=RS.proj||"";return}
+  const r=await post("/api/projects",{name});if(!r.ok){toast("Could not create the project","err");e.target.value=RS.proj||"";return}
+  const p=await r.json();RS.proj=p.id;await rsProjects();RS.proj=p.id;el.dataset.h="";rsResults();toast(`Project "${name}" created`)};
+ el.querySelectorAll("[data-rs]").forEach(b=>b.onclick=()=>rsAdd(it[+b.dataset.rs],b));
+ el.querySelectorAll("[data-play]").forEach(b=>b.onclick=()=>rsPlay(it[+b.dataset.play],+b.dataset.play))}
+const rsBtn=(d,i)=>RS.done[d.id]?`<a class="btn g sm" href="#/p/${esc(RS.done[d.id])}">Open project</a>`:`<button class="sm" data-rs="${i}">Reshare</button>`;
+function rsAsk(title,label){return new Promise(res=>{
+ const m=modal(`<h3 style="margin-top:0">${title}</h3><label class="small">${label}<input type="text" data-n maxlength="60" style="width:100%;margin-top:6px"></label>
+  <div class="mfoot"><span class="grow"></span><button class="g" data-x>Cancel</button><button data-ok>Create</button></div>`);
+ const inp=m.box.querySelector("[data-n]");setTimeout(()=>inp.focus(),50);
+ const done=v=>{m.close();res(v)};
+ m.box.querySelector("[data-x]").onclick=()=>done(null);
+ m.box.querySelector("[data-ok]").onclick=()=>done(inp.value.trim()||null);
+ inp.onkeydown=e=>{if(e.key=="Enter")done(inp.value.trim()||null)}})}
+async function rsAdd(d,b){
+ if(!RS.proj){toast("Create a project first","err");return false}
+ let ack=false;
+ if(!d.cc){ack=await confirmBox("No reuse license","This video does not allow reuse. Only continue if the creator gave you permission. Credit is added either way.","I have permission");if(!ack)return false}
+ if(b){b.disabled=true;b.textContent="Adding..."}
+ const r=await post("/api/tools/reshare",{item:d,project:RS.proj,ack});
+ if(!r.ok){toast((await r.json().catch(()=>({}))).detail||"Could not add it","err");if(b){b.disabled=false;b.textContent="Reshare"}return false}
+ RS.done[d.id]=RS.proj;toast(`Added. "${(await r.json()).credit.screen}" goes on screen and in the description.`);$("rsRes").dataset.h="";rsResults();return true}
+function rsPlay(d,i){              // watch inside Clipsurge (YouTube's privacy-enhanced player)
+ const vert=RS.res&&RS.res.form!="videos";
+ const m=modal(`<div class="rsview ${vert?"vert":""}"><div class="rsframe"><iframe src="https://www.youtube-nocookie.com/embed/${encodeURIComponent(d.id)}?autoplay=1&rel=0&modestbranding=1" title="${esc(d.title)}" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen></iframe></div>
+  <div class="rsinfo"><h3 class="notr" dir="auto" style="margin:0 0 6px">${esc(d.title)}</h3>
+   <div class="mu small"><span class="notr">${esc(d.channel)}${d.handle&&d.handle!=d.channel?" ("+esc(d.handle)+")":""}</span></div>
+   <div class="small" style="margin:8px 0">${rsNum(d.views)} views · ${rsNum(d.per_day)}/day · ${rsDur(d.duration)}${d.age_days?` · ${Math.round(d.age_days)} days old`:""}</div>
+   <span class="chip ${d.cc?"idea":""}">${d.cc?"CC BY: reuse allowed":"No reuse license"}</span>
+   <p class="mu small" style="margin:10px 0">Credit that will be added: <b class="notr">Credit: ${esc(d.handle||d.channel)}</b></p>
+   <div class="row" style="gap:8px;justify-content:flex-start;flex-wrap:wrap">${RS.done[d.id]?`<a class="btn g sm" href="#/p/${esc(RS.done[d.id])}">Open project</a>`:`<button class="sm" data-add>Reshare to ${esc(((RS.projects||[]).find(p=>p.id==RS.proj)||{}).name||"project")}</button>`}
+    <a class="btn g sm" href="${esc(d.url)}" target="_blank" rel="noopener">Open on YouTube</a><button class="g sm" data-x>Close</button></div></div></div>`,{wide:true});
+ m.box.querySelector("[data-x]").onclick=()=>m.close();
+ const a=m.box.querySelector("[data-add]");if(a)a.onclick=async()=>{if(await rsAdd(d,a))m.close()}}

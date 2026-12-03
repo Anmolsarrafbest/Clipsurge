@@ -1584,7 +1584,20 @@
   "I have permission": "मेरे पास अनुमति है",
   "Adding...": "जोड़ रहे हैं...",
   "Could not add it": "जोड़ा नहीं जा सका",
-  "Create a project first": "पहले एक प्रोजेक्ट बनाएँ"
+  "Create a project first": "पहले एक प्रोजेक्ट बनाएँ",
+  "Shorts": "Shorts",
+  "Finds popular clips that you may repost, best first by views per day. Resharing writes the creator's name on screen and adds a credit line with the original link to every upload description. A short becomes one clip; in a normal video Clipsurge finds the best moments.": "लोकप्रिय क्लिप्स ढूँढता है जिन्हें आप दोबारा पोस्ट कर सकते हैं, रोज़ के व्यूज़ के हिसाब से। रीशेयर करने पर क्रिएटर का नाम स्क्रीन पर आता है और हर विवरण में असली लिंक के साथ क्रेडिट लाइन जुड़ती है। शॉर्ट एक क्लिप बनता है; सामान्य वीडियो में Clipsurge सबसे अच्छे पल ढूँढता है।",
+  "+ New project...": "+ नया प्रोजेक्ट...",
+  "Name of the new project": "नए प्रोजेक्ट का नाम",
+  "Create": "बनाएँ",
+  "Could not create the project": "प्रोजेक्ट नहीं बन सका",
+  "Watch here": "यहीं देखें",
+  "Open on YouTube": "YouTube पर खोलें",
+  "Credit that will be added:": "जो क्रेडिट जुड़ेगा:",
+  "Searching shorts": "शॉर्ट्स खोज रहे हैं",
+  "Searching videos": "वीडियो खोज रहे हैं",
+  "Nothing found. Try another kind or topic.": "कुछ नहीं मिला। कोई और टाइप या विषय आज़माएँ।",
+  "Nothing found. Try another kind or topic, or allow videos without a license.": "कुछ नहीं मिला। कोई और टाइप या विषय आज़माएँ, या बिना लाइसेंस वाले वीडियो दिखाएँ।"
  },
  "patterns": [
   [
@@ -2265,6 +2278,56 @@
   [
    "Added. \"{0}\" goes on screen and in the description.",
    "जोड़ दिया। \"{0}\" स्क्रीन पर और विवरण में आएगा।",
+   1
+  ],
+  [
+   "{0} views · {1}/day",
+   "{0} व्यूज़ · {1}/दिन",
+   1
+  ],
+  [
+   "{0} shorts",
+   "{0} शॉर्ट्स",
+   1
+  ],
+  [
+   "{0} videos",
+   "{0} वीडियो",
+   1
+  ],
+  [
+   "Searching shorts about \"{0}\"... (about 30 s)",
+   "\"{0}\" के बारे में शॉर्ट्स खोज रहे हैं... (लगभग 30 सेकंड)",
+   1
+  ],
+  [
+   "Searching videos about \"{0}\"... (about 30 s)",
+   "\"{0}\" के बारे में वीडियो खोज रहे हैं... (लगभग 30 सेकंड)",
+   1
+  ],
+  [
+   "Searching shorts... (about 30 s)",
+   "शॉर्ट्स खोज रहे हैं... (लगभग 30 सेकंड)",
+   1
+  ],
+  [
+   "Searching videos... (about 30 s)",
+   "वीडियो खोज रहे हैं... (लगभग 30 सेकंड)",
+   1
+  ],
+  [
+   "Reshare to {0}",
+   "{0} में रीशेयर करें",
+   1
+  ],
+  [
+   "Project \"{0}\" created",
+   "प्रोजेक्ट \"{0}\" बन गया",
+   1
+  ],
+  [
+   "{0} days old",
+   "{0} दिन पुराना",
    1
   ]
  ]

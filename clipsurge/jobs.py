@@ -306,6 +306,8 @@ def run_job(jid, start=0, stop=4):
                                          opts={"range": st.get("range")} if st.get("range") else None, sig=sig)
             rg = st.get("range")
             if rg: clips = [c for c in clips if c["start"] >= rg[0] - 3 and c["end"] <= rg[1] + 8]   # a sentence may finish just after the end
+            if (st.get("credit") or {}).get("screen"):     # reshared video: every clip names the original creator
+                for c in clips: c["credit"] = st["credit"]["screen"]
             update(jid, lambda j: j.update(clips=clips))
         if stop <= 2: return _finish()
 

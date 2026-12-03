@@ -1584,7 +1584,20 @@
   "I have permission": "Tengo permiso",
   "Adding...": "Añadiendo...",
   "Could not add it": "No se pudo añadir",
-  "Create a project first": "Crea un proyecto primero"
+  "Create a project first": "Crea un proyecto primero",
+  "Shorts": "Shorts",
+  "Finds popular clips that you may repost, best first by views per day. Resharing writes the creator's name on screen and adds a credit line with the original link to every upload description. A short becomes one clip; in a normal video Clipsurge finds the best moments.": "Encuentra clips populares que puedes volver a publicar, ordenados por vistas al día. Al compartir, el nombre del creador aparece en pantalla y cada descripción incluye una línea de crédito con el enlace original. Un short se convierte en un clip; en un video normal Clipsurge busca los mejores momentos.",
+  "+ New project...": "+ Nuevo proyecto...",
+  "Name of the new project": "Nombre del nuevo proyecto",
+  "Create": "Crear",
+  "Could not create the project": "No se pudo crear el proyecto",
+  "Watch here": "Ver aquí",
+  "Open on YouTube": "Abrir en YouTube",
+  "Credit that will be added:": "Crédito que se añadirá:",
+  "Searching shorts": "Buscando shorts",
+  "Searching videos": "Buscando videos",
+  "Nothing found. Try another kind or topic.": "No se encontró nada. Prueba otro tipo o tema.",
+  "Nothing found. Try another kind or topic, or allow videos without a license.": "No se encontró nada. Prueba otro tipo o tema, o permite videos sin licencia."
  },
  "patterns": [
   [
@@ -2265,6 +2278,56 @@
   [
    "Added. \"{0}\" goes on screen and in the description.",
    "Añadido. \"{0}\" aparece en pantalla y en la descripción.",
+   1
+  ],
+  [
+   "{0} views · {1}/day",
+   "{0} vistas · {1}/día",
+   1
+  ],
+  [
+   "{0} shorts",
+   "{0} shorts",
+   1
+  ],
+  [
+   "{0} videos",
+   "{0} videos",
+   1
+  ],
+  [
+   "Searching shorts about \"{0}\"... (about 30 s)",
+   "Buscando shorts sobre \"{0}\"... (unos 30 s)",
+   1
+  ],
+  [
+   "Searching videos about \"{0}\"... (about 30 s)",
+   "Buscando videos sobre \"{0}\"... (unos 30 s)",
+   1
+  ],
+  [
+   "Searching shorts... (about 30 s)",
+   "Buscando shorts... (unos 30 s)",
+   1
+  ],
+  [
+   "Searching videos... (about 30 s)",
+   "Buscando videos... (unos 30 s)",
+   1
+  ],
+  [
+   "Reshare to {0}",
+   "Compartir en {0}",
+   1
+  ],
+  [
+   "Project \"{0}\" created",
+   "Proyecto \"{0}\" creado",
+   1
+  ],
+  [
+   "{0} days old",
+   "hace {0} días",
    1
   ]
  ]

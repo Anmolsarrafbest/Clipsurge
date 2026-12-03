@@ -22,7 +22,9 @@ PRESETS = {       # several searches per kind: YouTube returns only a handful of
 SP_CC_SHORT = "EgQYATAB"       # YouTube search filters: under 4 minutes + Creative Commons
 SP_SHORT = "EgIYAQ%3D%3D"      # under 4 minutes
 SP_CC = "EgIwAQ%3D%3D"         # Creative Commons, any length (some short ones only show up here)
+SP_CC_MED, SP_CC_LONG, SP_MED = "EgQYAzAB", "EgQYAjAB", "EgIYAw%3D%3D"   # 4 to 20 min / over 20 min (+ Creative Commons)
 MAX_LEN = 180
+VIDEO_MAX = 3 * 3600
 
 def _ydl(opts=None):
     import yt_dlp
@@ -45,13 +47,15 @@ def _details(url):
             "license": i.get("license") or "Standard YouTube License", "cc": is_cc(i), "thumb": i.get("thumbnail") or "",
             "vertical": bool(i.get("height") and i.get("width") and i["height"] > i["width"])}
 
-def hunt(topic="", kind="memes", cc_only=True, n=18):
-    """-> list of candidates, best first (views per day, with a small bonus for likes)."""
+def hunt(topic="", kind="memes", cc_only=True, n=18, form="shorts"):
+    """-> list of candidates, best first (views per day, with a small bonus for likes).
+    form: "shorts" (under 3 minutes, reshared whole) or "videos" (longer, Clipsurge finds the best moments in them)."""
     topic = (topic or "").strip()
-    qs = [f"{topic} {x}".strip() for x in PRESETS.get(kind, [kind or "funny"])] if not topic or kind in PRESETS else [topic]
-    if topic and kind not in PRESETS: qs = [topic]
-    elif topic: qs = [topic] + qs[:3]
-    sps = [SP_CC_SHORT, SP_CC] if cc_only else [SP_SHORT]
+    if topic: qs = [topic] + [f"{topic} {x}" for x in PRESETS.get(kind, [])[:2]]      # the typed topic leads every search
+    else: qs = list(PRESETS.get(kind, [kind or "funny"]))
+    if form == "videos": sps = [SP_CC_MED, SP_CC_LONG, SP_CC] if cc_only else [SP_MED]
+    else: sps = [SP_CC_SHORT, SP_CC] if cc_only else [SP_SHORT]
+    lo, hi = (MAX_LEN + 1, VIDEO_MAX) if form == "videos" else (3, MAX_LEN)
     def one(a):
         q, sp = a
         try:
@@ -62,18 +66,21 @@ def hunt(topic="", kind="memes", cc_only=True, n=18):
     with ThreadPoolExecutor(3) as ex:          # more at once and YouTube starts refusing (HTTP 403)
         for batch in ex.map(one, [(q, sp) for q in qs for sp in sps]):
             for e in batch:
-                if e.get("id") and len(e["id"]) == 11 and e["id"] not in seen and 3 <= (e.get("duration") or 0) <= MAX_LEN:
+                if e.get("id") and len(e["id"]) == 11 and e["id"] not in seen and lo <= (e.get("duration") or 0) <= hi:
                     seen.add(e["id"]); es.append(e)
     es = es[: n * 2]; q = ", ".join(qs)
     with ThreadPoolExecutor(6) as ex:
         found = [d for d in ex.map(lambda e: _details(f"https://www.youtube.com/watch?v={e['id']}"), es) if d]
-    found = [d for d in found if 3 <= d["duration"] <= MAX_LEN]
+    found = [d for d in found if lo <= d["duration"] <= hi]
+    if topic:                                  # results that never mention the topic go last
+        ws = [w for w in re.findall(r"\w+", topic.lower()) if len(w) > 2]
+        for d in found: d["match"] = bool(ws) and any(w in (d["title"] + " " + d["channel"]).lower() for w in ws)
     if cc_only: found = [d for d in found if d["cc"]]          # the filter is a hint; the video's own license decides
     for d in found:
         d["per_day"] = round(d["views"] / (d["age_days"] or 1), 1)
         d["rank"] = d["per_day"] * (1 + min(0.5, 10 * d["likes"] / max(1, d["views"])))
-    found.sort(key=lambda d: -d["rank"])
-    return {"query": q, "cc_only": cc_only, "items": found[:n]}
+    found.sort(key=lambda d: (not d.get("match", True), -d["rank"]))
+    return {"query": q, "cc_only": cc_only, "form": form, "topic": topic, "kind": kind, "items": found[:n]}
 
 def credit_of(item):
     who = item.get("handle") or item.get("channel") or "the original creator"
@@ -87,6 +94,8 @@ def start(item, project, title=None):
     from . import jobs
     if not item.get("url"): raise ValueError("No video link")
     cr = credit_of(item)
+    if float(item.get("duration") or 0) > MAX_LEN:          # a normal video: find its best moments, every clip carries the credit
+        return jobs.create(item["url"], {"credit": cr}, project)
     return jobs.create(item["url"], {"whole": True, "credit": cr, "count": 1, "minlen": 3, "maxlen": max(5, float(item.get("duration") or 60))}, project)
 
 def with_credit(jid, desc):
