@@ -12,18 +12,66 @@ async function openEditor(jid,cid,onSaved){
  let job;try{job=await jget("/api/jobs/"+jid)}catch(e){toast("Cannot open editor","err");return}
  const clip=job.clips.find(c=>c.id==cid);if(!clip)return;
  const S={jid,cid,job,start:clip.start,end:clip.end,dur:job.info?.duration||clip.end+60,tab:"timing",
-  ed:JSON.parse(JSON.stringify(clip.edit||{})),words:[],energy:null,rev:clip.rev||0,file:clip.file,sel:null,mTime:null,mWhich:"a"};
+  _ls:clip.start,_le:clip.end,ed:JSON.parse(JSON.stringify(clip.edit||{})),words:[],energy:null,rev:clip.rev||0,file:clip.file,sel:null,mTime:null,mWhich:"a"};
  const ed=()=>S.ed;
  const sub=(k)=>(ed()[k]=ed()[k]||{});
  const m=modal(`<div class="ed"><div class="edhead"><div><b>Edit clip</b> <span class="mu">${esc(clip.title||"")}</span></div><button class="g sm" data-close>Close</button></div>
-  <div class="edbody"><aside class="edprev"><div class="phone sm"><video controls loop playsinline preload="metadata"></video><div class="ph hide"><span class="pt"></span><div class="bar"><b></b></div></div></div>
+  <div class="edbody"><aside class="edprev"><div class="edvt" role="group" aria-label="What the player shows"><button data-vm="live" title="The original video between your start and end. Updates the moment you change the timing.">Live timing</button><button data-vm="saved" title="The last rendered clip">Saved clip</button></div>
+   <div class="phone sm"><video controls loop playsinline preload="metadata"></video><div class="livecap notr" dir="auto" hidden></div><div class="ph hide"><span class="pt"></span><div class="bar"><b></b></div></div></div>
    <div class="small" data-pvtag style="display:none;color:var(--lime)"></div><div class="mu small" data-status></div><div class="mu small" data-len></div></aside>
   <section class="edmain"><div class="tabs" role="tablist">${[["timing","Timing"],["crop","Crop"],["captions","Captions"],["sound","Sound"],["look","Look"],["extras","Shape and extras"],["cover","Cover"]].map(([k,t])=>`<button role="tab" data-t="${k}">${t}</button>`).join("")}</div><div class="edpanel" data-panel></div></section></div>
-  <div class="mfoot"><button class="g" data-reset>Reset edits</button><span class="grow"></span><button class="g" data-prev title="Make a quick draft with your changes and play it here. Nothing is saved.">Preview</button><button class="g" data-save>Save</button><button data-render>Save and render</button></div></div>`,{full:true,sticky:true});
+  <div class="mfoot"><button class="g" data-reset>Reset edits</button><span class="grow"></span><button class="g" data-prev title="Render a quick draft with crop, captions and look, to check them before saving (takes a little while). Timing changes show at once in Live timing.">Full preview</button><button class="g" data-save>Save</button><button data-render>Save and render</button></div></div>`,{full:true,sticky:true,onClose:()=>{S.closed=true;try{S.liveStop&&S.liveStop();vid.pause();vid.removeAttribute("src");vid.load()}catch(e){}}});
  const q=s=>m.box.querySelector(s);
  q("[data-close]").onclick=()=>m.close();
  const vid=q("video");
- function setVideo(){if(S.file){vid.src=`/files/${jid}/${S.file}?v=${S.rev}`;vid.classList.remove("hide")}}
+ const ytId=(()=>{const m=String(job.source||"").match(/(?:youtube\.com\/(?:watch\?v=|shorts\/|live\/)|youtu\.be\/)([\w-]{11})/);return m?m[1]:null})();
+ const liveKind=job.video?"file":ytId?"yt":null;    // the downloaded file, or YouTube's own player for Save space videos
+ const hasSrc=!!liveKind;
+ const cap=q(".livecap"),phone=q(".phone");
+ let yt=null,ytReady=null,ytTimer=null;
+ S.mode=S.file?"saved":(hasSrc?"live":"saved");
+ function modeBtns(){m.box.querySelectorAll("[data-vm]").forEach(b=>{b.classList.toggle("on",b.dataset.vm==S.mode);b.setAttribute("aria-pressed",b.dataset.vm==S.mode)});
+  const lb=m.box.querySelector("[data-vm=live]");if(lb){lb.disabled=!hasSrc;if(!hasSrc)lb.title="Needs the downloaded video or a YouTube source. Use Full preview instead."}}
+ function ytLoad(){if(window.YT&&YT.Player)return Promise.resolve();
+  return new Promise(res=>{const prev=window.onYouTubeIframeAPIReady;window.onYouTubeIframeAPIReady=()=>{prev&&prev();res()};
+   if(!document.querySelector('script[src*="youtube.com/iframe_api"]')){const s=document.createElement("script");s.src="https://www.youtube.com/iframe_api";document.head.appendChild(s)}})}
+ function ytEnsure(){
+  if(ytReady)return ytReady;
+  const holder=document.createElement("div");holder.className="ytlive";holder.innerHTML='<div></div>';phone.insertBefore(holder,cap);
+  ytReady=ytLoad().then(()=>new Promise(res=>{yt=new YT.Player(holder.firstChild,{host:"https://www.youtube-nocookie.com",videoId:ytId,width:"100%",height:"100%",
+   playerVars:{start:Math.floor(S.start),controls:1,rel:0,modestbranding:1,playsinline:1},events:{onReady:()=>res(yt)}})}));
+  return ytReady}
+ const live={
+  time:()=>liveKind=="yt"?(yt&&yt.getCurrentTime?yt.getCurrentTime():0):vid.currentTime,
+  seek:async at=>{if(liveKind=="yt"){await ytEnsure();yt.seekTo(at,true)}else vid.currentTime=at},
+  play:async()=>{if(liveKind=="yt"){await ytEnsure();yt.playVideo()}else vid.play().catch(()=>{})},
+  pause:()=>{if(liveKind=="yt"){yt&&yt.pauseVideo&&yt.pauseVideo()}else vid.pause()}};
+ function showYT(on){const h=phone.querySelector(".ytlive");if(h)h.hidden=!on;if(on)vid.classList.add("hide")}
+ function setVideo(){if(S.mode=="live")return liveShow();cap.hidden=true;vid.loop=true;showYT(false);if(liveKind=="yt")live.pause();
+  if(S.file){vid.src=`/files/${jid}/${S.file}?v=${S.rev}`;vid.classList.remove("hide")}modeBtns()}
+ async function liveShow(seekTo){
+  if(!hasSrc)return;
+  cap.hidden=false;modeBtns();
+  if(liveKind=="yt"){vid.pause();vid.classList.add("hide");await ytEnsure();showYT(true);live.seek(seekTo??S.start);return}
+  const want=`/files/${jid}/${job.video}`;vid.loop=false;
+  if(!vid.src.endsWith(want)){vid.src=want;vid.addEventListener("loadedmetadata",()=>{vid.currentTime=seekTo??S.start},{once:true})}
+  else vid.currentTime=seekTo??S.start;
+  vid.classList.remove("hide")}
+ function tickLive(){                     // keep playback inside start..end and draw the caption line
+  if(S.mode!="live"||S.closed)return;
+  const t=live.time();if(!t&&t!==0)return;
+  if(t>=S.end){live.seek(S.start);if(S.stopAtEnd){live.pause();S.stopAtEnd=false}}
+  else if(t<S.start-0.6)live.seek(S.start);
+  const ws=(S.words||[]).filter(w=>w.e>=t-0.15&&w.s<=t+1.2).slice(0,6);
+  cap.textContent=ws.map(w=>(S.ed.word_edits&&S.ed.word_edits[w.i])||w.w).join(" ")}
+ vid.addEventListener("timeupdate",()=>{if(liveKind=="file")tickLive()});
+ ytTimer=setInterval(()=>{if(S.closed){clearInterval(ytTimer);return}if(liveKind=="yt")tickLive()},200);
+ vid.addEventListener("error",()=>{if(S.mode=="live"&&liveKind=="file"){toast("This video file cannot play in the browser. Use Full preview instead.","err");S.mode="saved";setVideo()}});
+ // timing changed: jump to the edge that moved, so the cut can be heard at once
+ S.liveSeek=async edge=>{if(!hasSrc||S.closed)return;S.mode="live";q("[data-pvtag]").style.display="none";
+  const at=edge=="end"?Math.max(S.start,S.end-3):S.start;await liveShow(at);S.stopAtEnd=edge=="end";live.play()};
+ S.liveStop=()=>{try{live.pause();if(yt&&yt.destroy)yt.destroy()}catch(e){}clearInterval(ytTimer)};
+ m.box.querySelectorAll("[data-vm]").forEach(b=>b.onclick=async()=>{if(b.disabled)return;S.mode=b.dataset.vm;q("[data-pvtag]").style.display="none";if(S.mode=="live"){await liveShow();live.play()}else setVideo()});
  setVideo();
  const lenInfo=()=>q("[data-len]").textContent=`${fmt(S.start)} to ${fmt(S.end)} · ${(S.end-S.start).toFixed(1)} s`+(((ed().video||{}).speed||1)!=1?` · plays in ${((S.end-S.start)/(ed().video.speed)).toFixed(1)} s`:"");
  lenInfo();
@@ -72,7 +120,10 @@ async function openEditor(jid,cid,onSaved){
    sync(false)};
   cv.onpointerup=()=>{drag=null;sync(true)};
   const frames=debounce(()=>{["start","end"].forEach(k=>{const im=P.querySelector(`[data-fr=${k}]`);if(im)im.src=`/api/jobs/${jid}/frame?w=320&t=${S[k].toFixed(1)}`})},350);
-  function sync(full){P.querySelector('[data-in=start]').value=S.start.toFixed(1);P.querySelector('[data-in=end]').value=S.end.toFixed(1);lenInfo();drawTL();frames();if(full){loadWords().then(words)}}
+  const live=debounce(e=>S.liveSeek&&S.liveSeek(e),220);
+  function sync(full){P.querySelector('[data-in=start]').value=S.start.toFixed(1);P.querySelector('[data-in=end]').value=S.end.toFixed(1);lenInfo();drawTL();frames();
+   if(S._ls!=null&&(S._ls!==S.start||S._le!==S.end))live(S._le!==S.end&&S._ls===S.start?"end":"start");   // play from the edge that moved
+   S._ls=S.start;S._le=S.end;if(full){loadWords().then(words)}}
   P.querySelectorAll("[data-ns]").forEach(b=>b.onclick=()=>{S.start=Math.max(0,Math.min(S.end-3,+(S.start+ +b.dataset.ns).toFixed(1)));sync(true)});
   P.querySelectorAll("[data-ne]").forEach(b=>b.onclick=()=>{S.end=Math.min(S.dur,Math.max(S.start+3,+(S.end+ +b.dataset.ne).toFixed(1)));sync(true)});
   P.querySelector("[data-in=start]").onchange=e=>{S.start=Math.max(0,Math.min(S.end-3,+e.target.value));sync(true)};
@@ -228,17 +279,17 @@ async function openEditor(jid,cid,onSaved){
   if(!r.ok){toast((await r.json()).detail||"Could not save","err");return false}
   onSaved&&onSaved();return true}
  const pvtag=q("[data-pvtag]");
- function showSaved(){pvtag.style.display="none";setVideo()}
+ function showSaved(){pvtag.style.display="none";S.mode="saved";setVideo()}
  q("[data-prev]").onclick=async()=>{
   const btn=q("[data-prev]");btn.disabled=true;const old=btn.textContent;btn.textContent="Making preview…";
   const ph=q(".ph"),bar=ph.querySelector("b"),pt=ph.querySelector(".pt");
   const r=await post(`/api/jobs/${jid}/clips/${cid}/preview`,payload());
   if(!r.ok){toast((await r.json().catch(()=>({}))).detail||"Could not make a preview","err");btn.disabled=false;btn.textContent=old;return}
   ph.classList.remove("hide");vid.pause();vid.classList.add("hide");
-  for(;;){await new Promise(res=>setTimeout(res,700));if(!document.body.contains(m.box))return;
+  for(;;){await new Promise(res=>setTimeout(res,700));if(S.closed||!document.body.contains(m.box))return;
    const p=await jget(`/api/jobs/${jid}/clips/${cid}/preview`);const pc=Math.round((p.f||0)*100);
    pt.textContent=`Preview ${pc}%`+(p.note&&p.state=="running"?` · ${p.note}`:"");bar.style.width=pc+"%";
-   if(p.state=="done"){ph.classList.add("hide");vid.src=`/files/${jid}/${p.file}?t=${Date.now()}`;vid.classList.remove("hide");vid.play().catch(()=>{});
+   if(p.state=="done"){ph.classList.add("hide");S.mode="draft";cap.hidden=true;vid.loop=true;modeBtns();showYT(false);live.pause();vid.src=`/files/${jid}/${p.file}?t=${Date.now()}`;vid.classList.remove("hide");vid.play().catch(()=>{});
     pvtag.innerHTML=`Preview of your changes (not saved, draft quality) · <a href="#" data-back>show saved clip</a>`;pvtag.style.display="";
     pvtag.querySelector("[data-back]").onclick=e=>{e.preventDefault();showSaved()};break}
    if(p.state=="error"){ph.classList.add("hide");vid.classList.remove("hide");toast(p.error||"Preview failed","err");break}}
@@ -248,9 +299,10 @@ async function openEditor(jid,cid,onSaved){
  q("[data-render]").onclick=async()=>{
   const btn=q("[data-render]");btn.disabled=true;if(!await save(true)){btn.disabled=false;return}
   const ph=q(".ph"),bar=ph.querySelector("b"),pt=ph.querySelector(".pt");ph.classList.remove("hide");vid.classList.add("hide");
-  for(;;){await new Promise(r=>setTimeout(r,900));const j=await jget("/api/jobs/"+jid),c=j.clips.find(x=>x.id==cid);
+  for(;;){await new Promise(r=>setTimeout(r,900));if(S.closed){toast("Rendering continues. See the activity button.");break}
+   const j=await jget("/api/jobs/"+jid),c=j.clips.find(x=>x.id==cid);
    const p=Math.round(((j.cprog||{})[cid]?.f||0)*100);pt.textContent=c.status=="rendering"?`Rendering ${p}%`:"Waiting in queue";bar.style.width=p+"%";
-   if(c.status=="done"){S.file=c.file;S.rev=c.rev;ph.classList.add("hide");pvtag.style.display="none";setVideo();vid.play().catch(()=>{});toast("Clip rendered");break}
+   if(c.status=="done"){S.file=c.file;S.rev=c.rev;ph.classList.add("hide");pvtag.style.display="none";S.mode="saved";setVideo();if(!S.closed)vid.play().catch(()=>{});toast("Clip rendered");break}
    if(c.status=="error"){ph.classList.add("hide");vid.classList.remove("hide");toast("Render failed. See the log on the video page.","err");break}}
   btn.disabled=false;onSaved&&onSaved()};
  panel()}

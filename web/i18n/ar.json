@@ -1597,7 +1597,27 @@
   "Searching shorts": "جارٍ البحث عن مقاطع قصيرة",
   "Searching videos": "جارٍ البحث عن فيديوهات",
   "Nothing found. Try another kind or topic.": "لم يُعثر على شيء. جرّب نوعًا أو موضوعًا آخر.",
-  "Nothing found. Try another kind or topic, or allow videos without a license.": "لم يُعثر على شيء. جرّب نوعًا أو موضوعًا آخر، أو اسمح بالفيديوهات بدون ترخيص."
+  "Nothing found. Try another kind or topic, or allow videos without a license.": "لم يُعثر على شيء. جرّب نوعًا أو موضوعًا آخر، أو اسمح بالفيديوهات بدون ترخيص.",
+  "Live timing": "التوقيت المباشر",
+  "Saved clip": "المقطع المحفوظ",
+  "Full preview": "معاينة كاملة",
+  "The original video between your start and end. Updates the moment you change the timing.": "الفيديو الأصلي بين البداية والنهاية. يتحدّث فور تغيير التوقيت.",
+  "The last rendered clip": "آخر مقطع تم تصديره",
+  "Needs the downloaded video or a YouTube source. Use Full preview instead.": "يحتاج إلى الفيديو المنزّل أو مصدر من YouTube. استخدم المعاينة الكاملة بدلًا من ذلك.",
+  "Render a quick draft with crop, captions and look, to check them before saving (takes a little while). Timing changes show at once in Live timing.": "يصدّر مسودة سريعة بالقص والترجمة والمظهر لمراجعتها قبل الحفظ (يستغرق بعض الوقت). تظهر تغييرات التوقيت فورًا في التوقيت المباشر.",
+  "This video file cannot play in the browser. Use Full preview instead.": "لا يمكن تشغيل هذا الملف في المتصفح. استخدم المعاينة الكاملة.",
+  "Rendering continues. See the activity button.": "يستمر التصدير. تابعه من زر النشاط.",
+  "Activity": "النشاط",
+  "Previews": "المعاينات",
+  "Nothing is being worked on right now.": "لا يوجد عمل جارٍ الآن.",
+  "Open scheduler": "فتح الجدولة",
+  "Scheduled uploads": "الرفع المجدول",
+  "Nothing scheduled. Schedule clips from a video page or in Tools, Upload scheduler.": "لا يوجد شيء مجدول. جدول المقاطع من صفحة الفيديو أو من الأدوات، جدولة الرفع.",
+  "See what is being worked on": "عرض ما يجري العمل عليه",
+  "See scheduled uploads": "عرض الرفع المجدول",
+  "Getting the video": "جارٍ جلب الفيديو",
+  "Making clips": "صنع المقاطع",
+  "Finishing": "جارٍ الإنهاء"
  },
  "patterns": [
   [
@@ -2328,6 +2348,31 @@
   [
    "{0} days old",
    "منذ {0} يوم",
+   1
+  ],
+  [
+   "{0} scheduled",
+   "{0} مجدولة",
+   1
+  ],
+  [
+   "Scheduled uploads ({0})",
+   "الرفع المجدول ({0})",
+   1
+  ],
+  [
+   "Today {0}",
+   "اليوم {0}",
+   1
+  ],
+  [
+   "Tomorrow {0}",
+   "غدًا {0}",
+   1
+  ],
+  [
+   "Editor preview, clip {0}",
+   "معاينة المحرر، المقطع {0}",
    1
   ]
  ]

@@ -285,6 +285,25 @@ def stop_service():
     threading.Timer(0.7, lambda: os._exit(0)).start()
     return {"stopping": True}
 
+@app.get("/api/activity")
+def activity():
+    """Everything being worked on right now, plus what is scheduled: for the activity button next to SurgeAI."""
+    stages = {0: "Getting the video", 1: "Getting the video", 2: "Finding moments", 3: "Making clips", 4: "Finishing"}
+    names = {p["id"]: p.get("name") or p["id"] for p in projects.all_projects()}
+    js = [{"id": j["id"], "title": j.get("title"), "state": j["state"], "overall": j.get("overall"), "project": j.get("project"),
+           "project_name": names.get(j.get("project"), j.get("project")), "step": j.get("note") or stages.get(j.get("stage", 0), ""),
+           "detail": j.get("detail") or ""} for j in jobs.list_jobs() if j.get("state") in ("running", "queued")]
+    ups = [{k: u.get(k) for k in ("id", "title", "state", "progress", "platform", "jid")} for u in transfers.list_uploads() if u.get("state") in ("queued", "uploading")]
+    pv = [{"jid": k[0], "cid": k[1], "f": v.get("f")} for k, v in list(jobs.PREVIEWS.items()) if v.get("state") == "running"]
+    sch = sorted((i for i in extras.sched_list() if i.get("state") in ("waiting", "uploading")), key=lambda i: i.get("when", 0))
+    sched = []
+    for i in sch[:8]:
+        try: c = next(c for c in jobs.load(i["job"])["clips"] if c["id"] == i["clip"]); title = c.get("title")
+        except Exception: title = None
+        sched.append({"id": i.get("id"), "when": i.get("when"), "state": i.get("state"), "title": title or f"Clip {i.get('clip')}"})
+    return {"jobs": js, "uploads": ups, "previews": pv, "scheduled": sched, "scheduled_total": len(sch),
+            "active": bool(js or ups or pv)}
+
 @app.get("/api/jobs")
 def list_jobs():
     return [{k: j.get(k) for k in ("id", "title", "state", "overall", "project")} for j in jobs.list_jobs()]

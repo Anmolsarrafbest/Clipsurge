@@ -1,5 +1,5 @@
 /* Copyright (c) 2026 unlimitedera. All Rights Reserved. Settings tab. */
-let S=null,PRESETS={},MCPCFG={},YT={};
+let S=null,PRESETS={},MCPCFG={},YTCFG={};
 const SCATS=[{id:"gen",name:"General",subs:[["lang","Language"]]},{id:"ai",name:"AI and agents",subs:[["local","Local models"],["conn","Connections"],["mcp","Agent control (MCP)"],["web","Internet access"],["loaded","Loaded models"],["learn","Learning and community"]]},
  {id:"clip",name:"Clipping",subs:[["defaults","Defaults for new clips"],["style","Clip style"],["features","Features"],["censor","Bad language"]]},
  {id:"media",name:"Speech and video",subs:[["speech","Speech"],["video","Video"],["narration","Narration"]]},
@@ -21,7 +21,7 @@ const opt=(v,list)=>list.map(([k,t])=>`<option value="${k}" ${String(v)===String
 
 async function loadSettings(){
  const r=await (await fetch("/api/settings")).json();
- S=r.settings;S.narration=Object.assign({enabled:false,title_caption:false,voice:"auto",volume:1},S.narration||{});PRESETS=r.presets;MCPCFG=r.mcp;YT=r.youtube;renderSettings();applyDefaults()}
+ S=r.settings;S.narration=Object.assign({enabled:false,title_caption:false,voice:"auto",volume:1},S.narration||{});PRESETS=r.presets;MCPCFG=r.mcp;YTCFG=r.youtube;renderSettings();applyDefaults()}
 
 function applyDefaults(){
  const d=S.defaults;
@@ -106,13 +106,13 @@ function renderSettings(){
   <label class="chk"><input type="checkbox" id="y_smart" ${S.youtube.smart_tags!==false?"checked":""}><span>Suggest tags when uploading <small class="mu">Opens a window with tags from your best videos and from trending videos on the topic. You can edit them.</small></span></label>
   <label class="chk"><input type="checkbox" id="y_learn" ${S.youtube.learn!==false?"checked":""}><span>Learn from my results <small class="mu">Uses the views and likes of your uploads to guide which moments it picks and how titles are written.</small></span></label></div>
   <div class="ytbox">
-   <div class="yts ${YT.client_file?"ok":""}"><b>1</b><div><div>Get your Google key <span class="mu small">once, about 5 minutes</span></div><button class="g sm" onclick="ytGuide()">Show me how</button></div></div>
-   <div class="yts ${YT.client_file?"ok":""}"><b>2</b><div><div>Add the key</div>
+   <div class="yts ${YTCFG.client_file?"ok":""}"><b>1</b><div><div>Get your Google key <span class="mu small">once, about 5 minutes</span></div><button class="g sm" onclick="ytGuide()">Show me how</button></div></div>
+   <div class="yts ${YTCFG.client_file?"ok":""}"><b>2</b><div><div>Add the key</div>
     <div class="ytdrop" id="ytdrop" tabindex="0">Drop the downloaded file here, or <u>choose it</u><input type="file" id="ytfile" accept=".json,application/json" hidden></div>
     <details class="ytpaste"><summary class="mu small">or paste the client id and secret</summary><div class="two"><label>Client id<input type="text" id="ytcid" placeholder="123-abc.apps.googleusercontent.com"></label><label>Client secret<input type="password" id="ytsec"></label></div><button class="g sm" onclick="ytPaste()">Use these</button></details>
-    ${YT.bundled?`<div class="mu small">Using the key that came with Clipsurge. Nothing to add.</div>`:""}</div></div>
-   <div class="yts ${YT.connected?"ok":""}"><b>3</b><div><div>Sign in with Google <span class="mu small">${YT.connected?"Connected":"a Google page opens, you approve once"}</span></div>
-    ${YT.connected?`<button class="g sm" onclick="ytOut()">Disconnect</button>`:`<button class="sm" ${YT.client_file?"":"disabled"} onclick="ytConnect()">Sign in</button>`}<span id="ytmsg" class="res mu"></span></div></div>
+    ${YTCFG.bundled?`<div class="mu small">Using the key that came with Clipsurge. Nothing to add.</div>`:""}</div></div>
+   <div class="yts ${YTCFG.connected?"ok":""}"><b>3</b><div><div>Sign in with Google <span class="mu small">${YTCFG.connected?"Connected":"a Google page opens, you approve once"}</span></div>
+    ${YTCFG.connected?`<button class="g sm" onclick="ytOut()">Disconnect</button>`:`<button class="sm" ${YTCFG.client_file?"":"disabled"} onclick="ytConnect()">Sign in</button>`}<span id="ytmsg" class="res mu"></span></div></div>
   </div></div>
  <div class="card sec" data-cat="acct" data-sub="tt" data-t="TikTok account upload client key developer app"><h3>TikTok</h3>
   <p class="mu">Post clips to TikTok with TikTok's official Content Posting API. You need your own free TikTok developer app. About 10 minutes.</p>

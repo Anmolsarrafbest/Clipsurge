@@ -1597,7 +1597,27 @@
   "Searching shorts": "Buscando shorts",
   "Searching videos": "Buscando videos",
   "Nothing found. Try another kind or topic.": "No se encontró nada. Prueba otro tipo o tema.",
-  "Nothing found. Try another kind or topic, or allow videos without a license.": "No se encontró nada. Prueba otro tipo o tema, o permite videos sin licencia."
+  "Nothing found. Try another kind or topic, or allow videos without a license.": "No se encontró nada. Prueba otro tipo o tema, o permite videos sin licencia.",
+  "Live timing": "Tiempo en vivo",
+  "Saved clip": "Clip guardado",
+  "Full preview": "Vista previa completa",
+  "The original video between your start and end. Updates the moment you change the timing.": "El video original entre tu inicio y tu final. Se actualiza en cuanto cambias el tiempo.",
+  "The last rendered clip": "El último clip renderizado",
+  "Needs the downloaded video or a YouTube source. Use Full preview instead.": "Necesita el video descargado o una fuente de YouTube. Usa la vista previa completa.",
+  "Render a quick draft with crop, captions and look, to check them before saving (takes a little while). Timing changes show at once in Live timing.": "Renderiza un borrador rápido con recorte, subtítulos y estilo para revisarlos antes de guardar (tarda un poco). Los cambios de tiempo se ven al instante en Tiempo en vivo.",
+  "This video file cannot play in the browser. Use Full preview instead.": "Este archivo no se puede reproducir en el navegador. Usa la vista previa completa.",
+  "Rendering continues. See the activity button.": "El renderizado sigue. Míralo en el botón de actividad.",
+  "Activity": "Actividad",
+  "Previews": "Vistas previas",
+  "Nothing is being worked on right now.": "No hay nada en marcha ahora mismo.",
+  "Open scheduler": "Abrir programador",
+  "Scheduled uploads": "Subidas programadas",
+  "Nothing scheduled. Schedule clips from a video page or in Tools, Upload scheduler.": "Nada programado. Programa clips desde la página de un video o en Herramientas, Programador de subidas.",
+  "See what is being worked on": "Ver lo que está en marcha",
+  "See scheduled uploads": "Ver subidas programadas",
+  "Getting the video": "Obteniendo el video",
+  "Making clips": "Creando clips",
+  "Finishing": "Terminando"
  },
  "patterns": [
   [
@@ -2328,6 +2348,31 @@
   [
    "{0} days old",
    "hace {0} días",
+   1
+  ],
+  [
+   "{0} scheduled",
+   "{0} programados",
+   1
+  ],
+  [
+   "Scheduled uploads ({0})",
+   "Subidas programadas ({0})",
+   1
+  ],
+  [
+   "Today {0}",
+   "Hoy {0}",
+   1
+  ],
+  [
+   "Tomorrow {0}",
+   "Mañana {0}",
+   1
+  ],
+  [
+   "Editor preview, clip {0}",
+   "Vista previa del editor, clip {0}",
    1
   ]
  ]

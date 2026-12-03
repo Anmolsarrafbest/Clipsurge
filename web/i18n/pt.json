@@ -1597,7 +1597,27 @@
   "Searching shorts": "Buscando shorts",
   "Searching videos": "Buscando vídeos",
   "Nothing found. Try another kind or topic.": "Nada encontrado. Tente outro tipo ou tema.",
-  "Nothing found. Try another kind or topic, or allow videos without a license.": "Nada encontrado. Tente outro tipo ou tema, ou permita vídeos sem licença."
+  "Nothing found. Try another kind or topic, or allow videos without a license.": "Nada encontrado. Tente outro tipo ou tema, ou permita vídeos sem licença.",
+  "Live timing": "Tempo ao vivo",
+  "Saved clip": "Corte salvo",
+  "Full preview": "Prévia completa",
+  "The original video between your start and end. Updates the moment you change the timing.": "O vídeo original entre o seu início e fim. Atualiza assim que você muda o tempo.",
+  "The last rendered clip": "O último corte renderizado",
+  "Needs the downloaded video or a YouTube source. Use Full preview instead.": "Precisa do vídeo baixado ou de uma fonte do YouTube. Use a prévia completa.",
+  "Render a quick draft with crop, captions and look, to check them before saving (takes a little while). Timing changes show at once in Live timing.": "Renderiza um rascunho rápido com corte, legendas e visual para conferir antes de salvar (demora um pouco). Mudanças de tempo aparecem na hora em Tempo ao vivo.",
+  "This video file cannot play in the browser. Use Full preview instead.": "Este arquivo não toca no navegador. Use a prévia completa.",
+  "Rendering continues. See the activity button.": "A renderização continua. Veja no botão de atividade.",
+  "Activity": "Atividade",
+  "Previews": "Prévias",
+  "Nothing is being worked on right now.": "Nada está em andamento agora.",
+  "Open scheduler": "Abrir agendador",
+  "Scheduled uploads": "Envios agendados",
+  "Nothing scheduled. Schedule clips from a video page or in Tools, Upload scheduler.": "Nada agendado. Agende cortes na página de um vídeo ou em Ferramentas, Agendador de envios.",
+  "See what is being worked on": "Ver o que está em andamento",
+  "See scheduled uploads": "Ver envios agendados",
+  "Getting the video": "Baixando o vídeo",
+  "Making clips": "Criando cortes",
+  "Finishing": "Finalizando"
  },
  "patterns": [
   [
@@ -2328,6 +2348,31 @@
   [
    "{0} days old",
    "há {0} dias",
+   1
+  ],
+  [
+   "{0} scheduled",
+   "{0} agendados",
+   1
+  ],
+  [
+   "Scheduled uploads ({0})",
+   "Envios agendados ({0})",
+   1
+  ],
+  [
+   "Today {0}",
+   "Hoje {0}",
+   1
+  ],
+  [
+   "Tomorrow {0}",
+   "Amanhã {0}",
+   1
+  ],
+  [
+   "Editor preview, clip {0}",
+   "Prévia do editor, corte {0}",
    1
   ]
  ]

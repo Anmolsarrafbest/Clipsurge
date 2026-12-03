@@ -748,3 +748,16 @@ ol.guide{margin:10px 0;padding-left:20px;display:grid;gap:7px}ol.guide code{padd
 .rsframe iframe{position:absolute;inset:0;width:100%;height:100%;border:0}
 @media (max-width:820px){.rsview,.rsview.vert{grid-template-columns:1fr}}
 .bar b.indet{width:35%!important;animation:rsind 1.2s ease-in-out infinite}@keyframes rsind{0%{margin-left:-35%}100%{margin-left:100%}}
+/* activity button and panel (next to SurgeAI) */
+#actfab{position:fixed;left:18px;bottom:46px;z-index:70;display:inline-flex;align-items:center;gap:8px;height:44px;padding:0 16px;border-radius:999px;background:#10151b;color:#fff;border:1px solid var(--ln2,#2a2f36);font:700 12px var(--f-display,inherit);letter-spacing:.08em;text-transform:uppercase;box-shadow:0 8px 28px #0008;clip-path:none;cursor:pointer}
+#actfab[hidden]{display:none}#actfab.act{border-color:rgba(167,139,250,.7)}#actfab:hover{border-color:var(--lime)}
+#actfab .spin{width:14px;height:14px;border-radius:50%;border:2px solid rgba(255,255,255,.25);border-top-color:var(--lime);animation:actspin .8s linear infinite}
+#actfab .cal{color:var(--lime);font-size:14px}@keyframes actspin{to{transform:rotate(360deg)}}
+[data-theme=light] #actfab{background:#fff;color:#0d1117}
+#actpop{position:fixed;bottom:100px;z-index:80;width:min(380px,calc(100vw - 24px));max-height:min(70vh,560px);overflow:auto;background:var(--s1);border:1px solid var(--ln2,var(--ln));border-radius:8px;box-shadow:0 16px 40px #000a;padding:12px 14px}
+#actpop .acthead{margin-bottom:6px}#actpop .acts{margin:8px 0}#actpop .acth{font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:var(--mu);margin-bottom:6px}
+#actpop .acti{padding:8px 0;border-top:1px solid var(--ln)}#actpop .acti .bar{margin:6px 0 4px}#actpop .utt{font-size:13px;color:var(--tx);text-decoration:none}#actpop a.utt:hover{color:var(--lime)}
+@media (prefers-reduced-motion:reduce){#actfab .spin{animation:none}}
+.edvt{display:flex;gap:0;margin-bottom:8px;border:1px solid var(--ln);border-radius:4px;overflow:hidden}.edvt button{flex:1;border:0;border-radius:0;background:transparent;color:var(--mu);padding:6px 8px;font-size:11px}.edvt button.on{background:var(--lime);color:var(--ink)}.edvt button:disabled{opacity:.4;cursor:not-allowed}
+.phone{position:relative}.livecap{position:absolute;left:8%;right:8%;bottom:16%;text-align:center;font:800 15px/1.25 var(--f-display,inherit);color:#fff;text-shadow:0 2px 6px #000,0 0 2px #000;pointer-events:none;text-transform:uppercase}
+.ytlive{position:absolute;inset:0;background:#000;display:flex}.ytlive[hidden]{display:none}.ytlive iframe{width:100%;height:100%;border:0}.livecap{z-index:2}

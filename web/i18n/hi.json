@@ -1597,7 +1597,27 @@
   "Searching shorts": "शॉर्ट्स खोज रहे हैं",
   "Searching videos": "वीडियो खोज रहे हैं",
   "Nothing found. Try another kind or topic.": "कुछ नहीं मिला। कोई और टाइप या विषय आज़माएँ।",
-  "Nothing found. Try another kind or topic, or allow videos without a license.": "कुछ नहीं मिला। कोई और टाइप या विषय आज़माएँ, या बिना लाइसेंस वाले वीडियो दिखाएँ।"
+  "Nothing found. Try another kind or topic, or allow videos without a license.": "कुछ नहीं मिला। कोई और टाइप या विषय आज़माएँ, या बिना लाइसेंस वाले वीडियो दिखाएँ।",
+  "Live timing": "लाइव टाइमिंग",
+  "Saved clip": "सेव की गई क्लिप",
+  "Full preview": "पूरा प्रीव्यू",
+  "The original video between your start and end. Updates the moment you change the timing.": "आपकी शुरुआत और अंत के बीच असली वीडियो। टाइमिंग बदलते ही अपडेट होता है।",
+  "The last rendered clip": "आख़िरी रेंडर की गई क्लिप",
+  "Needs the downloaded video or a YouTube source. Use Full preview instead.": "डाउनलोड किया वीडियो या YouTube सोर्स चाहिए। इसके बजाय पूरा प्रीव्यू इस्तेमाल करें।",
+  "Render a quick draft with crop, captions and look, to check them before saving (takes a little while). Timing changes show at once in Live timing.": "क्रॉप, कैप्शन और लुक के साथ एक जल्दी ड्राफ़्ट रेंडर करता है ताकि सेव से पहले जाँच सकें (थोड़ा समय लगता है)। टाइमिंग के बदलाव लाइव टाइमिंग में तुरंत दिखते हैं।",
+  "This video file cannot play in the browser. Use Full preview instead.": "यह फ़ाइल ब्राउज़र में नहीं चल सकती। पूरा प्रीव्यू इस्तेमाल करें।",
+  "Rendering continues. See the activity button.": "रेंडरिंग चल रही है। एक्टिविटी बटन में देखें।",
+  "Activity": "एक्टिविटी",
+  "Previews": "प्रीव्यू",
+  "Nothing is being worked on right now.": "अभी कुछ नहीं चल रहा है।",
+  "Open scheduler": "शेड्यूलर खोलें",
+  "Scheduled uploads": "शेड्यूल किए गए अपलोड",
+  "Nothing scheduled. Schedule clips from a video page or in Tools, Upload scheduler.": "कुछ शेड्यूल नहीं है। वीडियो पेज से या टूल्स, अपलोड शेड्यूलर में क्लिप्स शेड्यूल करें।",
+  "See what is being worked on": "देखें क्या चल रहा है",
+  "See scheduled uploads": "शेड्यूल किए गए अपलोड देखें",
+  "Getting the video": "वीडियो ला रहे हैं",
+  "Making clips": "क्लिप्स बना रहे हैं",
+  "Finishing": "पूरा कर रहे हैं"
  },
  "patterns": [
   [
@@ -2328,6 +2348,31 @@
   [
    "{0} days old",
    "{0} दिन पुराना",
+   1
+  ],
+  [
+   "{0} scheduled",
+   "{0} शेड्यूल",
+   1
+  ],
+  [
+   "Scheduled uploads ({0})",
+   "शेड्यूल किए गए अपलोड ({0})",
+   1
+  ],
+  [
+   "Today {0}",
+   "आज {0}",
+   1
+  ],
+  [
+   "Tomorrow {0}",
+   "कल {0}",
+   1
+  ],
+  [
+   "Editor preview, clip {0}",
+   "एडिटर प्रीव्यू, क्लिप {0}",
    1
   ]
  ]

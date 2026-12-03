@@ -30,7 +30,7 @@ function modal(html,opts={}){
  const bg=document.createElement("div");bg.className="mbg";
  bg.innerHTML=`<div class="modal ${opts.wide?"wide":""} ${opts.full?"full":""}" role="dialog" aria-modal="true">${html}</div>`;
  document.body.appendChild(bg);const box=bg.firstElementChild;
- const close=v=>{bg.remove();document.removeEventListener("keydown",key);opts.onClose&&opts.onClose(v)};
+ const close=v=>{bg.querySelectorAll("video,audio,iframe").forEach(x=>{try{if(x.pause)x.pause();x.removeAttribute("src");if(x.load)x.load()}catch(e){}});bg.remove();document.removeEventListener("keydown",key);opts.onClose&&opts.onClose(v)};
  const key=e=>{if(e.key=="Escape"&&bg.parentNode&&bg===[...document.querySelectorAll(".mbg")].pop())close()};
  document.addEventListener("keydown",key);
  bg.addEventListener("mousedown",e=>{if(e.target===bg&&!opts.sticky)close()});
