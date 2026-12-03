@@ -113,10 +113,29 @@ def _yt_chat_download(url, jobdir, duration=None, sections=None):
                            "subtitleslangs": ["live_chat"], "outtmpl": str(Path(jobdir) / "chat")}) as y:
         y.download([url])
 
+def _prefetch_pages(url, jobdir, duration, site):
+    """Twitch / Kick: read the chat pages in the background and keep them for the moment search."""
+    log = lambda *_: None
+    if site == "twitch": pages = _twitch_pages(re.search(r"(\d{6,})", url.split("twitch.tv", 1)[1]).group(1), duration, None, log)
+    else: pages = _kick_pages(url, duration, None, log)
+    if pages: (Path(jobdir) / f"chat_{site}_pages.json").write_text(json.dumps([list(p) for p in pages]), "utf-8")
+
 def prefetch_chat(url, jobdir, duration=None, sections=None):
-    """Start fetching a YouTube chat replay right away, so it downloads while the sound downloads and is transcribed."""
-    key = str(jobdir)
-    if chat_site(url) != "youtube" or key in _PREFETCH or next(Path(jobdir).glob("chat*.live_chat.json"), None): return
+    """Start fetching the chat replay right away, so it downloads while the sound downloads and is transcribed."""
+    key = str(jobdir); site = chat_site(url)
+    if site in ("twitch", "kick"):
+        if key in _PREFETCH or (Path(jobdir) / f"chat_{site}_pages.json").exists(): return
+        if not duration:
+            try:
+                import yt_dlp
+                with yt_dlp.YoutubeDL({"quiet": True, "no_warnings": True, "skip_download": True}) as y:
+                    duration = float(y.extract_info(url, download=False, process=False).get("duration") or 0) or None
+            except Exception: duration = None
+        if not duration: return
+        Path(jobdir).mkdir(parents=True, exist_ok=True)
+        th = threading.Thread(target=lambda: _safe(_prefetch_pages, url, jobdir, duration, site), daemon=True)
+        _PREFETCH[key] = th; th.start(); return
+    if site != "youtube" or key in _PREFETCH or next(Path(jobdir).glob("chat*.live_chat.json"), None): return
     if duration is None and sections is None:
         try:
             import yt_dlp
@@ -160,7 +179,15 @@ def chat_signal(url, jobdir, duration, log, rng=None, prog=None):
     site = chat_site(url)
     if site in ("twitch", "kick"):
         try:
-            if site == "twitch": pages = _twitch_pages(re.search(r"(\d{6,})", url.split("twitch.tv", 1)[1]).group(1), duration, rng, log)
+            th = _PREFETCH.get(str(jobdir))                   # already being read since the job started?
+            while th is not None and th.is_alive():
+                if prog: prog(None, "Reading the chat (started with the download)")
+                th.join(5)
+            _PREFETCH.pop(str(jobdir), None)
+            cf = Path(jobdir) / f"chat_{site}_pages.json"
+            if cf.exists() and not rng:
+                pages = [tuple(p) for p in json.loads(cf.read_text("utf-8"))]; log(f"{site.title()} chat: {len(pages)} pages read while the video downloaded")
+            elif site == "twitch": pages = _twitch_pages(re.search(r"(\d{6,})", url.split("twitch.tv", 1)[1]).group(1), duration, rng, log)
             else: pages = _kick_pages(url, duration, rng, log)
             if not pages or sum(len(m) for _, _, m in pages) < 20: log(f"No {site.title()} chat replay (too few messages)"); return None
             d, cov = _per_second(pages, int(duration) + 2)

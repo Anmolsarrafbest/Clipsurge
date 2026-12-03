@@ -108,7 +108,7 @@ Options, uninstalling and troubleshooting are in [docs/INSTALL.md](docs/INSTALL.
 - Edit, render or download many clips at once, as one zip.
 - Upload to YouTube Shorts and TikTok, or schedule uploads within each platform's daily limits.
 - YouTube chapters and a best-of video for the full-length upload.
-- Interface in English or Spanish, dark or light.
+- Interface in English, Spanish, Portuguese, Arabic (right to left) or Hindi, dark or light.
 
 </td>
 <td width="50%" valign="top">

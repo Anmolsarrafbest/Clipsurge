@@ -5,7 +5,7 @@
 // What you made yourself (titles, transcripts, captions, chat) is never translated: anything inside .notr, [data-notr],
 // the chat log, inputs and editable text is left alone.
 (function(){
-  const LANGS={en:"English",es:"Español"};
+  const LANGS={en:"English",es:"Español",pt:"Português",ar:"العربية",hi:"हिन्दी"};
   window.UI_LANGS=LANGS;
   let lang=null;
   try{lang=localStorage.getItem("ct_lang")}catch(e){}
@@ -15,6 +15,7 @@
   }
   if(!LANGS[lang])lang="en";
   document.documentElement.lang=lang;
+  if(lang==="ar")document.documentElement.dir="rtl";            // Arabic reads right to left: the whole layout mirrors
   window.uiLang=()=>lang;
   window.setUiLang=async l=>{
     try{localStorage.setItem("ct_lang",l)}catch(e){}

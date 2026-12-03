@@ -1032,3 +1032,24 @@ def test_long_video_meaning_subset_without_goals(monkeypatch):
     clips = analyze.find_moments(None, tr, 600.0, "auto", 3, 20, 40, lambda *_: None, energy=np.random.default_rng(0).random(601),
                                  brief={}, opts={"semantic": True, "complete": False, "snap": False})
     assert len(clips) == 3
+
+def test_busy_multicam_keeps_one_framing_and_drops_flash_shots():
+    from clipsurge import speaker
+    fw, fh = 1920, 1080
+    def seg(t0, t1, box): return {"t0": t0, "t1": t1, "id": 0 if box else -1, "box": box,
+                                  "crop": speaker.crop_for(box, fw, fh) if box else (656, 0, 606, 1080)}
+    segs = [seg(0, 1.2, (900, 200, 120, 120)), seg(1.2, 1.4, (300, 300, 300, 300)), seg(1.4, 2.6, None),
+            seg(2.6, 4.0, (1200, 250, 80, 80)), seg(4.0, 5.1, (800, 200, 150, 150))]
+    out = speaker.steady(segs, fw, fh)
+    assert len(out) == 4 and out[0]["t1"] == 1.4                        # the 0.2 s flash keeps the previous framing
+    assert len({s["crop"][3] for s in out}) == 1                         # one zoom level for every shot
+    calm = [seg(0, 8, (900, 200, 120, 120)), seg(8, 15, (300, 300, 300, 300)), seg(15, 22, None)]
+    assert [s["crop"] for s in speaker.steady(calm, fw, fh)] == [s["crop"] for s in calm]   # slow edits are left alone
+
+def test_interface_translations_are_complete():
+    import glob, importlib.util
+    spec = importlib.util.spec_from_file_location("i18n_check", str(Path(__file__).resolve().parent.parent / "benchmarks" / "i18n_check.py"))
+    m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+    files = glob.glob(str(Path(__file__).resolve().parent.parent / "web" / "i18n" / "*.json"))
+    assert len(files) >= 4
+    for f in files: assert m.check(f) == [], f

@@ -116,20 +116,61 @@ def piece(jid, start, end, log=print, prog=None):
     log(f"Fetching {b - a:.0f} s of picture from {int(a // 3600)}:{int(a % 3600 // 60):02d}:{int(a % 60):02d}")
     err = ""
     snd = JOBS / jid / j["sound"] if j.get("sound") and (JOBS / jid / j["sound"]).exists() else None
-    for fresh in (False, True, True):
-        s = stream(jid, fresh)
+    shift, tries, seen = 0.0, [False, True, True], []
+    while tries:
+        fresh = tries.pop(0); s = stream(jid, fresh)
         # the picture comes from the site; the sound from the file already on this computer (sites often refuse
         # seeking inside their sound stream, and ffmpeg then quietly writes a silent file)
-        if snd: ins = [*_inputs(s, a, False), "-ss", f"{a:.3f}", "-i", str(snd)]; maps = ["-map", "0:v:0", "-map", "1:a:0"]
+        if snd: ins = [*_inputs(s, max(0.0, a - shift), False), "-ss", f"{a:.3f}", "-i", str(snd)]; maps = ["-map", "0:v:0", "-map", "1:a:0"]
         else: ins = _inputs(s, a, True); maps = ["-map", "0:v:0", "-map", "1:a:0"] if s.get("a") else ["-map", "0:v:0", "-map", "0:a:0?"]
         # re-encoded (not copied) so the piece starts exactly at `a`; high quality, it is only a working file
         cmd = [FFMPEG, "-y", "-v", "error", *ins, "-t", f"{b - a:.3f}", *maps,
                "-c:v", "libx264", "-preset", "veryfast", "-crf", "15", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", str(tmp)]
         r = subprocess.run(cmd, capture_output=True, text=True, env=_ENV, timeout=max(300, (b - a) * 20))
         if r.returncode == 0 and tmp.exists() and tmp.stat().st_size > 10000 and _complete(tmp, b - a):
-            tmp.replace(out); return out, a
+            tmp.replace(out)
+            # Measure, don't assume: seeks into a site's stream can land on the wrong frame
+            try: off = sync_offset(s, out, a, b - a)
+            except Exception: off = None
+            if off is None: log("Picture sync: could not be checked here (the picture barely changes); kept as fetched")
+            elif abs(off) >= 0.2 and snd and len(seen) < 2:     # 10 checks a second: 0.1 s is within the check's own error
+                seen.append(off)
+                if len(seen) == 1:                                # a one-off bad seek: the same request again usually lands right
+                    log(f"Picture sync: the picture was {off:+.1f} s off the sound; fetching that part again")
+                else:                                             # off again: the site shifts this spot every time, so correct the seek
+                    log(f"Picture sync: off again ({off:+.1f} s); fetching it with the seek corrected")
+                    shift += off
+                tries.insert(0, False); continue
+            elif abs(off) >= 0.2: log(f"Picture sync: still {off:+.1f} s off after two tries; kept, check this clip")
+            else: log("Picture sync checked: picture and sound in step" + (" after fetching again" if seen else ""))
+            return out, a
         err = (r.stderr or "")[-300:] or "the fetched part was incomplete"; tmp.unlink(missing_ok=True); time.sleep(2)
     raise RuntimeError("Could not fetch this part of the video from the site: " + err.strip())
+
+def _gray_frames(cmd, w, h):
+    from .render import _ENV
+    r = subprocess.run(cmd, capture_output=True, env=_ENV, timeout=120)
+    n = len(r.stdout) // (w * h)
+    import numpy as np
+    return np.frombuffer(r.stdout[:n * w * h], np.uint8).reshape(n, h, w).astype(np.float32) if n else None
+
+def sync_offset(s, piece_path, a, length, W=160):
+    """How far the piece's picture is from the original at the same time, in seconds (+ = the piece runs late).
+    One frame from the middle of the piece is matched against 2.4 s of the original stream around that time, read
+    another way (seek 3 s early, then decode forward to the exact time), so a seek error cannot fool both sides.
+    None when the picture barely changes there and the answer would be a guess."""
+    import numpy as np
+    k = max(1.0, min(length - 2.0, length / 2)); H = 90
+    ref = _gray_frames([FFMPEG, "-v", "error", "-ss", f"{k:.3f}", "-i", str(piece_path), "-frames:v", "1", "-vf", f"scale={W}:{H}",
+                        "-f", "rawvideo", "-pix_fmt", "gray", "-"], W, H)
+    lead = min(3.0, a + k - 1.2)
+    burst = _gray_frames([FFMPEG, "-v", "error", *_hdr(s), "-ss", f"{max(0.0, a + k - 1.2 - lead):.3f}", "-i", s["v"], "-ss", f"{lead:.3f}", "-t", "2.4",
+                          "-vf", f"fps=10,scale={W}:{H}", "-f", "rawvideo", "-pix_fmt", "gray", "-"], W, H)
+    if ref is None or burst is None or len(burst) < 10: return None
+    d = np.array([np.mean(np.abs(f - ref[0])) for f in burst])
+    best = int(np.argmin(d)); spread = float(np.median(d) - d[best])
+    if spread < 2.0: return None                       # nearly identical frames all around: cannot tell
+    return round(best / 10.0 - 1.2, 1)               # frame k of the piece is the original at a + k + this: the piece really starts there
 
 def _complete(path, want):
     """Has picture and sound, and is nearly as long as asked."""

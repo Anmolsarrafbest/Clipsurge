@@ -207,7 +207,7 @@ def run_job(jid, start=0, stop=4):
         feat = settings.get()["features"]
         is_url = job["source"].startswith(("http://", "https://"))
         around = settings.get()["video"].get("chat_scope") == "around"
-        if is_url and start <= 2 and feat["chat_replay"] and not around:   # YouTube chat downloads alongside the sound and transcript
+        if is_url and start <= 2 and feat["chat_replay"] and not around and not (st.get("range") and extras.chat_site(job["source"]) in ("twitch", "kick")):   # chat downloads alongside the sound and transcript
             try: extras.prefetch_chat(job["source"], jd, (job.get("info") or {}).get("duration"))
             except Exception: pass
         def _finish():

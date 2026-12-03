@@ -1514,7 +1514,37 @@
   "your usual views per day": "tus vistas habituales por día",
   "{if(step": "{if(step",
   "© 2026 unlimitedera. All Rights Reserved.": "© 2026 unlimitedera. Todos los derechos reservados.",
-  "＋ Add clip part": "＋ Añadir parte del clip"
+  "＋ Add clip part": "＋ Añadir parte del clip",
+  "Privacy": "Privacidad",
+  "videos": "videos",
+  "Clips posted in the evening do worse": "Los clips publicados por la tarde-noche rinden peor",
+  "Fastest. Only for quick tests.": "El más rápido. Solo para pruebas rápidas.",
+  "Very fast, rough accuracy.": "Muy rápido, precisión aproximada.",
+  "Good for clear English.": "Bueno para inglés claro.",
+  "Solid for most languages.": "Sólido para la mayoría de idiomas.",
+  "Best accuracy. Needed for dialects like Egyptian Arabic.": "La mejor precisión. Necesario para dialectos como el árabe egipcio.",
+  "Near large-v3 accuracy at about 3x the speed.": "Precisión cercana a large-v3, unas 3 veces más rápido.",
+  "English only. Fast and accurate.": "Solo inglés. Rápido y preciso.",
+  "Often steadier than v3 on noisy Arabic.": "Suele ser más estable que v3 con árabe ruidoso.",
+  "Arabic dialects only (experimental). Fewer wrong words on Egyptian tests. Third-party copy of oddadmix's model; check a clip before relying on it.": "Solo dialectos árabes (experimental). Menos palabras erróneas en pruebas egipcias. Copia de terceros del modelo de oddadmix; revisa un clip antes de confiar en él.",
+  "Light and fast": "Ligero y rápido",
+  "Good multilingual quality for its size": "Buena calidad multilingüe para su tamaño",
+  "Reliable instruction following": "Sigue instrucciones de forma fiable",
+  "Small and quick, fits almost anywhere": "Pequeño y rápido, cabe casi en cualquier equipo",
+  "Strong all-rounder, multilingual": "Muy completo y multilingüe",
+  "Tiny test model (under 1 GB)": "Modelo de prueba diminuto (menos de 1 GB)",
+  "Clipsurge local model": "Modelo local de Clipsurge",
+  "Coming up": "Próximos",
+  "When": "Cuándo",
+  "best 100": "mejores 100",
+  "few tags": "pocas etiquetas",
+  "medium titles (5 to 7 words)": "títulos medianos (5 a 7 palabras)",
+  "narration off": "narración desactivada",
+  "no numbers in the title": "sin números en el título",
+  "YouTube is not connected. Sign in under Settings > Accounts, then try again.": "YouTube no está conectado. Inicia sesión en Ajustes > Cuentas e inténtalo de nuevo.",
+  "at that time; if the PC was off, it goes up when you start it again.": "a esa hora; si el PC estaba apagado, se publica cuando lo vuelvas a encender.",
+  "only for a server you run yourself; without a key anyone who controls the address could change your clip ranking": "solo para un servidor propio; sin clave, quien controle la dirección podría cambiar el orden de tus clips",
+  "empty = use whatever is loaded": "vacío = usar el que esté cargado"
  },
  "patterns": [
   [
@@ -1523,7 +1553,8 @@
   ],
   [
    "({0} clips)",
-   "({0} clips)"
+   "({0} clips)",
+   1
   ],
   [
    "({0} liked, {1} disliked)",
@@ -1531,7 +1562,8 @@
   ],
   [
    "+{0} more",
-   "+{0} más"
+   "+{0} más",
+   1
   ],
   [
    ". Ask me anything about {0}. I can see the goals, clips, scores, transcript and your upload results, so my answers fit.",
@@ -1543,7 +1575,8 @@
   ],
   [
    "B-roll{0}",
-   "B-roll{0}"
+   "B-roll{0}",
+   1
   ],
   [
    "Caption language{0}",
@@ -1599,11 +1632,13 @@
   ],
   [
    "Edit {0}",
-   "Editar {0}"
+   "Editar {0}",
+   1
   ],
   [
    "Emoji{0}",
-   "Emoji{0}"
+   "Emoji{0}",
+   1
   ],
   [
    "Found {0} model{1} in {2}: import all",
@@ -1619,7 +1654,8 @@
   ],
   [
    "Hook{0}",
-   "Gancho{0}"
+   "Gancho{0}",
+   1
   ],
   [
    "I have read the {0} rules and I am responsible for what I post",
@@ -1672,11 +1708,13 @@
   ],
   [
    "Redo {0}",
-   "Repetir {0}"
+   "Repetir {0}",
+   1
   ],
   [
    "Redo: {0}",
-   "Repetir: {0}"
+   "Repetir: {0}",
+   1
   ],
   [
    "Remove {0}",
@@ -1712,7 +1750,8 @@
   ],
   [
    "Shape{0}",
-   "Forma{0}"
+   "Forma{0}",
+   1
   ],
   [
    "Still working: {0}. This step can be quiet for a few minutes (a local AI model or the speech model may be busy). If nothing changes after {1}, you can retry it.",
@@ -1736,7 +1775,8 @@
   ],
   [
    "When{0}",
-   "Cuando{0}"
+   "Cuando{0}",
+   1
   ],
   [
    "You rated {0} clip{1}. Thank you.",
@@ -1781,7 +1821,8 @@
   ],
   [
    "speed {0}",
-   "velocidad {0}"
+   "velocidad {0}",
+   1
   ],
   [
    "to {0}. The checker reads your channel and public data of other channels through YouTube's official API.",
@@ -1803,7 +1844,8 @@
   ],
   [
    "video{0}",
-   "video{0}"
+   "video{0}",
+   1
   ],
   [
    "word at {0}",
@@ -1886,7 +1928,8 @@
   ],
   [
    "{0} on the {1}.",
-   "{0} en el {1}."
+   "{0} en el {1}.",
+   1
   ],
   [
    "{0} processor threads",
@@ -1935,7 +1978,8 @@
   ],
   [
    "{0} video{1}",
-   "{0} video{1}"
+   "{0} video{1}",
+   1
   ],
   [
    "{0} video{1} added",
@@ -1989,11 +2033,13 @@
   ],
   [
    "{0} · {1} clips",
-   "{0} · {1} clips"
+   "{0} · {1} clips",
+   1
   ],
   [
    "{0} · {1} of {2}",
-   "{0} · {1} de {2}"
+   "{0} · {1} de {2}",
+   1
   ],
   [
    "{0} · {1}x their usual",
@@ -2030,6 +2076,126 @@
   [
    "{0}needs about {1}–{2} GB video memory",
    "{0}necesita unos {1}–{2} GB de memoria de video"
+  ],
+  [
+   "{0} of {1} clips free",
+   "{0} de {1} clips libres",
+   1
+  ],
+  [
+   "{0}/day",
+   "{0}/día",
+   1
+  ],
+  [
+   "{0} h {1} min",
+   "{0} h {1} min",
+   1
+  ],
+  [
+   "{0} min",
+   "{0} min",
+   1
+  ],
+  [
+   "{0} rendered",
+   "{0} renderizados",
+   1
+  ],
+  [
+   "{0} finished",
+   "{0} terminados",
+   1
+  ],
+  [
+   "{0} projects",
+   "{0} proyectos",
+   1
+  ],
+  [
+   "Done: {0}",
+   "Hechos: {0}",
+   1
+  ],
+  [
+   "Installed {0} ago. Click to check for updates",
+   "Instalado hace {0}. Haz clic para buscar actualizaciones",
+   1
+  ],
+  [
+   "{0} GB free · {1} CPU threads",
+   "{0} GB libres · {1} hilos de CPU",
+   1
+  ],
+  [
+   "AI score {0} to {1}",
+   "Puntuación IA de {0} a {1}",
+   1
+  ],
+  [
+   "Clips with AI score {0} to {1} do better",
+   "Los clips con puntuación IA de {0} a {1} rinden mejor",
+   1
+  ],
+  [
+   "Clips with AI score {0}+ do worse",
+   "Los clips con puntuación IA {0}+ rinden peor",
+   1
+  ],
+  [
+   "Clips of {0} to {1} s do worse",
+   "Los clips de {0} a {1} s rinden peor",
+   1
+  ],
+  [
+   "Clips with {0}+ tags do worse",
+   "Los clips con {0}+ etiquetas rinden peor",
+   1
+  ],
+  [
+   "Clips from video type: {0} do worse",
+   "Los clips de videos tipo {0} rinden peor",
+   1
+  ],
+  [
+   "Liked by rank: top 3 picks {0}% ({1}), picks 4 to 6 {2}% ({3}), picks 7 and lower {4}% ({5}).",
+   "Gustados por puesto: 3 primeros {0}% ({1}), puestos 4 a 6 {2}% ({3}), puesto 7 y siguientes {4}% ({5}).",
+   1
+  ],
+  [
+   "Needs {0} posted clips with a few days of views. You have {1} ready, {2} too new.",
+   "Necesita {0} clips publicados con unos días de vistas. Tienes {1} listos y {2} demasiado nuevos.",
+   1
+  ],
+  [
+   "Rate or edit {0} more clips and it starts learning from you.",
+   "Valora o edita {0} clips más y empezará a aprender de ti.",
+   1
+  ],
+  [
+   "So far you liked {0}% of the {1} clips you rated.",
+   "Hasta ahora te gustó el {0}% de los {1} clips que valoraste.",
+   1
+  ],
+  [
+   "Ready · Whole model on the GPU ({0} GB) · context {1}",
+   "Listo · Modelo completo en la GPU ({0} GB) · contexto {1}",
+   1
+  ],
+  [
+   "Whole model on the GPU ({0} GB) · context {1}",
+   "Modelo completo en la GPU ({0} GB) · contexto {1}",
+   1
+  ],
+  [
+   "{0} · public · {1} MB",
+   "{0} · público · {1} MB",
+   1
+  ],
+  [
+   "{0} MB download",
+   "{0} MB de descarga",
+   1
   ]
  ]
 }

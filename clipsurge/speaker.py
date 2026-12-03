@@ -386,6 +386,38 @@ def segments(a, who):
     return out
 
 
+MICRO_SHOT = 0.5      # shots shorter than this keep the previous crop (a flash, a dissolve, a cut-detector blip)
+BUSY_MEDIAN = 2.5     # median shot below this = a busy multi-camera edit: one zoom level for the whole clip
+
+def steady(segs, fw, fh, log=None):
+    """Hysteresis across shots, so a multi-camera show that cuts every second does not also jump in zoom every second.
+    The source's own cuts stay (they are in the footage); what we add on top is kept calm:
+    - a very short shot keeps the crop of the shot before it instead of flashing a new framing for a moment
+    - in a busy edit every shot uses the same crop size; only the position follows the person talking"""
+    if len(segs) < 2: return segs
+    out = [dict(segs[0])]
+    for s in segs[1:]:
+        if s["t1"] - s["t0"] < MICRO_SHOT: out[-1]["t1"] = s["t1"]; continue        # keep the previous framing
+        out.append(dict(s))
+    if out[0]["t1"] - out[0]["t0"] < MICRO_SHOT and len(out) > 1:                    # a blip at the very start
+        out[1]["t0"] = out[0]["t0"]; out.pop(0)
+    lens = sorted(s["t1"] - s["t0"] for s in out)
+    if len(out) >= 3 and lens[len(lens) // 2] < BUSY_MEDIAN:
+        faced = [(s["crop"][3], s["t1"] - s["t0"]) for s in out if s.get("box")]
+        if faced:
+            faced.sort(); half, acc, ch = sum(w for _, w in faced) / 2, 0.0, faced[-1][0]
+            for h, w in faced:                                                         # time-weighted median crop height
+                acc += w
+                if acc >= half: ch = h; break
+            ch = int(min(fh, ch)) // 2 * 2; cw = int(ch * 9 / 16) // 2 * 2
+            for s in out:
+                if s.get("box"):
+                    x, y, w, h = s["box"]; cx, cy = x + w / 2, y + h / 2 + ch * 0.12
+                else: cx, cy = fw / 2, fh / 2
+                s["crop"] = (int(np.clip(cx - cw / 2, 0, fw - cw)) // 2 * 2, int(np.clip(cy - ch / 2, 0, fh - ch)) // 2 * 2, cw, ch)
+            log and log(f"Busy multi-camera edit: one framing size for all {len(out)} shots")
+    return out
+
 def crop_for(box, fw, fh, aspect=9 / 16, min_frac=0.5):
     """Still crop (x, y, w, h ints) around a face: tight but never below min_frac of the frame height."""
     x, y, w, h = box
@@ -444,5 +476,6 @@ def plan(video, start, end, fw, fh, words, prog=None, log=None, duration=None):
         else:                   # nobody found in this shot: centred vertical slice
             cw = int(fh * 9 / 16) // 2 * 2
             s["crop"] = ((fw - cw) // 2 // 2 * 2, 0, cw, fh // 2 * 2)
+    segs = steady(segs, fw, fh, log)
     people = max([sum(1 for i in a["ids"] if _visible(a, s0, s1, i)) for s0, s1 in _shots(a)] + [0])
     return {"people": people, "segments": segs, "analysis": a, "who": who}
