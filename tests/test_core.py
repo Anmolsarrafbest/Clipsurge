@@ -1089,7 +1089,7 @@ def test_reshare_credit_goes_in_descriptions_once_and_only_for_reshares(monkeypa
 
 def test_chat_finds_phrases_written_as_one_word_and_searches_the_whole_transcript(monkeypatch):
     from clipsurge import assist, analyze
-    text = ("intro talk about chips and exports " * 30 + "Let me ask you this. We have an attractive Chinese businesswoman, 20 years your junior. " + "more procedure and votes " * 30).split()
+    text = ("intro talk about chips and exports " * 120 + "Let me ask you this. We have an attractive Chinese businesswoman, 20 years your junior. " + "more procedure and votes " * 120).split()
     words = [{"w": w, "s": i * 0.4, "e": i * 0.4 + 0.35} for i, w in enumerate(text)]
     segs = [{"s": words[k]["s"], "e": words[min(k + 9, len(words) - 1)]["e"], "text": " ".join(w["w"] for w in words[k:k + 10])} for k in range(0, len(words), 10)]
     monkeypatch.setattr(analyze, "load_transcript", lambda p: {"words": words, "segments": segs})
