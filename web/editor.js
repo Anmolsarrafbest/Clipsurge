@@ -18,15 +18,23 @@ async function openEditor(jid,cid,onSaved){
  const m=modal(`<div class="ed"><div class="edhead"><div><b>Edit clip</b> <span class="mu">${esc(clip.title||"")}</span></div><button class="g sm" data-close>Close</button></div>
   <div class="edbody"><aside class="edprev"><div class="edvt" role="group" aria-label="What the player shows"><button data-vm="live" title="The original video between your start and end. Updates the moment you change the timing.">Live timing</button><button data-vm="saved" title="The last rendered clip">Saved clip</button></div>
    <div class="phone sm"><video controls loop playsinline preload="metadata"></video><div class="livecap notr" dir="auto" hidden></div><div class="ph hide"><span class="pt"></span><div class="bar"><b></b></div></div></div>
-   <div class="small" data-pvtag style="display:none;color:var(--lime)"></div><div class="mu small" data-status></div><div class="mu small" data-len></div></aside>
+   <div class="small" data-pvtag style="display:none;color:var(--lime)"></div><div class="small" data-livenote style="color:var(--org)"></div><div class="mu small" data-status></div><div class="mu small" data-len></div></aside>
   <section class="edmain"><div class="tabs" role="tablist">${[["timing","Timing"],["crop","Crop"],["captions","Captions"],["sound","Sound"],["look","Look"],["extras","Shape and extras"],["cover","Cover"]].map(([k,t])=>`<button role="tab" data-t="${k}">${t}</button>`).join("")}</div><div class="edpanel" data-panel></div></section></div>
   <div class="mfoot"><button class="g" data-reset>Reset edits</button><span class="grow"></span><button class="g" data-prev title="Render a quick draft with crop, captions and look, to check them before saving (takes a little while). Timing changes show at once in Live timing.">Full preview</button><button class="g" data-save>Save</button><button data-render>Save and render</button></div></div>`,{full:true,sticky:true,onClose:()=>{S.closed=true;try{S.liveStop&&S.liveStop();vid.pause();vid.removeAttribute("src");vid.load()}catch(e){}}});
  const q=s=>m.box.querySelector(s);
  q("[data-close]").onclick=()=>m.close();
  const vid=q("video");
  const ytId=(()=>{const m=String(job.source||"").match(/(?:youtube\.com\/(?:watch\?v=|shorts\/|live\/)|youtu\.be\/)([\w-]{11})/);return m?m[1]:null})();
- const liveKind=job.video?"file":ytId?"yt":null;    // the downloaded file, or YouTube's own player for Save space videos
- const hasSrc=!!liveKind;
+ let liveKind=job.video?"file":ytId?"yt":null;      // the downloaded file, or YouTube's own player for Save space videos
+ let local=null;S.off=0;                            // offline fallback: a fetched piece of the picture, or the sound file
+ if(liveKind=="yt"||(!liveKind&&job.light))jget(`/api/jobs/${jid}/local_media`).then(r=>{local=r;
+  if(!r.reachable&&(r.sound||r.pieces.length)){liveKind="local";ytReady=null;const h=phone.querySelector(".ytlive");if(h)h.remove();
+   if(S.mode=="live")liveShow()}}).catch(()=>{});
+ function localSrc(){if(!local)return null;
+  const pc=local.pieces.filter(p=>p.a<=S.start+0.5&&p.b>=S.end-0.5).sort((x,y)=>(x.b-x.a)-(y.b-y.a))[0];
+  if(pc)return {src:`/files/${jid}/${pc.file}`,off:pc.a,picture:true};
+  return local.sound?{src:`/files/${jid}/${local.sound}`,off:0,picture:false}:null}
+ const hasSrc=!!liveKind||!!job.light;
  const cap=q(".livecap"),phone=q(".phone");
  let yt=null,ytReady=null,ytTimer=null;
  S.mode=S.file?"saved":(hasSrc?"live":"saved");
@@ -42,8 +50,8 @@ async function openEditor(jid,cid,onSaved){
    playerVars:{start:Math.floor(S.start),controls:1,rel:0,modestbranding:1,playsinline:1},events:{onReady:()=>res(yt)}})}));
   return ytReady}
  const live={
-  time:()=>liveKind=="yt"?(yt&&yt.getCurrentTime?yt.getCurrentTime():0):vid.currentTime,
-  seek:async at=>{if(liveKind=="yt"){await ytEnsure();yt.seekTo(at,true)}else vid.currentTime=at},
+  time:()=>liveKind=="yt"?(yt&&yt.getCurrentTime?yt.getCurrentTime():0):vid.currentTime+S.off,
+  seek:async at=>{if(liveKind=="yt"){await ytEnsure();yt.seekTo(at,true)}else vid.currentTime=Math.max(0,at-S.off)},
   play:async()=>{if(liveKind=="yt"){await ytEnsure();yt.playVideo()}else vid.play().catch(()=>{})},
   pause:()=>{if(liveKind=="yt"){yt&&yt.pauseVideo&&yt.pauseVideo()}else vid.pause()}};
  function showYT(on){const h=phone.querySelector(".ytlive");if(h)h.hidden=!on;if(on)vid.classList.add("hide")}
@@ -52,10 +60,16 @@ async function openEditor(jid,cid,onSaved){
  async function liveShow(seekTo){
   if(!hasSrc)return;
   cap.hidden=false;modeBtns();
+  const note=q("[data-livenote]");note.textContent="";
   if(liveKind=="yt"){vid.pause();vid.classList.add("hide");await ytEnsure();showYT(true);live.seek(seekTo??S.start);return}
-  const want=`/files/${jid}/${job.video}`;vid.loop=false;
-  if(!vid.src.endsWith(want)){vid.src=want;vid.addEventListener("loadedmetadata",()=>{vid.currentTime=seekTo??S.start},{once:true})}
-  else vid.currentTime=seekTo??S.start;
+  if(!liveKind){note.textContent="Checking what can play...";return}
+  let want=`/files/${jid}/${job.video}`;S.off=0;
+  if(liveKind=="local"){const ls=localSrc();if(!ls){note.textContent="Nothing of this part is on this computer, and the video's site cannot be reached.";return}
+   want=ls.src;S.off=ls.off;
+   note.textContent=ls.picture?"The video's site cannot be reached, so this plays the part already downloaded for the clip.":"The video's site cannot be reached on this network, so only the sound plays. The timing is exact."}
+  vid.loop=false;const at=seekTo??S.start;
+  if(!vid.src.endsWith(want)){vid.src=want;vid.addEventListener("loadedmetadata",()=>{vid.currentTime=Math.max(0,at-S.off)},{once:true})}
+  else vid.currentTime=Math.max(0,at-S.off);
   vid.classList.remove("hide")}
  function tickLive(){                     // keep playback inside start..end and draw the caption line
   if(S.mode!="live"||S.closed)return;
@@ -64,7 +78,7 @@ async function openEditor(jid,cid,onSaved){
   else if(t<S.start-0.6)live.seek(S.start);
   const ws=(S.words||[]).filter(w=>w.e>=t-0.15&&w.s<=t+1.2).slice(0,6);
   cap.textContent=ws.map(w=>(S.ed.word_edits&&S.ed.word_edits[w.i])||w.w).join(" ")}
- vid.addEventListener("timeupdate",()=>{if(liveKind=="file")tickLive()});
+ vid.addEventListener("timeupdate",()=>{if(liveKind=="file"||liveKind=="local")tickLive()});
  ytTimer=setInterval(()=>{if(S.closed){clearInterval(ytTimer);return}if(liveKind=="yt")tickLive()},200);
  vid.addEventListener("error",()=>{if(S.mode=="live"&&liveKind=="file"){toast("This video file cannot play in the browser. Use Full preview instead.","err");S.mode="saved";setVideo()}});
  // timing changed: jump to the edge that moved, so the cut can be heard at once

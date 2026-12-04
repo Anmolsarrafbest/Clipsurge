@@ -285,6 +285,15 @@ def stop_service():
     threading.Timer(0.7, lambda: os._exit(0)).start()
     return {"stopping": True}
 
+@app.get("/api/jobs/{jid}/local_media")
+def job_local_media(jid: str):
+    """What plays without the internet (Save space jobs): the sound file and fetched pieces. Plus whether the site answers."""
+    from . import remote
+    try: j = jobs.load(jid)
+    except Exception: raise HTTPException(404, "No such video")
+    out = remote.local_media(jid); out["reachable"] = remote.reachable(j.get("source")) if j.get("light") else True
+    return out
+
 @app.get("/api/activity")
 def activity():
     """Everything being worked on right now, plus what is scheduled: for the activity button next to SurgeAI."""
@@ -438,6 +447,7 @@ def job_frame(jid: str, t: float, w: int = 960):
     from .config import FFMPEG
     from . import remote
     try: img = remote.frame(jid, t, w)      # the local file, or the site's stream for Save space videos
+    except remote.Unreachable as e: raise HTTPException(503, str(e))
     except Exception: img = b""
     if not img: raise HTTPException(404)
     from fastapi.responses import Response

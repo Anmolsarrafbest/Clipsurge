@@ -69,21 +69,21 @@ ICONS.scissors=ICONS.scissors||'<circle cx="6" cy="6" r="3"/><circle cx="6" cy="
    <div class="mu small" data-res></div>`;
   panel.insertBefore(d,panel.querySelector(".alog"));
   const v=d.querySelector("video");
-  v.addEventListener("timeupdate",()=>{if(cur&&!cur.isClip&&v.currentTime>=cur.end-0.05&&!v.paused){v.pause();d.querySelector("[data-note]").textContent="End of this part"}});
+  v.addEventListener("timeupdate",()=>{if(cur&&!cur.isClip&&v.currentTime+(cur.off||0)>=cur.end-0.05&&!v.paused){v.pause();d.querySelector("[data-note]").textContent="End of this part"}});
   v.addEventListener("loadedmetadata",()=>{if(cur&&cur.isClip){d.querySelector("[data-range]").textContent=`Clip #${cur.cid} · ${Math.round(v.duration)} s`}});
   d.querySelector("[data-close]").onclick=()=>{v.pause();v.removeAttribute("src");ytStop();d.remove();cur=null};
   d.querySelector("[data-replay]").onclick=()=>seek(true);d.querySelector("[data-replay2]").onclick=()=>seek(true);
   d.querySelector("[data-open]").onclick=()=>{if(cur&&window.focusClip){try{focusClip(cur.cid)}catch(e){}}};
   d.querySelectorAll("[data-ds]").forEach(b=>b.onclick=()=>{cur.start=Math.max(0,Math.min(cur.end-3,cur.start+ +b.dataset.ds));seek(true)});
   d.querySelectorAll("[data-de]").forEach(b=>b.onclick=async()=>{cur.end=Math.max(cur.start+3,Math.min(cur.dur||1e9,cur.end+ +b.dataset.de));
-   if(+b.dataset.de>0){const at=Math.max(cur.start,cur.end-4);if(usesYT()){await ytWait;yt.seekTo(at,true);yt.playVideo()}else{v.currentTime=at;v.play()}}else seek(true)});
+   if(+b.dataset.de>0){const at=Math.max(cur.start,cur.end-4);if(usesYT()){await ytWait;yt.seekTo(at,true);yt.playVideo()}else{v.currentTime=Math.max(0,at-(cur.off||0));v.play()}}else seek(true)});
   d.querySelector("[data-clip]").onclick=clip;return d}
  async function seek(play){const d=dock();if(!d||!cur)return;const v=d.querySelector("video");
   if(usesYT()){await ytWait;if(!yt)return;yt.seekTo(cur.start,true);if(play)yt.playVideo()}
   else if(cur.nolocal){}
-  else{v.currentTime=cur.start;if(play)v.play().catch(()=>{d.querySelector("[data-note]").textContent="Press play to watch"})}
+  else{v.currentTime=Math.max(0,cur.start-(cur.off||0));if(play)v.play().catch(()=>{d.querySelector("[data-note]").textContent="Press play to watch"})}
   if(!cur.isClip)d.querySelector("[data-range]").textContent=`${fmt(cur.start)} to ${fmt(cur.end)} · ${Math.round(cur.end-cur.start)} s`;
-  if(!cur.nolocal)d.querySelector("[data-note]").textContent="";d.querySelector("[data-res]").textContent="";
+  if(!cur.nolocal)d.querySelector("[data-note]").textContent=cur.offNote||"";d.querySelector("[data-res]").textContent="";
   const c=d.querySelector("[data-clip]");c.disabled=false}
  /* play a stretch of the original video, or a clip that was already made */
  window.playMoment=async function(jid,start,end,title,cid){
@@ -91,9 +91,15 @@ ICONS.scissors=ICONS.scissors||'<circle cx="6" cy="6" r="3"/><circle cx="6" cy="
   const info=await jobInfo(jid),v=d.querySelector("video");
   const c=cid?(info.clips||[]).find(x=>x.id==cid):null;const isClip=!!(c&&c.file&&c.status==="done");
   const local=isClip||!!info.video;
-  const ytid=!local?ytIdOf(info.source):null;
-  const src=isClip?`/files/${jid}/${c.file}?v=${c.rev||0}`:(info.video?`/files/${jid}/${info.video}`:"");
-  cur={jid,cid:isClip?cid:0,isClip,start:isClip?0:start,end:isClip?1e9:end,title:title||(c&&c.title)||"",dur:(info.info||{}).duration,yt:ytid,nolocal:!local&&!ytid};
+  let ytid=!local?ytIdOf(info.source):null;
+  let src=isClip?`/files/${jid}/${c.file}?v=${c.rev||0}`:(info.video?`/files/${jid}/${info.video}`:"");
+  let off=0,offNote="";
+  if(!local){let lm=null;try{lm=await jget(`/api/jobs/${jid}/local_media`)}catch(e){}
+   if(lm&&!lm.reachable){             // the site is blocked or down: play what is on this computer
+    const pc=lm.pieces.filter(p=>p.a<=start+0.5&&p.b>=end-0.5).sort((x,y)=>(x.b-x.a)-(y.b-y.a))[0];
+    if(pc){src=`/files/${jid}/${pc.file}`;off=pc.a;ytid=null;offNote="The video's site cannot be reached, so this plays the part already downloaded."}
+    else if(lm.sound){src=`/files/${jid}/${lm.sound}`;off=0;ytid=null;offNote="The video's site cannot be reached on this network, so only the sound plays."}}}
+  cur={jid,cid:isClip?cid:0,isClip,start:isClip?0:start,end:isClip?1e9:end,title:title||(c&&c.title)||"",dur:(info.info||{}).duration,yt:ytid,nolocal:!src&&!ytid,off,offNote};
   d.querySelector("[data-t]").textContent=cur.title||(isClip?"Clip #"+cid:"Part of the video");
   d.querySelector(".opadj").style.display=isClip?"none":"";d.querySelector(".opcl").style.display=isClip?"flex":"none";
   d.querySelector("[data-range]").textContent=isClip?`Clip #${cid}`:`${fmt(start)} to ${fmt(end)} · ${Math.round(end-start)} s`;d.querySelector("[data-res]").textContent="";

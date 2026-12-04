@@ -57,6 +57,38 @@ def resolve(source, info=None):
             "fps": float(v.get("fps") or info.get("fps") or 30), "expire": exp or int(time.time()) + 3 * 3600,
             "size": sum(int(f.get("filesize") or f.get("filesize_approx") or 0) for f in fs)}
 
+_REACH = {}
+
+def reachable(source, timeout=6.0):
+    """Can this computer reach the video's site right now? Cached for a minute. Some networks block YouTube; without
+    this check every frame request would hang for minutes."""
+    import urllib.parse, socket, ssl
+    host = urllib.parse.urlparse(source or "").hostname or ""
+    if not host: return True
+    if host.endswith("youtu.be") or host.endswith("youtube.com"): host = "www.youtube.com"
+    hit = _REACH.get(host)
+    if hit and time.time() - hit[1] < 60: return hit[0]
+    ok = False
+    try:
+        with socket.create_connection((host, 443), timeout=timeout) as raw:
+            cx = ssl.create_default_context(); cx.check_hostname = False; cx.verify_mode = ssl.CERT_NONE   # only "does it answer?"; nothing is sent or trusted
+            with cx.wrap_socket(raw, server_hostname=host) as s:
+                s.settimeout(timeout); s.sendall(f"HEAD / HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n".encode()); ok = bool(s.recv(12))
+    except Exception: ok = False
+    _REACH[host] = (ok, time.time()); return ok
+
+class Unreachable(RuntimeError): pass
+
+def local_media(jid):
+    """What can play without the internet: the sound file and the pieces fetched for rendered clips."""
+    from . import jobs
+    j = jobs.load(jid); d = JOBS / jid; out = {"sound": None, "pieces": []}
+    if j.get("sound") and (d / j["sound"]).exists(): out["sound"] = j["sound"]
+    for p in sorted((d / "pieces").glob("piece_*.mp4")) if (d / "pieces").exists() else []:
+        m = re.match(r"piece_(\d+)_(\d+)\.mp4$", p.name)
+        if m and p.stat().st_size > 10000: out["pieces"].append({"file": f"pieces/{p.name}", "a": int(m.group(1)) / 10, "b": int(m.group(2)) / 10})
+    return out
+
 def stream(jid, fresh=False):
     """Cached stream addresses for a Save space job, fetched again when they are about to run out."""
     from . import jobs
@@ -64,7 +96,11 @@ def stream(jid, fresh=False):
     if not fresh and f.exists():
         s = json.loads(f.read_text("utf-8"))
         if s.get("expire", 0) - time.time() > 20 * 60: return s
-    s = resolve(jobs.load(jid)["source"]); f.write_text(json.dumps(s), "utf-8"); return s
+    src = jobs.load(jid)["source"]
+    if not reachable(src):         # fail in seconds with a clear reason instead of hanging on a blocked site
+        raise Unreachable("This computer cannot reach the video's site right now (it may be blocked on this network or a VPN is off). "
+                          "Save space videos fetch their picture from the site, so try again when it opens.")
+    s = resolve(src); f.write_text(json.dumps(s), "utf-8"); return s
 
 def _hdr(s):
     h = s.get("headers") or {}
