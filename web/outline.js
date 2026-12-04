@@ -39,7 +39,23 @@ ICONS.scissors=ICONS.scissors||'<circle cx="6" cy="6" r="3"/><circle cx="6" cy="
  window.fmtTime=fmt;
 
  /* ---- the player that docks into the chat ---- */
- let cur=null;const JOBS={};
+ let cur=null;const JOBS={};let yt=null,ytWait=null,ytTick=null;
+ const ytIdOf=s=>{const m=String(s||"").match(/(?:youtube\.com\/(?:watch\?v=|shorts\/|live\/)|youtu\.be\/)([\w-]{11})/);return m?m[1]:null};
+ const usesYT=()=>cur&&cur.yt&&!cur.isClip;
+ function ytApi(){if(window.YT&&YT.Player)return Promise.resolve();
+  return new Promise(res=>{const prev=window.onYouTubeIframeAPIReady;window.onYouTubeIframeAPIReady=()=>{prev&&prev();res()};
+   if(!document.querySelector('script[src*="youtube.com/iframe_api"]')){const s=document.createElement("script");s.src="https://www.youtube.com/iframe_api";document.head.appendChild(s)}})}
+ function ytStop(){clearInterval(ytTick);try{yt&&yt.destroy&&yt.destroy()}catch(e){}yt=null;ytWait=null;const h=document.querySelector("#opdock .ytdock");if(h)h.remove()}
+ function ytOpen(d,id,at){        // Save space videos are not on this computer: YouTube's own player shows the part
+  if(yt&&yt._id===id)return ytWait;ytStop();
+  const h=document.createElement("div");h.className="ytdock";h.innerHTML="<div></div>";d.querySelector("video").after(h);
+  ytWait=ytApi().then(()=>new Promise(res=>{yt=new YT.Player(h.firstChild,{host:"https://www.youtube-nocookie.com",videoId:id,width:"100%",height:"100%",
+   playerVars:{start:Math.floor(at),rel:0,modestbranding:1,playsinline:1},events:{onReady:()=>{yt._id=id;res(yt)}}})}));
+  ytTick=setInterval(()=>{if(!yt||!yt.getCurrentTime||!cur||!usesYT())return;const tt=yt.getCurrentTime();
+   if(tt>=cur.end-0.05&&yt.getPlayerState&&yt.getPlayerState()===1){yt.pauseVideo();d.querySelector("[data-note]").textContent="End of this part"}},250);
+  return ytWait}
+ const linkAt=(src,t)=>{const s=Math.floor(t);if(/twitch\.tv/.test(src)){const h=Math.floor(s/3600),m=Math.floor(s%3600/60),x=s%60;return src.split("?")[0]+`?t=${h}h${m}m${x}s`}
+  return src+(src.includes("?")?"&":"?")+"t="+s}
  async function jobInfo(jid){if(!JOBS[jid]||!JOBS[jid].id){try{JOBS[jid]=await jget("/api/jobs/"+jid)}catch(e){JOBS[jid]={}}}return JOBS[jid]}
  function dock(){
   const panel=document.getElementById("askpanel");if(!panel)return null;let d=document.getElementById("opdock");if(d)return d;
@@ -55,28 +71,38 @@ ICONS.scissors=ICONS.scissors||'<circle cx="6" cy="6" r="3"/><circle cx="6" cy="
   const v=d.querySelector("video");
   v.addEventListener("timeupdate",()=>{if(cur&&!cur.isClip&&v.currentTime>=cur.end-0.05&&!v.paused){v.pause();d.querySelector("[data-note]").textContent="End of this part"}});
   v.addEventListener("loadedmetadata",()=>{if(cur&&cur.isClip){d.querySelector("[data-range]").textContent=`Clip #${cur.cid} · ${Math.round(v.duration)} s`}});
-  d.querySelector("[data-close]").onclick=()=>{v.pause();d.remove();cur=null};
+  d.querySelector("[data-close]").onclick=()=>{v.pause();v.removeAttribute("src");ytStop();d.remove();cur=null};
   d.querySelector("[data-replay]").onclick=()=>seek(true);d.querySelector("[data-replay2]").onclick=()=>seek(true);
   d.querySelector("[data-open]").onclick=()=>{if(cur&&window.focusClip){try{focusClip(cur.cid)}catch(e){}}};
   d.querySelectorAll("[data-ds]").forEach(b=>b.onclick=()=>{cur.start=Math.max(0,Math.min(cur.end-3,cur.start+ +b.dataset.ds));seek(true)});
-  d.querySelectorAll("[data-de]").forEach(b=>b.onclick=()=>{cur.end=Math.max(cur.start+3,Math.min(cur.dur||1e9,cur.end+ +b.dataset.de));if(+b.dataset.de>0){v.currentTime=Math.max(cur.start,cur.end-4);v.play()}else seek(true)});
+  d.querySelectorAll("[data-de]").forEach(b=>b.onclick=async()=>{cur.end=Math.max(cur.start+3,Math.min(cur.dur||1e9,cur.end+ +b.dataset.de));
+   if(+b.dataset.de>0){const at=Math.max(cur.start,cur.end-4);if(usesYT()){await ytWait;yt.seekTo(at,true);yt.playVideo()}else{v.currentTime=at;v.play()}}else seek(true)});
   d.querySelector("[data-clip]").onclick=clip;return d}
- function seek(play){const d=dock();if(!d||!cur)return;const v=d.querySelector("video");v.currentTime=cur.start;if(play)v.play().catch(()=>{d.querySelector("[data-note]").textContent="Press play to watch"});
+ async function seek(play){const d=dock();if(!d||!cur)return;const v=d.querySelector("video");
+  if(usesYT()){await ytWait;if(!yt)return;yt.seekTo(cur.start,true);if(play)yt.playVideo()}
+  else if(cur.nolocal){}
+  else{v.currentTime=cur.start;if(play)v.play().catch(()=>{d.querySelector("[data-note]").textContent="Press play to watch"})}
   if(!cur.isClip)d.querySelector("[data-range]").textContent=`${fmt(cur.start)} to ${fmt(cur.end)} · ${Math.round(cur.end-cur.start)} s`;
-  d.querySelector("[data-note]").textContent="";d.querySelector("[data-res]").textContent="";
+  if(!cur.nolocal)d.querySelector("[data-note]").textContent="";d.querySelector("[data-res]").textContent="";
   const c=d.querySelector("[data-clip]");c.disabled=false}
  /* play a stretch of the original video, or a clip that was already made */
  window.playMoment=async function(jid,start,end,title,cid){
   const d=dock();if(!d){toast("Open the chat first","err");return}
   const info=await jobInfo(jid),v=d.querySelector("video");
   const c=cid?(info.clips||[]).find(x=>x.id==cid):null;const isClip=!!(c&&c.file&&c.status==="done");
-  const src=isClip?`/files/${jid}/${c.file}?v=${c.rev||0}`:`/files/${jid}/${info.video||"source.mp4"}`;
-  cur={jid,cid:isClip?cid:0,isClip,start:isClip?0:start,end:isClip?1e9:end,title:title||(c&&c.title)||"",dur:(info.info||{}).duration};
+  const local=isClip||!!info.video;
+  const ytid=!local?ytIdOf(info.source):null;
+  const src=isClip?`/files/${jid}/${c.file}?v=${c.rev||0}`:(info.video?`/files/${jid}/${info.video}`:"");
+  cur={jid,cid:isClip?cid:0,isClip,start:isClip?0:start,end:isClip?1e9:end,title:title||(c&&c.title)||"",dur:(info.info||{}).duration,yt:ytid,nolocal:!local&&!ytid};
   d.querySelector("[data-t]").textContent=cur.title||(isClip?"Clip #"+cid:"Part of the video");
   d.querySelector(".opadj").style.display=isClip?"none":"";d.querySelector(".opcl").style.display=isClip?"flex":"none";
   d.querySelector("[data-range]").textContent=isClip?`Clip #${cid}`:`${fmt(start)} to ${fmt(end)} · ${Math.round(end-start)} s`;d.querySelector("[data-res]").textContent="";
   const cb=d.querySelector("[data-clip]");cb.disabled=false;
   const go=()=>seek(true);
+  if(ytid){v.pause();v.removeAttribute("src");v.dataset.src="";v.style.display="none";await ytOpen(d,ytid,start);go();return}
+  ytStop();v.style.display="";
+  if(cur.nolocal){v.pause();v.removeAttribute("src");v.dataset.src="";v.style.display="none";
+   d.querySelector("[data-note]").innerHTML=`This video was not downloaded (Save space), so it cannot play here. <a href="${esc(linkAt(info.source||"",start))}" target="_blank" rel="noopener">Watch it on the site at ${fmt(start)}</a>`;return}
   if(v.dataset.src!==src){v.dataset.src=src;v.src=src;v.addEventListener("loadedmetadata",go,{once:true});
    v.addEventListener("error",()=>{d.querySelector("[data-note]").textContent="This browser could not play the video."},{once:true});v.load()}else go()};
  async function clip(){

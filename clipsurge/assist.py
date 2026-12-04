@@ -157,7 +157,7 @@ def phrase_of(text):
     m = QUOTED.search(s) or SAYS.search(s) or ABOUT.search(s)
     return m.group(1).strip(" \"'\u201c\u201d") if m else None
 
-def find_phrase(j, phrase, limit=3):
+def find_phrase(j, phrase, limit=3, loose=False):
     """Where in the video is this said? Fuzzy: speech to text often spells words a little differently."""
     import difflib
     from . import analyze
@@ -170,7 +170,9 @@ def find_phrase(j, phrase, limit=3):
     q = [x for x in (norm(w) for w in phrase.split()) if x]
     key = [x for x in q if x not in STOPQ] or q
     if not key: return []
-    def match(a, b): return a == b or (len(a) > 3 and len(b) > 3 and difflib.SequenceMatcher(None, a, b).ratio() >= 0.8)
+    def match(a, b):          # "business woman" = "businesswoman", "bestfriend" = "best friend": parts of joined words count
+        return a == b or (len(a) > 3 and len(b) > 3 and (difflib.SequenceMatcher(None, a, b).ratio() >= 0.8 or
+                                                          (len(a) >= 4 and a in b) or (len(b) >= 4 and b in a)))
     N = len(toks); INF = 10 ** 9
     nxt = []
     for qt in key:
@@ -179,12 +181,17 @@ def find_phrase(j, phrase, limit=3):
             if match(qt, toks[i]): last = i
             arr[i] = last
         nxt.append(arr)
-    W = int(len(q) * 1.7) + 3; hits = []
-    for i in range(N):
-        got = [k for k in range(len(key)) if nxt[k][i] < i + W]
-        cov = len(got) / len(key)
-        if cov >= (1.0 if len(key) <= 2 else 0.7):
-            first = min(nxt[k][i] for k in got); hits.append((cov, -(abs(first - i)), first))
+    W = int(len(q) * 1.7) + 3
+    def scan(need):
+        out = []
+        for i in range(N):
+            got = [k for k in range(len(key)) if nxt[k][i] < i + W]
+            cov = len(got) / len(key)
+            if got and cov >= need:
+                first = min(nxt[k][i] for k in got); out.append((cov, -(abs(first - i)), first))
+        return out
+    hits = scan(1.0 if len(key) <= 2 else 0.7)
+    if not hits and loose and len(key) >= 3: hits = scan(0.5)      # nothing exact: the closest place, marked as a guess
     best = []
     for cov, _, first in sorted(hits, key=lambda h: (-h[0], -h[1])):
         tm = ws[first]["s"]
@@ -208,6 +215,40 @@ def find_phrase(j, phrase, limit=3):
         head = next((sg["text"].strip() for sg in segs if sg["s"] - 0.5 <= b["at"] <= sg["e"] + 0.5), "")
         out.append({"s": s0, "e": e0, "at": b["at"], "cov": b["cov"], "txt": txt, "head": head})
     return out
+
+def passages(j, question, k=6, around=1):
+    """The transcript lines that best match the question, anywhere in the video (long videos only get an outline
+    otherwise). Rare words count more; joined words match their parts. -> text block for the model, or ""."""
+    import math
+    from . import analyze
+    try: segs = [s for s in analyze.load_transcript(jobs.JOBS / j["id"] / "transcript.json").get("segments") or [] if s["text"].strip()]
+    except Exception: return ""
+    if len(segs) < 60: return ""                       # short videos already send the whole transcript
+    norm = lambda x: _re.sub(r"[^\w']", "", x.lower())
+    q = {norm(w) for w in (question or "").split()} - STOPQ - {""}
+    q = {w for w in q if len(w) > 2 and w not in ("video", "part", "moment", "show", "find", "clip", "where", "when", "says", "said", "talk", "talks")}
+    if not q: return ""
+    toks = [[norm(w) for w in s["text"].split()] for s in segs]
+    def hit(a, b): return a == b or (len(a) >= 4 and len(b) >= 4 and (a in b or b in a))
+    df = {w: sum(1 for t in toks if any(hit(w, x) for x in t)) for w in q}
+    idf = {w: math.log(1 + len(segs) / (1 + df[w])) for w in q if df[w]}
+    if not idf: return ""
+    sc = []
+    for i in range(len(segs)):
+        win = [x for t in toks[max(0, i - around): i + around + 1] for x in t]
+        s = sum(v for w, v in idf.items() if any(hit(w, x) for x in win))
+        if s: sc.append((s, i))
+    sc.sort(reverse=True); picked = []
+    for s, i in sc:
+        if all(abs(i - p) > 2 * around + 1 for p in picked): picked.append(i)
+        if len(picked) >= k: break
+    if not picked: return ""
+    out = []
+    for i in sorted(picked):
+        part = segs[max(0, i - around): i + around + 1]
+        out.append(f"[{_mmss(part[0]['s'])}] " + " ".join(_clean(x["text"].strip()) for x in part)[:420])
+    return ("\n\nTRANSCRIPT PASSAGES THAT MATCH THE QUESTION (searched in the whole video; times are where each passage starts. "
+            "Quote and give times from these when they answer the question; if none fits, say so instead of guessing):\n" + "\n".join(out))
 
 def _auto_title(txt):
     from . import censor
@@ -438,11 +479,20 @@ def video_command(j, sid, last):
             LAST.log(sid, "did: " + last[:60]); return er
     er = existing_command(j, last)
     if er: return er
-    if PHRASEQ.search(last) and not _re.search(r"\b(clip|make|cut|add|grab)\b", last, _re.I):
-        ph = phrase_of(last)
+    ph, again = None, False
+    if _re.search(r"^\W*(there is|it'?s there|it is there|look (?:it )?up|look again|check again|search again|try again|are you sure)\b", last, _re.I) and len(last) < 60:
+        prev = LAST.st(sid).get("phrase")
+        if prev: ph, again = prev, True                   # "it's there, look it up": search harder for the last phrase
+    if ph or (PHRASEQ.search(last) and not _re.search(r"\b(clip|make|cut|add|grab)\b", last, _re.I)):
+        ph = ph or phrase_of(last)
         if ph:
-            hits = find_phrase(j, ph)
-            if not hits: return f"I could not find \"{ph[:80]}\" in the transcript."
+            LAST.put(sid, phrase=ph)
+            hits = find_phrase(j, ph) or find_phrase(j, ph, loose=True)
+            if hits and hits[0]["cov"] < 0.7:
+                LAST[sid] = [{"s": h["s"], "e": h["e"], "txt": h["txt"]} for h in hits]
+                return ("I could not find those exact words. The closest place" + (" in the whole transcript" if again else "") + ":\n"
+                        + "\n".join(f"- **{_mmss(h['at'])}**: \"{h['txt'][:140].strip()}\"" for h in hits[:2]) + "\n\nIs that the one?")
+            if not hits: return f"I could not find \"{ph[:80]}\" in the transcript, not even something close. Try a few other words from that sentence."
             LAST[sid] = [{"s": h["s"], "e": h["e"], "txt": h["txt"]} for h in hits]
             return ("He says it at " if len(hits) == 1 else "I found it in several places:\n") + "\n".join(f"- **{_mmss(h['at'])}**: \"{h['txt'][:140].strip()}\"" for h in hits) + "\n\nWant me to make a clip? Say **clip number 1**."
     cmd = parse_clip_command(last, len(LAST.get(sid) or []) or 8)
@@ -516,6 +566,9 @@ def answer(scope, sid, focus, messages):
     if j is not None and not HOWQ.search(last) and not _re.match(r"^\W*(?:how|what|why|which|who|give me|write|suggest|tell me|explain|should|is|are|does|do)\b", last, _re.I) and _re.search(r"\b(?:renam\w*|retitl\w*|delete|remove|trim|shorten|lengthen|re-?render|add|change|make|set|apply|insert|put|turn|convert|edit|fix|improve|speed|slow|replace|swap|cut)\b", last, _re.I) and _re.search(r"\bclips?\s*#?\d+|\b(?:this|the|that) (?:clip|video)\b|\b(?:it|them)\b$", last, _re.I):
         yield "I do not have a command for that, so I changed nothing. I never pretend to do something I can't. Ask **what can you do?** to see everything I can do on this video."; return
     sysmsg = build(scope, sid, focus) + agent.prefs_text()
+    if j is not None:
+        try: sysmsg += passages(j, last + " " + " ".join(m.get("content", "") for m in messages[-3:-1] if m.get("role") == "user")[:300])
+        except Exception: pass
     sources = []
     from . import web as _web
     if not _web.enabled() and NEEDNET.search(last) and not _re.search(r"\b(how (do|can|to)|where (is|do) (i|the))\b", last, _re.I):
@@ -523,7 +576,7 @@ def answer(scope, sid, focus, messages):
     if _web.enabled() and not _re.search(r"\b(missed?|clip)\b", last, _re.I):
         topic0 = ((j or {}).get("title") if j else None) or (proj_title(sid) if scope == "project" else "") or ""
         try:
-            if _re.search(r"\b(search (?:the )?(?:web|internet|online|google)|google|look ?up|news)\b", last, _re.I) and not _re.search(r"https?://", last):
+            if _re.search(r"\b(search (?:the )?(?:web|internet|online|google)|google|news)\b|\blook ?(?:it )?up (?:online|on the (?:web|internet))", last, _re.I) and not _re.search(r"https?://", last):
                 yield _web.search_answer(last); return
             if _re.search(r"\b(trend\w*|popular|hashtags?|tags?|what are people searching|keywords?)\b", last, _re.I) and _re.search(r"\b(trend\w*|popular|right now|searching|online|competitors?|best|top|good|viral|use)\b", last, _re.I) and not _re.search(r"\bfor clip\b|\bclip\s*\d", last, _re.I):
                 yield _web.trend_answer(topic0 or last); return
