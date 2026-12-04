@@ -1095,5 +1095,5 @@ def test_chat_finds_phrases_written_as_one_word_and_searches_the_whole_transcrip
     monkeypatch.setattr(analyze, "load_transcript", lambda p: {"words": words, "segments": segs})
     j = {"id": "x", "settings": {}, "info": {"duration": words[-1]["e"]}}
     hits = assist.find_phrase(j, "we have an attractive chinese business woman")
-    assert hits and hits[0]["cov"] == 1.0 and "businesswoman" in hits[0]["head"]
+    assert hits and hits[0]["cov"] == 1.0 and "businesswoman" in hits[0]["txt"]
     assert "businesswoman" in assist.passages(j, "what about the business woman from china")
