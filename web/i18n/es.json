@@ -1617,7 +1617,31 @@
   "See scheduled uploads": "Ver subidas programadas",
   "Getting the video": "Obteniendo el video",
   "Making clips": "Creando clips",
-  "Finishing": "Terminando"
+  "Finishing": "Terminando",
+  "Theme": "Tema",
+  "Follow system": "Seguir el sistema",
+  "Accent color": "Color de acento",
+  "Default accent": "Acento predeterminado",
+  "The switch in the top bar still flips between dark and light at any time. Follow system matches Windows or macOS, including when it changes at night.": "El interruptor de la barra superior sigue cambiando entre oscuro y claro en cualquier momento. Seguir el sistema usa el modo de Windows o macOS, también cuando cambia de noche.",
+  "Following your system (click to pick dark or light)": "Sigue tu sistema (haz clic para elegir oscuro o claro)",
+  "Dark or light": "Oscuro o claro",
+  "Style or theme": "Estilo o tema",
+  "Text color": "Color del texto",
+  "Outline color": "Color del contorno",
+  "Stand-out word color": "Color de la palabra destacada",
+  "Font": "Fuente",
+  "Dark box behind the words": "Caja oscura detrás de las palabras",
+  "Save this look as a theme": "Guardar este estilo como tema",
+  "Reuse it on other clips and as a project's default.": "Úsalo en otros clips y como predeterminado de un proyecto.",
+  "Use the theme's colors": "Usar los colores del tema",
+  "Save as theme": "Guardar como tema",
+  "Name of the theme": "Nombre del tema",
+  "My theme": "Mi tema",
+  "Could not save the theme": "No se pudo guardar el tema",
+  "Theme updated. Re-render other clips to see it there.": "Tema actualizado. Vuelve a renderizar otros clips para verlo allí.",
+  "Could not update": "No se pudo actualizar",
+  "Delete theme": "Eliminar tema",
+  "Clips and projects that use it go back to Pop the next time they render.": "Los clips y proyectos que lo usan vuelven a Pop la próxima vez que se rendericen."
  },
  "patterns": [
   [
@@ -2373,6 +2397,21 @@
   [
    "Editor preview, clip {0}",
    "Vista previa del editor, clip {0}",
+   1
+  ],
+  [
+   "Theme: {0}",
+   "Tema: {0}",
+   1
+  ],
+  [
+   "Update theme \"{0}\"",
+   "Actualizar tema \"{0}\"",
+   1
+  ],
+  [
+   "Theme \"{0}\" saved and used on this clip",
+   "Tema \"{0}\" guardado y usado en este clip",
    1
   ]
  ]

@@ -1617,7 +1617,31 @@
   "See scheduled uploads": "عرض الرفع المجدول",
   "Getting the video": "جارٍ جلب الفيديو",
   "Making clips": "صنع المقاطع",
-  "Finishing": "جارٍ الإنهاء"
+  "Finishing": "جارٍ الإنهاء",
+  "Theme": "السمة",
+  "Follow system": "اتباع النظام",
+  "Accent color": "لون التمييز",
+  "Default accent": "اللون الافتراضي",
+  "The switch in the top bar still flips between dark and light at any time. Follow system matches Windows or macOS, including when it changes at night.": "ما زال المفتاح في الشريط العلوي يبدّل بين الداكن والفاتح في أي وقت. اتباع النظام يطابق Windows أو macOS، حتى عندما يتغير ليلًا.",
+  "Following your system (click to pick dark or light)": "يتبع نظامك (انقر لاختيار الداكن أو الفاتح)",
+  "Dark or light": "داكن أو فاتح",
+  "Style or theme": "النمط أو السمة",
+  "Text color": "لون النص",
+  "Outline color": "لون الحدود",
+  "Stand-out word color": "لون الكلمة البارزة",
+  "Font": "الخط",
+  "Dark box behind the words": "مربع داكن خلف الكلمات",
+  "Save this look as a theme": "احفظ هذا الشكل كسمة",
+  "Reuse it on other clips and as a project's default.": "أعد استخدامه في مقاطع أخرى وكافتراضي للمشروع.",
+  "Use the theme's colors": "استخدام ألوان السمة",
+  "Save as theme": "حفظ كسمة",
+  "Name of the theme": "اسم السمة",
+  "My theme": "سمتي",
+  "Could not save the theme": "تعذّر حفظ السمة",
+  "Theme updated. Re-render other clips to see it there.": "تم تحديث السمة. أعد تصدير المقاطع الأخرى لرؤيتها هناك.",
+  "Could not update": "تعذّر التحديث",
+  "Delete theme": "حذف السمة",
+  "Clips and projects that use it go back to Pop the next time they render.": "تعود المقاطع والمشاريع التي تستخدمها إلى Pop عند التصدير التالي."
  },
  "patterns": [
   [
@@ -2373,6 +2397,21 @@
   [
    "Editor preview, clip {0}",
    "معاينة المحرر، المقطع {0}",
+   1
+  ],
+  [
+   "Theme: {0}",
+   "سمة: {0}",
+   1
+  ],
+  [
+   "Update theme \"{0}\"",
+   "تحديث السمة \"{0}\"",
+   1
+  ],
+  [
+   "Theme \"{0}\" saved and used on this clip",
+   "تم حفظ السمة \"{0}\" واستخدامها في هذا المقطع",
    1
   ]
  ]

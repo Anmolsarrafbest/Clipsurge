@@ -1617,7 +1617,31 @@
   "See scheduled uploads": "Ver envios agendados",
   "Getting the video": "Baixando o vídeo",
   "Making clips": "Criando cortes",
-  "Finishing": "Finalizando"
+  "Finishing": "Finalizando",
+  "Theme": "Tema",
+  "Follow system": "Seguir o sistema",
+  "Accent color": "Cor de destaque",
+  "Default accent": "Destaque padrão",
+  "The switch in the top bar still flips between dark and light at any time. Follow system matches Windows or macOS, including when it changes at night.": "O botão na barra superior continua alternando entre escuro e claro a qualquer momento. Seguir o sistema acompanha o Windows ou macOS, inclusive quando muda à noite.",
+  "Following your system (click to pick dark or light)": "Seguindo o sistema (clique para escolher escuro ou claro)",
+  "Dark or light": "Escuro ou claro",
+  "Style or theme": "Estilo ou tema",
+  "Text color": "Cor do texto",
+  "Outline color": "Cor do contorno",
+  "Stand-out word color": "Cor da palavra em destaque",
+  "Font": "Fonte",
+  "Dark box behind the words": "Caixa escura atrás das palavras",
+  "Save this look as a theme": "Salvar este visual como tema",
+  "Reuse it on other clips and as a project's default.": "Use em outros cortes e como padrão de um projeto.",
+  "Use the theme's colors": "Usar as cores do tema",
+  "Save as theme": "Salvar como tema",
+  "Name of the theme": "Nome do tema",
+  "My theme": "Meu tema",
+  "Could not save the theme": "Não foi possível salvar o tema",
+  "Theme updated. Re-render other clips to see it there.": "Tema atualizado. Renderize outros cortes de novo para ver lá.",
+  "Could not update": "Não foi possível atualizar",
+  "Delete theme": "Excluir tema",
+  "Clips and projects that use it go back to Pop the next time they render.": "Cortes e projetos que usam voltam ao Pop na próxima renderização."
  },
  "patterns": [
   [
@@ -2373,6 +2397,21 @@
   [
    "Editor preview, clip {0}",
    "Prévia do editor, corte {0}",
+   1
+  ],
+  [
+   "Theme: {0}",
+   "Tema: {0}",
+   1
+  ],
+  [
+   "Update theme \"{0}\"",
+   "Atualizar tema \"{0}\"",
+   1
+  ],
+  [
+   "Theme \"{0}\" saved and used on this clip",
+   "Tema \"{0}\" salvo e usado neste corte",
    1
   ]
  ]

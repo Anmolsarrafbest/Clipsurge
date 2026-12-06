@@ -86,7 +86,7 @@ textarea{width:100%;background:#0f141b;border:1px solid var(--ln);color:var(--tx
 .phead{display:flex;justify-content:space-between;gap:16px;align-items:flex-start;margin-bottom:14px}.btns{display:flex;gap:8px;flex-wrap:wrap}
 .crumbs2{display:flex;gap:8px;align-items:center;color:var(--mu);margin-bottom:10px;font-size:13px}.crumbs2 a{color:var(--mu);text-decoration:none}.crumbs2 a:hover{color:var(--lime)}
 .ideas{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:8px}
-.chip.idea{border-color:#5a6f1a;color:var(--lime);background:#1b2212}
+.chip.idea{border-color:var(--acc-dd,#5a6f1a);color:var(--lime);background:#1b2212}
 .tabs{display:flex;gap:4px;border-bottom:1px solid var(--ln);margin-bottom:14px}
 .tabs button{background:transparent;color:var(--mu);border:0;border-bottom:2px solid transparent;border-radius:0;padding:10px 14px;font-weight:700}
 .tabs button.on{color:var(--lime);border-bottom-color:var(--lime)}

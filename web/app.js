@@ -12,12 +12,22 @@ function initChrome(){
  $("nv_tools").innerHTML=withIco("tool","Tools",15);$("nv_overview").innerHTML=withIco("chart","Overview",15);$("nv_projects").innerHTML=withIco("grid","Projects",15);$("nv_settings").innerHTML=withIco("sliders","Settings",15);$("nv_transfers").innerHTML=withIco("download","Transfers",15);
  const br=document.querySelector(".brand");br.setAttribute("role","link");br.tabIndex=0;br.title="Overview";br.onclick=()=>nav("/overview");br.onkeydown=e=>{if(e.key=="Enter")nav("/overview")};
  const r=$("restart");r.innerHTML=withIco("power","Restart",13);r.onclick=restartServices}
-function setTheme(t){document.documentElement.dataset.theme=t;try{localStorage.setItem("ct_theme",t)}catch(e){}
- const sw=$("themeSw");if(sw)sw.setAttribute("aria-checked",t=="light")}
+/* t: "dark", "light" or "system". The header switch sets dark or light; Settings can also pick "follow system" and an accent.
+   Saved in this browser (instant at start) and in Settings (so it follows you to other browsers and backups). */
+function setTheme(t,accent,{remote=true}={}){
+ if(accent===undefined){try{accent=localStorage.getItem("ct_accent")||""}catch(e){accent=""}}
+ try{localStorage.setItem("ct_theme_mode",t);localStorage.setItem("ct_accent",accent||"");localStorage.setItem("ct_theme",t=="system"?document.documentElement.dataset.theme:t)}catch(e){}
+ applyLook(t,accent);
+ const sw=$("themeSw");if(sw){sw.setAttribute("aria-checked",document.documentElement.dataset.theme=="light");sw.title=t=="system"?"Following your system (click to pick dark or light)":"Dark or light"}
+ if(remote)post("/api/settings",{ui:{theme:t,accent:accent||""}}).catch(()=>{})}
+async function syncTheme(){       // another browser or a restored backup: take the look saved in Settings
+ try{const r=await jget("/api/settings");const u=((r.settings||r).ui)||{};let m="",a="";try{m=localStorage.getItem("ct_theme_mode")||"";a=localStorage.getItem("ct_accent")||""}catch(e){}
+  if(u.theme&&(u.theme!==m||(u.accent||"")!==a))setTheme(u.theme,u.accent||"",{remote:false})}catch(e){}}
 function initTheme(){
  const sw=$("themeSw");sw.innerHTML=`<span class="ti">${ico("moon",13)}</span><span class="ti">${ico("sun",13)}</span><span class="knob"></span>`;
  sw.setAttribute("aria-checked",document.documentElement.dataset.theme=="light");
- sw.onclick=()=>setTheme(document.documentElement.dataset.theme=="light"?"dark":"light")}
+ sw.onclick=()=>setTheme(document.documentElement.dataset.theme=="light"?"dark":"light");
+ syncTheme()}
 
 async function restartServices(){
  let st={busy:0};try{st=await jget("/api/status")}catch(e){}
@@ -243,7 +253,7 @@ function drawBrief(P){
   <p class="mu small" id="aihint"></p></div>
   <div><div class="card"><h3>Project</h3><div class="form"><label>Name<input type="text" id="bn" value="${esc(P.name)}"></label><label>Description<input type="text" id="bd" value="${esc(P.description||"")}"></label></div></div>
   <div class="card"><h3>Defaults for videos in this project</h3><div class="two"><label>Video type<select id="bm">${opt2(d.mode||"auto",MODES)}</select></label><label>Clips per video<input type="number" id="bc" min="1" max="20" value="${d.count||5}"></label>
-   <label>Crop<select id="bl">${opt2(d.layout||"auto",LAYOPT)}</select></label><label>Captions<select id="bk">${opt2(d.captions||"pop",[["pop","Pop"],["bold","Bold"],["neon","Neon glow"],["box","Words on a box"],["clean","Clean"],["fire","Fire"],["off","Off"]])}</select></label>
+   <label>Crop<select id="bl">${opt2(d.layout||"auto",LAYOPT)}</select></label><label>Captions<select id="bk">${opt2(d.captions||"pop",capOpts())}</select></label>
    <label>Bad language<select id="bcs">${opt2(d.censor||"",[["","Follow the setting above"],["on","Hide curse words"],["off","Show as spoken"]])}</select></label><label>Spoken language<select id="blang">${opt2(d.language||"auto",LANGS)}</select></label><label>Speech model<select id="bwm">${opt2(d.whisper_model||"",[["","Use the Settings default"],["small","small (fast)"],["medium","medium"],["large-v3","large-v3 (best, use for Arabic)"]])}</select></label>
    <label>Shortest (s)<input type="number" id="bmin" value="${d.minlen||20}"></label><label>Longest (s)<input type="number" id="bmax" value="${d.maxlen||55}"></label></div></div>
   <div class="row" style="justify-content:flex-start;gap:10px"><button id="bsave">Save</button><button class="g" id="bapply">Save and re-find in all videos</button></div>

@@ -1097,3 +1097,19 @@ def test_chat_finds_phrases_written_as_one_word_and_searches_the_whole_transcrip
     hits = assist.find_phrase(j, "we have an attractive chinese business woman")
     assert hits and hits[0]["cov"] == 1.0 and "businesswoman" in hits[0]["txt"]
     assert "businesswoman" in assist.passages(j, "what about the business woman from china")
+
+def test_clip_themes_style_captions_and_keep_builtins_unchanged(monkeypatch, tmp_path):
+    from clipsurge import themes, render
+    monkeypatch.setattr(themes, "FILE", tmp_path / "clip_themes.json")
+    assert [t["id"] for t in themes.all_themes()] == ["pop", "bold", "neon", "box", "clean", "fire"]
+    t = themes.save({"name": "Brand", "base": "box", "font": "Impact", "text": "#ffffff", "hi": "#ff8800", "outline": "#0044ff", "emph_color": "#ff3399"})
+    with pytest.raises(ValueError): themes.save({"name": "x", "hi": "orange"})
+    words = [{"w": w, "s": i * 0.5, "e": i * 0.5 + 0.4} for i, w in enumerate("we made 100 million".split())]
+    a = tmp_path / "a.ass"; render.write_ass(a, words, 0, 2, "theme:" + t["id"], {"emph": True})
+    line = next(l for l in a.read_text().splitlines() if l.startswith("Style: Default"))
+    assert line.startswith("Style: Default,Impact,") and "&H00FF4400" in line and ",3," in line      # font, outline color, box kept from base
+    assert "0088FF" in a.read_text()                                                                   # highlight (BGR)
+    b = tmp_path / "b.ass"; render.write_ass(b, words, 0, 2, "theme:" + t["id"], {"hi": "#00ff00"})
+    assert "00FF00" in b.read_text() and "0088FF" not in b.read_text()                                 # the clip's own color wins
+    themes.delete(t["id"]); c = tmp_path / "c.ass"; render.write_ass(c, words, 0, 2, "theme:" + t["id"], {})
+    assert "Style: Default,Arial," in c.read_text()                                                    # deleted theme falls back to Pop

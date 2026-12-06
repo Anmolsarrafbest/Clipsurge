@@ -229,11 +229,21 @@ def _bgr(hexrgb):
 def write_ass(path, words, start, end, style="pop", opts=None):
     opts = opts or {}
     W, H = opts.get("W") or globals()["W"], opts.get("H") or globals()["H"]
+    from . import themes
+    style, th = themes.style_for(style)              # "theme:<id>" -> the base style plus the theme's font and colors
+    opts = {**th, **{k: v for k, v in opts.items() if v not in (None, "")}}   # a clip's own choice beats its theme
     st = STYLES.get(style, STYLES["pop"]); font, size, col, hi, ol = st[:5]
     olc, bstyle, xtags = (st[5], st[6], st[7]) if len(st) > 5 else ("000000", 1, "")
+    if opts.get("theme_size"): size = int(opts["theme_size"])
     base = settings.get()["video"]["caption_size"]
     size = int((opts.get("size") or size * base / 84))
     hi = _bgr(opts.get("hi") or "") or hi
+    col = _bgr(opts.get("text") or "") or col
+    olc = _bgr(opts.get("outline") or "") or olc
+    if opts.get("outline_w") is not None: ol = int(opts["outline_w"])
+    if "box" in opts: bstyle = 3 if opts["box"] else (1 if bstyle == 3 else bstyle)
+    font = str(opts.get("font") or font).replace(",", " ")
+    emph_c = _bgr(str(opts.get("emph_color") or "")) or EMPH_BGR
     per = max(1, min(6, int(opts.get("per") or 3)))
     align, mv = POS.get(opts.get("pos") or "bottom", POS["bottom"]); mv = int(mv * H / 1920)
     upper = opts.get("upper", True)
@@ -242,7 +252,7 @@ def write_ass(path, words, start, end, style="pop", opts=None):
     tt = opts.get("title")          # {"text", "t0", "t1"}: separate on-screen title while it is narrated
     tmv, tal = (180, 8) if (opts.get("pos") or "bottom") != "top" else (760, 2); tmv = int(tmv * H / 1920)
     hk = opts.get("hook")           # {"text", "t0", "t1"}: hook headline in the first seconds
-    hstyle = (f"Style: Hook,Arial Black,{int(size * 1.0)},&H00000000,&H00000000,&H0000FFC6,&H0000FFC6,-1,0,0,0,"
+    hstyle = (f"Style: Hook,{font if th.get('font') else 'Arial Black'},{int(size * 1.0)},&H00000000,&H00000000,&H0000FFC6,&H0000FFC6,-1,0,0,0,"
               f"100,100,0,0,3,18,0,{tal},80,80,{tmv},1\n")
     tstyle = (f"Style: Title,{font},{int(size * 0.9)},&H00FFFFFF,&H00FFFFFF,&H00000000,&H96000000,-1,0,0,0,"
               f"100,100,0,0,3,16,0,{tal},90,90,{tmv},1\n")
@@ -285,7 +295,7 @@ def write_ass(path, words, start, end, style="pop", opts=None):
                 txt = str(edits.get(str(x["i"]), x["w"])).replace("{", "").replace("}", "")
                 if cens: txt = censor.mask_word(txt)
                 txt = txt.upper() if upper else txt
-                if g + m in emph and m != k: parts.append("{\\c&H%s&\\fscx112\\fscy112}%s{\\c&H%s&\\fscx100\\fscy100}" % (EMPH_BGR, txt, col))
+                if g + m in emph and m != k: parts.append("{\\c&H%s&\\fscx112\\fscy112}%s{\\c&H%s&\\fscx100\\fscy100}" % (emph_c, txt, col))
                 elif g + m in emph: parts.append("{\\c&H%s&\\fscx112\\fscy112}%s{\\c&H%s&\\fscx100\\fscy100}" % (hi, txt, col))
                 else: parts.append(("{\\c&H%s&}%s{\\c&H%s&}" % (hi, txt, col)) if m == k else txt)
             if any("\u0590" <= ch <= "\u08ff" for p in parts for ch in p):

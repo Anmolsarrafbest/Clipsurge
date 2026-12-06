@@ -473,14 +473,7 @@ function rsResults(){
  el.querySelectorAll("[data-rs]").forEach(b=>b.onclick=()=>rsAdd(it[+b.dataset.rs],b));
  el.querySelectorAll("[data-play]").forEach(b=>b.onclick=()=>rsPlay(it[+b.dataset.play],+b.dataset.play))}
 const rsBtn=(d,i)=>RS.done[d.id]?`<a class="btn g sm" href="#/p/${esc(RS.done[d.id])}">Open project</a>`:`<button class="sm" data-rs="${i}">Reshare</button>`;
-function rsAsk(title,label){return new Promise(res=>{
- const m=modal(`<h3 style="margin-top:0">${title}</h3><label class="small">${label}<input type="text" data-n maxlength="60" style="width:100%;margin-top:6px"></label>
-  <div class="mfoot"><span class="grow"></span><button class="g" data-x>Cancel</button><button data-ok>Create</button></div>`);
- const inp=m.box.querySelector("[data-n]");setTimeout(()=>inp.focus(),50);
- const done=v=>{m.close();res(v)};
- m.box.querySelector("[data-x]").onclick=()=>done(null);
- m.box.querySelector("[data-ok]").onclick=()=>done(inp.value.trim()||null);
- inp.onkeydown=e=>{if(e.key=="Enter")done(inp.value.trim()||null)}})}
+const rsAsk=(title,label)=>promptBox(title,label,"","Create");
 async function rsAdd(d,b){
  if(!RS.proj){toast("Create a project first","err");return false}
  let ack=false;

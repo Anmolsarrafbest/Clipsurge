@@ -83,3 +83,20 @@ document.addEventListener("click",e=>{
  const r=v.getBoundingClientRect();if(e.clientY>r.bottom-48)return;
  e.stopImmediatePropagation();e.preventDefault();
  if(v.paused){document.querySelectorAll(".phone video").forEach(o=>{if(o!==v)o.pause()});v.play().catch(()=>{})}else v.pause()},true);
+
+/* caption styles: the six built-ins plus the user's clip themes ("theme:<id>") */
+window.CAP_THEMES=[];
+window.loadThemes=async()=>{try{CAP_THEMES=(await jget("/api/themes")).themes.filter(x=>!x.builtin)}catch(e){}return CAP_THEMES};
+loadThemes();
+window.capOpts=(extra=[],off="Off")=>[...extra,["pop","Pop"],["bold","Bold"],["neon","Neon glow"],["box","Words on a box"],["clean","Clean"],["fire","Fire"],
+ ...CAP_THEMES.map(x=>["theme:"+x.id,"Theme: "+x.name]),["off",off]];
+
+/* ask for one line of text in an app dialog; resolves to the text, or null when cancelled */
+window.promptBox=(title,label,value="",ok="Save")=>new Promise(res=>{
+ const m=modal(`<h3 style="margin-top:0">${esc(title)}</h3><label class="small">${esc(label)}<input type="text" data-n maxlength="60" value="${esc(value)}" style="width:100%;margin-top:6px"></label>
+  <div class="mfoot"><span class="grow"></span><button class="g" data-x>Cancel</button><button data-ok>${esc(ok)}</button></div>`,{onClose:v=>res(v??null)});
+ const inp=m.box.querySelector("[data-n]");setTimeout(()=>{inp.focus();inp.select()},50);
+ const done=v=>m.close(v);
+ m.box.querySelector("[data-x]").onclick=()=>done(null);
+ m.box.querySelector("[data-ok]").onclick=()=>done(inp.value.trim()||null);
+ inp.onkeydown=e=>{if(e.key=="Enter")done(inp.value.trim()||null)}});

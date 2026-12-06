@@ -1617,7 +1617,31 @@
   "See scheduled uploads": "शेड्यूल किए गए अपलोड देखें",
   "Getting the video": "वीडियो ला रहे हैं",
   "Making clips": "क्लिप्स बना रहे हैं",
-  "Finishing": "पूरा कर रहे हैं"
+  "Finishing": "पूरा कर रहे हैं",
+  "Theme": "थीम",
+  "Follow system": "सिस्टम के अनुसार",
+  "Accent color": "एक्सेंट रंग",
+  "Default accent": "डिफ़ॉल्ट एक्सेंट",
+  "The switch in the top bar still flips between dark and light at any time. Follow system matches Windows or macOS, including when it changes at night.": "ऊपर का स्विच अब भी कभी भी डार्क और लाइट के बीच बदलता है। सिस्टम के अनुसार Windows या macOS से मेल खाता है, रात में बदलने पर भी।",
+  "Following your system (click to pick dark or light)": "आपके सिस्टम के अनुसार (डार्क या लाइट चुनने के लिए क्लिक करें)",
+  "Dark or light": "डार्क या लाइट",
+  "Style or theme": "स्टाइल या थीम",
+  "Text color": "टेक्स्ट रंग",
+  "Outline color": "आउटलाइन रंग",
+  "Stand-out word color": "खास शब्द का रंग",
+  "Font": "फ़ॉन्ट",
+  "Dark box behind the words": "शब्दों के पीछे गहरा बॉक्स",
+  "Save this look as a theme": "इस लुक को थीम के रूप में सेव करें",
+  "Reuse it on other clips and as a project's default.": "इसे दूसरी क्लिप्स में और प्रोजेक्ट के डिफ़ॉल्ट के रूप में इस्तेमाल करें।",
+  "Use the theme's colors": "थीम के रंग इस्तेमाल करें",
+  "Save as theme": "थीम के रूप में सेव करें",
+  "Name of the theme": "थीम का नाम",
+  "My theme": "मेरी थीम",
+  "Could not save the theme": "थीम सेव नहीं हो सकी",
+  "Theme updated. Re-render other clips to see it there.": "थीम अपडेट हुई। दूसरी क्लिप्स में देखने के लिए उन्हें दोबारा रेंडर करें।",
+  "Could not update": "अपडेट नहीं हो सका",
+  "Delete theme": "थीम हटाएँ",
+  "Clips and projects that use it go back to Pop the next time they render.": "इसे इस्तेमाल करने वाली क्लिप्स और प्रोजेक्ट अगली रेंडर पर Pop पर लौट जाएँगे।"
  },
  "patterns": [
   [
@@ -2373,6 +2397,21 @@
   [
    "Editor preview, clip {0}",
    "एडिटर प्रीव्यू, क्लिप {0}",
+   1
+  ],
+  [
+   "Theme: {0}",
+   "थीम: {0}",
+   1
+  ],
+  [
+   "Update theme \"{0}\"",
+   "थीम \"{0}\" अपडेट करें",
+   1
+  ],
+  [
+   "Theme \"{0}\" saved and used on this clip",
+   "थीम \"{0}\" सेव हुई और इस क्लिप पर लगी",
    1
   ]
  ]

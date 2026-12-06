@@ -183,20 +183,45 @@ async function openEditor(jid,cid,onSaved){
 
  async function captions(P){
   await loadWords();const c=sub("captions");const edits=ed().word_edits||{};
+  if(!S.fonts){S.fonts=[];jget("/api/themes/fonts").then(r=>{S.fonts=r.fonts;const dl=P.querySelector("#edFonts");if(dl)dl.innerHTML=S.fonts.map(f=>`<option value="${esc(f)}">`).join("")}).catch(()=>{})}
+  if(!S.allThemes){try{S.allThemes=(await jget("/api/themes")).themes}catch(e){S.allThemes=[]}}
+  const curStyle=c.style||(S.job.settings||{}).captions||"pop";
+  const th=S.allThemes.find(x=>x.id==String(curStyle).replace("theme:",""))||S.allThemes.find(x=>x.id=="pop")||{};
   P.innerHTML=`<div class="two">
-   <label>Style<select data-c="style">${[["","Project default"],["pop","Pop (word highlight)"],["bold","Bold (big, bouncy)"],["neon","Neon glow"],["box","Words on a box"],["clean","Clean"],["fire","Fire"],["off","No captions"]].map(([k,t])=>`<option value="${k}" ${(c.style||"")==k?"selected":""}>${t}</option>`).join("")}</select></label>
+   <label>Style or theme<select data-c="style">${capOpts([["","Project default"]],"No captions").map(([k,t])=>`<option value="${k}" ${(c.style||"")==k?"selected":""}>${esc(t)}</option>`).join("")}</select></label>
    <label>Position<select data-c="pos">${[["bottom","Bottom"],["middle","Middle"],["top","Top"]].map(([k,t])=>`<option value="${k}" ${(c.pos||"bottom")==k?"selected":""}>${t}</option>`).join("")}</select></label>
    ${sl("Size","size",40,140,2,c.size||84)}${sl("Words per line","per",1,6,1,c.per||3)}
-   <label>Highlight color<input type="color" data-c="hi" value="${c.hi||"#c6ff3d"}"></label>
+   <label>Highlight color<input type="color" data-c="hi" value="${c.hi||th.hi||"#c6ff3d"}"></label>
+   <label>Text color<input type="color" data-c="text" value="${c.text||th.text||"#ffffff"}"></label>
+   <label>Outline color<input type="color" data-c="outline" value="${c.outline||th.outline||"#000000"}"></label>
+   <label>Stand-out word color<input type="color" data-c="emph_color" value="${c.emph_color||th.emph_color||"#ffd700"}"></label>
+   <label>Font<input type="text" data-c="font" list="edFonts" value="${esc(c.font||th.font||"")}" placeholder="${esc(th.font||"Arial")}"><datalist id="edFonts">${(S.fonts||[]).map(f=>`<option value="${esc(f)}">`).join("")}</datalist></label>
+   <label class="chk"><input type="checkbox" data-c="box" ${(c.box??th.box)?"checked":""}><span>Dark box behind the words</span></label>
+   <div class="row" style="gap:8px;justify-content:flex-start;align-items:center;grid-column:1/-1"><button class="g sm" data-savetheme>Save this look as a theme</button>
+    ${String(c.style||"").startsWith("theme:")?`<button class="g sm" data-updtheme>Update theme "${esc(th.name||"")}"</button>`:""}<span class="mu small">Reuse it on other clips and as a project's default.</span>
+    ${["text","outline","emph_color","font","box","hi"].some(k=>c[k]!=null&&c[k]!=="")?`<button class="g sm" data-clrcol>Use the theme's colors</button>`:""}</div>
    <label>Bad language<select data-cs>${[["","Follow the setting above"],["on","Hide curse words"],["off","Show as spoken"]].map(([k,t])=>`<option value="${k}" ${(ed().censor||"")==k?"selected":""}>${t}</option>`).join("")}</select></label>
    <label class="chk"><input type="checkbox" data-c="upper" ${c.upper===false?"":"checked"}><span>ALL CAPS</span></label>
    <label class="chk"><input type="checkbox" data-c="emph" ${(c.emph??GL.emph)?"checked":""}><span>Make key words stand out <small class="mu">(one bigger yellow word per line, like numbers and strong words)</small></span></label>
    <label class="chk"><input type="checkbox" data-c="emoji" ${(c.emoji??GL.emoji)?"checked":""}><span>Add emoji <small class="mu">(a matching emoji pops up above some lines, a few per clip)</small></span></label>
    <label>Caption language<select data-c="cap_lang">${CAP_LANGS.map(([k,t])=>`<option value="${k}" ${(c.cap_lang??GL.cap_lang??"")==k?"selected":""}>${t}</option>`).join("")}</select><small class="mu">Translating needs a connected AI model. Each sentence is translated whole and shown while it is spoken.</small></label></div>
-   <div class="capprev"><div class="capmock ${c.pos||"bottom"}" style="font-size:${Math.round((c.size||84)/5)}px"><span>${(c.upper===false?"this is":"THIS IS")}</span> <b style="color:${c.hi||"#c6ff3d"}">${c.upper===false?"your caption":"YOUR CAPTION"}</b></div></div>
+   <div class="capprev"><div class="capmock ${c.pos||"bottom"}" style="font-size:${Math.round((c.size||th.size||84)/5)}px;font-family:'${esc(c.font||th.font||"Arial")}';color:${c.text||th.text||"#fff"};-webkit-text-stroke:${Math.min(3,((c.box??th.box)?0:(th.outline_w||4))/3)}px ${c.outline||th.outline||"#000"};${(c.box??th.box)?"background:rgba(0,0,0,.6);padding:2px 8px;":""}"><span>${(c.upper===false?"this is":"THIS IS")}</span> <b style="color:${c.hi||th.hi||"#c6ff3d"}">${c.upper===false?"your caption":"YOUR CAPTION"}</b></div></div>
    <div class="wordsbar"><b>Fix wording</b><span class="mu small">edit any misheard word</span></div>
    <div class="words edit">${S.words.filter(w=>w.s>=S.start-0.05&&w.e<=S.end+0.3).map(w=>`<input dir="auto" data-wi="${w.i}" value="${esc(edits[w.i]??w.w)}" size="${Math.max(3,(edits[w.i]??w.w).length)}" aria-label="word at ${fmt(w.s)}">`).join("")||'<span class="mu">No speech in this clip.</span>'}</div>`;
   P.querySelectorAll("[data-cs]").forEach(el=>el.onchange=()=>{if(el.value)ed().censor=el.value;else delete ed().censor});
+  const look=()=>{const o={base:String(curStyle).startsWith("theme:")?(th.base||"pop"):(th.base||curStyle)};
+   for(const k of ["font","text","hi","outline","emph_color"]){const v=c[k]??th[k];if(v)o[k]=v}
+   o.box=!!(c.box??th.box);o.outline_w=th.outline_w;o.size=c.size||th.size;return o};
+  const ts=P.querySelector("[data-savetheme]");if(ts)ts.onclick=async()=>{
+   const name=await promptBox("Save as theme","Name of the theme","My theme");if(!name)return;
+   const r=await post("/api/themes",{...look(),name});if(!r.ok){toast((await r.json().catch(()=>({}))).detail||"Could not save the theme","err");return}
+   const nt=await r.json();await loadThemes();S.allThemes=null;
+   for(const k of ["font","text","hi","outline","emph_color","box"])delete c[k];c.style="theme:"+nt.id;toast(`Theme "${name}" saved and used on this clip`);captions(P)};
+  const tu=P.querySelector("[data-updtheme]");if(tu)tu.onclick=async()=>{
+   const r=await api("/api/themes/"+th.id,{method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify({...look(),name:th.name})});
+   if(!r.ok){toast((await r.json().catch(()=>({}))).detail||"Could not update","err");return}
+   for(const k of ["font","text","hi","outline","emph_color","box"])delete c[k];await loadThemes();S.allThemes=null;toast("Theme updated. Re-render other clips to see it there.");captions(P)};
+  const cc=P.querySelector("[data-clrcol]");if(cc)cc.onclick=()=>{for(const k of ["font","text","hi","outline","emph_color","box"])delete c[k];captions(P)};
   P.querySelectorAll("[data-c]").forEach(el=>el.onchange=()=>{const k=el.dataset.c;let v=el.type=="checkbox"?el.checked:el.value;if(k=="style"&&!v){delete c.style}else c[k]=v;captions(P)});
   P.querySelectorAll("[data-k=size],[data-k=per]").forEach(el=>el.oninput=()=>{c[el.dataset.k]=+el.value;P.querySelector(`[data-v=${el.dataset.k}]`).textContent=el.value});
   P.querySelectorAll("[data-k=size],[data-k=per]").forEach(el=>el.onchange=()=>captions(P));

@@ -294,6 +294,35 @@ def job_local_media(jid: str):
     out = remote.local_media(jid); out["reachable"] = remote.reachable(j.get("source")) if j.get("light") else True
     return out
 
+@app.get("/api/themes")
+def themes_list():
+    from . import themes
+    return {"themes": themes.all_themes()}
+
+@app.get("/api/themes/fonts")
+def themes_fonts():
+    from . import themes
+    return {"fonts": themes.fonts()}
+
+@app.post("/api/themes")
+def themes_new(d: dict):
+    from . import themes
+    try: return themes.save(d)
+    except ValueError as e: raise HTTPException(400, str(e))
+
+@app.put("/api/themes/{tid}")
+def themes_edit(tid: str, d: dict):
+    from . import themes
+    try: return themes.save(d, tid)
+    except KeyError: raise HTTPException(404, "Built-in themes cannot be changed. Save a copy instead.")
+    except ValueError as e: raise HTTPException(400, str(e))
+
+@app.delete("/api/themes/{tid}")
+def themes_del(tid: str):
+    from . import themes
+    try: themes.delete(tid); return {"ok": True}
+    except KeyError: raise HTTPException(404, "No such theme")
+
 @app.get("/api/activity")
 def activity():
     """Everything being worked on right now, plus what is scheduled: for the activity button next to SurgeAI."""
@@ -617,7 +646,7 @@ class ClipBatch(BaseModel):
     render: bool = False             # for "look": re-render afterwards
 
 LOOK_KEYS = ("shape", "jumpcut", "jc_gap", "jc_fillers", "hook", "hook_text", "broll")
-CAP_KEYS = ("style", "emph", "emoji", "cap_lang")
+CAP_KEYS = ("style", "emph", "emoji", "cap_lang", "size", "pos", "hi", "upper", "per")
 
 @app.post("/api/jobs/{jid}/batch")
 def clip_batch(jid: str, b: ClipBatch):

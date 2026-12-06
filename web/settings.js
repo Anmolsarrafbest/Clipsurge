@@ -21,7 +21,7 @@ const opt=(v,list)=>list.map(([k,t])=>`<option value="${k}" ${String(v)===String
 
 async function loadSettings(){
  const r=await (await fetch("/api/settings")).json();
- S=r.settings;S.narration=Object.assign({enabled:false,title_caption:false,voice:"auto",volume:1},S.narration||{});PRESETS=r.presets;MCPCFG=r.mcp;YTCFG=r.youtube;renderSettings();applyDefaults()}
+ S=r.settings;S.narration=Object.assign({enabled:false,title_caption:false,voice:"auto",volume:1},S.narration||{});PRESETS=r.presets;MCPCFG=r.mcp;YTCFG=r.youtube;renderSettings();applyDefaults();themeListDraw()}
 
 function applyDefaults(){
  const d=S.defaults;
@@ -50,7 +50,7 @@ function renderSettings(){
   <label>Crop<select id="d_layout">${opt(S.defaults.layout,[["auto","Auto"],["stack","Webcam + gameplay"],["game","Gameplay only (center)"],["fit","Whole screen + blur"],["follow","Follow face"],["speaker","Cut to speaker"]])}</select></label>
   <label>Shortest clip (s)<input type="number" id="d_minlen" value="${S.defaults.minlen}"></label>
   <label>Longest clip (s)<input type="number" id="d_maxlen" value="${S.defaults.maxlen}"></label>
-  <label>Captions<select id="d_captions">${opt(S.defaults.captions,[["pop","Pop"],["bold","Bold"],["neon","Neon glow"],["box","Words on a box"],["clean","Clean"],["fire","Fire"],["off","Off"]])}</select></label></div></div>
+  <label>Captions<select id="d_captions">${opt(S.defaults.captions,capOpts())}</select></label><div id="themeList" style="grid-column:1/-1"></div></div></div>
 
  <div class="sec" data-cat="ai" data-sub="learn" data-t="Learning community model share taste train ranking thumbs feedback"><div id="learnHub"></div></div>
  <div class="card sec" data-cat="ai" data-sub="loaded" data-t="Loaded models memory offload unload vram running model"><h3>Loaded models</h3><div id="ldHost"></div></div>
@@ -134,6 +134,11 @@ function renderSettings(){
  <div class="card sec" data-cat="gen" data-sub="lang" data-t="Language interface menus idioma español english"><h3>Language</h3>
   <p class="mu small">The language of menus, buttons and messages. The spoken language, captions and narration voice are set in each project.</p>
   <select id="uiLang" style="max-width:260px">${Object.entries(window.UI_LANGS||{en:"English"}).map(([k,v])=>`<option value="${k}" ${(window.uiLang?uiLang():"en")==k?"selected":""}>${v}</option>`).join("")}</select>
+  <div class="row" style="gap:14px;justify-content:flex-start;align-items:flex-end;flex-wrap:wrap;margin-top:12px">
+   <label>Theme<select id="uiTheme" style="max-width:200px">${[["dark","Dark"],["light","Light"],["system","Follow system"]].map(([k,v])=>`<option value="${k}" ${(document.documentElement.dataset.themeMode||"dark")==k?"selected":""}>${v}</option>`).join("")}</select></label>
+   <label>Accent color<input type="color" id="uiAccent" value="${(()=>{try{return localStorage.getItem("ct_accent")||"#c6ff3d"}catch(e){return"#c6ff3d"}})()}"></label>
+   <button class="g sm" id="uiAccentReset">Default accent</button></div>
+  <p class="mu small" style="margin:6px 0 0">The switch in the top bar still flips between dark and light at any time. Follow system matches Windows or macOS, including when it changes at night.</p>
   <p class="mu small" style="margin-top:8px">The Spanish translation was made with AI help and may have mistakes. Report wrong wording on GitHub.</p></div>
  <div class="card sec" data-cat="about" data-sub="about" data-t="About Clipsurge creator unlimitedera credits open source version"><h3>About Clipsurge</h3>
   <p>Clipsurge turns long videos into short vertical clips: it finds the best moments, crops, captions and exports them. It runs on your own computer.</p>
@@ -155,7 +160,7 @@ function renderSettings(){
  <div id="setempty" class="mu sx-hide">No settings match your search.</div>
  <div class="savebar"><span id="savemsg" class="mu"></span><button onclick="saveSettings()">Save settings</button></div></div></div>`;
  document.getElementById("setq").oninput=e=>{SN.q=e.target.value;setView()};
- setView();renderModelHub();if($("uiLang"))$("uiLang").onchange=e=>setUiLang(e.target.value);if(window.renderLearning)renderLearning();if(window.renderLoaded)renderLoaded();ytWire();settingsTitle();if(window.platFill)platFill();
+ setView();renderModelHub();if($("uiLang"))$("uiLang").onchange=e=>setUiLang(e.target.value);if($("uiTheme"))$("uiTheme").onchange=e=>setTheme(e.target.value);if($("uiAccent"))$("uiAccent").oninput=debounce(e=>setTheme(document.documentElement.dataset.themeMode||"dark",e.target.value),150);if($("uiAccentReset"))$("uiAccentReset").onclick=()=>{setTheme(document.documentElement.dataset.themeMode||"dark","");$("uiAccent").value="#c6ff3d"};if(window.renderLearning)renderLearning();if(window.renderLoaded)renderLoaded();ytWire();settingsTitle();if(window.platFill)platFill();
  document.querySelectorAll("input.glrange").forEach(r=>{const f=()=>{r.style.setProperty("--p",((r.value-r.min)/(r.max-r.min)*100)+"%");const v=document.getElementById(r.id+"_v");if(v)v.textContent=Math.round(r.value*100)+"%"};r.addEventListener("input",f);f()})}
 
 function setView(){
@@ -256,3 +261,13 @@ async function saveSettings(){
 
 async function lkPickDir(){const p=await pickFolder({title:"Choose your B-roll folder",okLabel:"Use this folder"});if(p){document.getElementById("lk_broll_dir").value=p}}
 document.addEventListener("input",e=>{if(e.target&&e.target.id=="lk_jc_gap"){const b=document.getElementById("lk_gap_lbl");if(b)b.textContent=e.target.value+" s"}});
+
+/* clip themes saved from the editor: listed here so they can be removed */
+async function themeListDraw(){
+ const el=document.getElementById("themeList");if(!el)return;
+ const ts=await loadThemes();
+ el.innerHTML=`<div class="mu small" style="margin:4px 0 6px">Clip themes: save a caption look (font, colors, outline) in the clip editor's Captions tab with <b>Save this look as a theme</b>, then pick it here or in a project.</div>`+
+  (ts.length?ts.map(x=>`<div class="row sp trow" style="padding:6px 0"><span><span class="swatch" style="background:${esc(x.hi||"#c6ff3d")}"></span> <b class="notr">${esc(x.name)}</b> <span class="mu small notr">${esc(x.font||"")}</span></span><button class="g sm" data-tdel="${esc(x.id)}">Delete</button></div>`).join(""):"");
+ el.querySelectorAll("[data-tdel]").forEach(b=>b.onclick=async()=>{
+  if(!await confirmBox("Delete theme","Clips and projects that use it go back to Pop the next time they render.","Delete"))return;
+  await api("/api/themes/"+b.dataset.tdel,{method:"DELETE"});themeListDraw()})}

@@ -29,7 +29,7 @@ function btStyle(){
  const onoff=[...keep,["1","On"],["0","Off"]];
  const m=modal(`<h3>Restyle ${btSel.size} clips</h3><p class="mu small">Only what you change is applied. Timing and crop stay per clip.</p>
   <div class="two"><label>Shape${sel("bt_shape",[...keep,["9:16","Vertical 9:16"],["4:5","Portrait 4:5"],["1:1","Square 1:1"],["16:9","Wide 16:9"]])}</label>
-  <label>Caption style${sel("bt_style",[...keep,["pop","Pop"],["bold","Bold"],["neon","Neon glow"],["box","Words on a box"],["clean","Clean"],["fire","Fire"],["off","No captions"]])}</label>
+  <label>Caption style${sel("bt_style",capOpts(keep,"No captions"))}</label>
   <label>Key words stand out${sel("bt_emph",onoff)}</label><label>Emoji${sel("bt_emoji",onoff)}</label>
   <label>Caption language${sel("bt_lang",[...keep,["same","Same as spoken"],["en","English"],["ar","Arabic"],["es","Spanish"],["fr","French"],["de","German"],["pt","Portuguese"],["tr","Turkish"],["hi","Hindi"]])}</label>
   <label>Hook${sel("bt_hook",[...keep,["off","None"],["auto","Written by the AI"]])}</label>

@@ -1,6 +1,24 @@
 <!doctype html>
 <html lang="en"><head>
-<script>try{document.documentElement.dataset.theme=localStorage.getItem("ct_theme")||"dark"}catch(e){}</script><meta charset="utf-8"><title>Clipsurge</title>
+<script>/* look before the first paint: dark, light or follow the system, plus an optional accent color */
+(function(){const de=document.documentElement;
+ const mix=(h,f)=>{const n=parseInt(h.slice(1),16),r=n>>16,g=n>>8&255,b=n&255,c=v=>Math.round(v*f).toString(16).padStart(2,"0");return"#"+c(r)+c(g)+c(b)};
+ window.applyLook=function(mode,accent){
+  let m=mode||"dark";const sys=m=="system";if(sys)m=matchMedia("(prefers-color-scheme: light)").matches?"light":"dark";
+  de.dataset.theme=m;de.dataset.themeMode=sys?"system":m;
+  const s=de.style;
+  if(accent&&/^#[0-9a-fA-F]{6}$/.test(accent)){const n=parseInt(accent.slice(1),16),r=n>>16,g=n>>8&255,b=n&255;
+   const lum=(0.2126*r+0.7152*g+0.0722*b)/255;
+   s.setProperty("--lime",m=="light"&&lum>0.6?mix(accent,0.62):accent);s.setProperty("--acc-rgb",r+","+g+","+b);
+   s.setProperty("--acc-d",mix(accent,lum>0.5?0.5:0.85));s.setProperty("--acc-dd",mix(accent,lum>0.5?0.34:0.65));s.setProperty("--acc-m",mix(accent,lum>0.5?0.68:0.95));
+   s.setProperty("--ink",lum>0.55?"#0a0d00":"#ffffff");
+   const tint=(x,f)=>"#"+[x>>16,x>>8&255,x&255].map(v=>Math.round(v+(255-v)*f).toString(16).padStart(2,"0")).join("");s.setProperty("--acc-t",tint(n,0.55))}
+  else ["--lime","--acc-rgb","--acc-d","--acc-dd","--acc-m","--acc-t","--ink"].forEach(k=>s.removeProperty(k));
+  const mt=document.querySelector('meta[name="theme-color"]');if(mt)mt.content=m=="light"?"#f4f5f1":"#0d1117"};
+ let mode="dark",acc="";try{mode=localStorage.getItem("ct_theme_mode")||localStorage.getItem("ct_theme")||"dark";acc=localStorage.getItem("ct_accent")||""}catch(e){}
+ applyLook(mode,acc);
+ matchMedia("(prefers-color-scheme: light)").addEventListener("change",()=>{let m2="dark",a2="";try{m2=localStorage.getItem("ct_theme_mode")||"dark";a2=localStorage.getItem("ct_accent")||""}catch(e){}if(m2=="system")applyLook("system",a2)});
+})();</script><meta charset="utf-8"><title>Clipsurge</title>
 <link rel="icon" type="image/svg+xml" href="/favicon.svg"><link rel="icon" href="/favicon.ico" sizes="any"><link rel="apple-touch-icon" href="/apple-touch-icon.png"><meta name="theme-color" content="#0d1117">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <!-- Copyright (c) 2026 unlimitedera. All Rights Reserved. -->
