@@ -1113,3 +1113,16 @@ def test_clip_themes_style_captions_and_keep_builtins_unchanged(monkeypatch, tmp
     assert "00FF00" in b.read_text() and "0088FF" not in b.read_text()                                 # the clip's own color wins
     themes.delete(t["id"]); c = tmp_path / "c.ass"; render.write_ass(c, words, 0, 2, "theme:" + t["id"], {})
     assert "Style: Default,Arial," in c.read_text()                                                    # deleted theme falls back to Pop
+
+def test_twitch_links_and_metadata():
+    from clipsurge import extras, analyze
+    assert extras.twitch_kind("https://clips.twitch.tv/ManlySlickCockroachCmonBruh-kyy084fn5dC-peNY") == "clip"
+    assert extras.twitch_kind("https://www.twitch.tv/shroud/clip/ManlySlick-kyy0") == "clip"
+    assert extras.twitch_kind("https://www.twitch.tv/videos/2940500640") == "vod" and extras.chat_site("https://www.twitch.tv/videos/2940500640") == "twitch"
+    assert extras.twitch_kind("https://www.twitch.tv/shroud/clips") is None and extras.chat_site("https://clips.twitch.tv/abc-def") is None
+    logs = []; assert extras.chat_signal("https://clips.twitch.tv/abc-def", ".", 30, logs.append) is None and "clip" in logs[0]
+    vod = {"extractor_key": "TwitchVod", "uploader": "shroud", "timestamp": 1795628301, "webpage_url": "https://www.twitch.tv/videos/2940500640",
+           "chapters": [{"title": "Grand Theft Auto VI", "start_time": 0, "end_time": 100}], "view_count": 5}
+    m = analyze.source_meta(vod); assert (m["site"], m["kind"], m["channel"], m["games"]) == ("Twitch", "vod", "shroud", ["Grand Theft Auto VI"])
+    clip = {"extractor_key": "TwitchClips", "uploader": "fan123", "creator": "shroud", "webpage_url": "https://www.twitch.tv/shroud/clip/x-y"}
+    m = analyze.source_meta(clip); assert (m["kind"], m["channel"], m["clipped_by"]) == ("clip", "shroud", "fan123")

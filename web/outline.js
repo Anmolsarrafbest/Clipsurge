@@ -54,7 +54,8 @@ ICONS.scissors=ICONS.scissors||'<circle cx="6" cy="6" r="3"/><circle cx="6" cy="
   ytTick=setInterval(()=>{if(!yt||!yt.getCurrentTime||!cur||!usesYT())return;const tt=yt.getCurrentTime();
    if(tt>=cur.end-0.05&&yt.getPlayerState&&yt.getPlayerState()===1){yt.pauseVideo();d.querySelector("[data-note]").textContent="End of this part"}},250);
   return ytWait}
- const linkAt=(src,t)=>{const s=Math.floor(t);if(/twitch\.tv/.test(src)){const h=Math.floor(s/3600),m=Math.floor(s%3600/60),x=s%60;return src.split("?")[0]+`?t=${h}h${m}m${x}s`}
+ const linkAt=(src,t)=>{const s=Math.floor(t);if(/clips\.twitch\.tv\/|twitch\.tv\/[\w-]+\/clip\//i.test(src))return src;   // Twitch clips cannot start at a time
+  if(/twitch\.tv/.test(src)){const h=Math.floor(s/3600),m=Math.floor(s%3600/60),x=s%60;return src.split("?")[0]+`?t=${h}h${m}m${x}s`}
   return src+(src.includes("?")?"&":"?")+"t="+s}
  async function jobInfo(jid){if(!JOBS[jid]||!JOBS[jid].id){try{JOBS[jid]=await jget("/api/jobs/"+jid)}catch(e){JOBS[jid]={}}}return JOBS[jid]}
  function dock(){

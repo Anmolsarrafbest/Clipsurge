@@ -1641,7 +1641,8 @@
   "Theme updated. Re-render other clips to see it there.": "تم تحديث السمة. أعد تصدير المقاطع الأخرى لرؤيتها هناك.",
   "Could not update": "تعذّر التحديث",
   "Delete theme": "حذف السمة",
-  "Clips and projects that use it go back to Pop the next time they render.": "تعود المقاطع والمشاريع التي تستخدمها إلى Pop عند التصدير التالي."
+  "Clips and projects that use it go back to Pop the next time they render.": "تعود المقاطع والمشاريع التي تستخدمها إلى Pop عند التصدير التالي.",
+  "Save space: the picture is fetched from Twitch when clips render. Twitch deletes past broadcasts after 7 days (14 for Affiliates, 60 for Partners), so render your clips before then.": "توفير المساحة: تُجلب الصورة من Twitch عند تصدير المقاطع. يحذف Twitch البثوث السابقة بعد 7 أيام (14 للمنتسبين و60 للشركاء)، فصدّر مقاطعك قبل ذلك."
  },
  "patterns": [
   [

@@ -1641,7 +1641,8 @@
   "Theme updated. Re-render other clips to see it there.": "थीम अपडेट हुई। दूसरी क्लिप्स में देखने के लिए उन्हें दोबारा रेंडर करें।",
   "Could not update": "अपडेट नहीं हो सका",
   "Delete theme": "थीम हटाएँ",
-  "Clips and projects that use it go back to Pop the next time they render.": "इसे इस्तेमाल करने वाली क्लिप्स और प्रोजेक्ट अगली रेंडर पर Pop पर लौट जाएँगे।"
+  "Clips and projects that use it go back to Pop the next time they render.": "इसे इस्तेमाल करने वाली क्लिप्स और प्रोजेक्ट अगली रेंडर पर Pop पर लौट जाएँगे।",
+  "Save space: the picture is fetched from Twitch when clips render. Twitch deletes past broadcasts after 7 days (14 for Affiliates, 60 for Partners), so render your clips before then.": "जगह बचाएँ: क्लिप्स रेंडर होते समय तस्वीर Twitch से ली जाती है। Twitch पुराने ब्रॉडकास्ट 7 दिन बाद हटा देता है (Affiliates के लिए 14, Partners के लिए 60), इसलिए उससे पहले क्लिप्स रेंडर कर लें।"
  },
  "patterns": [
   [

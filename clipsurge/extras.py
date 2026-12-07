@@ -10,6 +10,15 @@ from . import settings
 TWITCH_CID = "kimne78kx3ncx6brgo4mv6wki5h1ko"          # the public web client id Twitch's own site uses
 TWITCH_HASH = "b70a3591ff0f4e0313d126c6a1502d79a1c02baebb288227c582044aa76adf6a"
 
+TWITCH_CLIP = re.compile(r"(?:clips\.twitch\.tv/(?!embed)[\w-]+|twitch\.tv/[\w-]+/clip/[\w-]+)", re.I)
+
+def twitch_kind(url):
+    """"clip" for a Twitch clip link, "vod" for a past broadcast, None for anything else."""
+    u = url or ""
+    if TWITCH_CLIP.search(u): return "clip"
+    if re.search(r"twitch\.tv/(?:videos/|\w+/v/)\d+", u, re.I): return "vod"
+    return None
+
 def chat_site(url):
     u = (url or "").lower()
     if "youtube.com" in u or "youtu.be" in u: return "youtube"
@@ -58,9 +67,33 @@ def _twitch_pages(vid, duration, rng, log, max_calls=1500):
                 return (max(lo, off), hi if full else off + step, ms)       # a short page: chat was quiet up to the next sample
             except Exception: time.sleep(1)
         return None
+    why = _twitch_probe(vid)
+    if why:                     # stop at once with the reason, instead of 1,500 requests that all fail the same way
+        log("Twitch chat replay unavailable: " + why); return []
     with ThreadPoolExecutor(8) as ex: res = [r for r in ex.map(one, grid) if r]
     log(f"Twitch chat: read {len(res)} pages, every {int(step)} s")
     return res
+
+def _twitch_probe(vid):
+    """One request before the real reading. Returns None when chat replay works, else a reason a person can act on."""
+    body = json.dumps([{"operationName": "VideoCommentsByOffsetOrCursor", "variables": {"videoID": vid, "contentOffsetSeconds": 0},
+                        "extensions": {"persistedQuery": {"version": 1, "sha256Hash": TWITCH_HASH}}}]).encode()
+    last = None
+    for _ in range(2):
+        try:
+            r = _getjson("https://gql.twitch.tv/gql", body, {"Client-Id": TWITCH_CID, "Content-Type": "application/json"}, timeout=15)
+            r0 = r[0] if isinstance(r, list) and r else (r or {})
+            errs = " ".join(str(e.get("message") or e) for e in (r0.get("errors") or []))
+            if "PersistedQueryNotFound" in errs or "persisted" in errs.lower():
+                return "Twitch changed how its chat replay is read. Clips are still found from the sound and speech; an app update will fix chat."
+            if errs: return f"Twitch refused the request ({errs[:120]})."
+            v = (r0.get("data") or {}).get("video")
+            if v is None: return "Twitch says this broadcast does not exist any more (past broadcasts are deleted after 7, 14 or 60 days)."
+            if v.get("comments") is None: return "this broadcast has no chat replay (the streamer may have turned it off)."
+            return None
+        except Exception as e:
+            last = e; time.sleep(1)
+    return f"Twitch could not be reached ({type(last).__name__}). Check the internet connection."
 
 def _kick_pages(url, duration, rng, log, max_calls=900):
     from concurrent.futures import ThreadPoolExecutor
@@ -176,6 +209,8 @@ def _chat_reached(jobdir):
     except OSError: return 0.0
 
 def chat_signal(url, jobdir, duration, log, rng=None, prog=None):
+    if twitch_kind(url) == "clip":
+        log("Twitch clip: chat replay is only read for full broadcasts, not for clips"); return None
     site = chat_site(url)
     if site in ("twitch", "kick"):
         try:

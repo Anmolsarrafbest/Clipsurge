@@ -21,6 +21,19 @@ def probe_sound(path):
     out = subprocess.run([FFPROBE, "-v", "error", "-print_format", "json", "-show_format", str(path)], capture_output=True, text=True).stdout
     return float(json.loads(out)["format"]["duration"])
 
+def source_meta(info, src=""):
+    """Who made the video and when, from the site's own data (title, channel, game, date, thumbnail, chapters)."""
+    from . import extras
+    tk = extras.twitch_kind(info.get("webpage_url") or src)
+    ch = [{"title": c.get("title"), "start": c.get("start_time"), "end": c.get("end_time")} for c in (info.get("chapters") or [])[:40] if c.get("title")]
+    games = list(dict.fromkeys(c["title"] for c in ch)) if tk else []
+    channel = (info.get("creator") if tk == "clip" else None) or info.get("channel") or info.get("uploader") or ""
+    return {"site": (info.get("extractor_key") or "").replace("Vod", "").replace("Clips", "") or None, "kind": tk or ("video" if info.get("extractor_key") else None),
+            "channel": channel, "channel_url": info.get("channel_url") or info.get("uploader_url") or (f"https://www.twitch.tv/{channel}" if tk and channel else None),
+            "clipped_by": info.get("uploader") if tk == "clip" else None, "timestamp": info.get("timestamp"),
+            "views": info.get("view_count"), "thumbnail": info.get("thumbnail"), "url": info.get("webpage_url") or src,
+            "games": games[:5], "chapters": ch, "was_live": bool(info.get("was_live"))}
+
 def _ingest_light(src, jobdir, log, T, y, info, hook):
     """Save space: download only the sound; remember the picture's stream for later. Returns (sound_path, title, info)."""
     import yt_dlp
@@ -105,6 +118,8 @@ def ingest(src, jobdir, log, T=None):
         with yt_dlp.YoutubeDL(opts) as y:
             info = y.extract_info(src, download=False)
             title = info.get("title")
+            try: (jobdir / "meta.json").write_text(json.dumps(source_meta(info, src), ensure_ascii=False), "utf-8")
+            except Exception: pass
             T and T.done("Read video info", title or "")
             from . import remote
             size = sum(int(f.get("filesize") or f.get("filesize_approx") or 0) for f in (info.get("requested_formats") or [info]))

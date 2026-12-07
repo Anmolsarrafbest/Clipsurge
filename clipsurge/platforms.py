@@ -63,20 +63,40 @@ PLATFORMS = {
    ["TikTok for Developers", "https://developers.tiktok.com/"]],
  },
  "twitch": {
-  "name": "Twitch and other streaming sites", "roles": ["source"],
-  "summary": "Where you download videos from. Clipsurge uses yt-dlp, which supports many sites.",
+  "name": "Twitch", "roles": ["source"],
+  "summary": "Paste a past broadcast (twitch.tv/videos/...) or a clip (clips.twitch.tv/... or twitch.tv/<channel>/clip/...). Clipsurge reads the channel, game and date, and for past broadcasts the chat replay. It does not post to Twitch: Twitch has no way for apps to upload videos.",
   "rules": [
-   "A site's Terms of Service usually forbid downloading its videos except with the site's own tools. You are responsible for following them.",
-   "A streamer or channel owns what they broadcast. Ask for permission, or check whether they allow clips and reuploads. Many streamers allow clips with credit and some do not.",
+   "Twitch's Terms of Service forbid downloading its videos except with Twitch's own tools. You are responsible for following them.",
+   "The streamer owns what they broadcast. Ask for permission, or check whether they allow clips and reuploads. Many streamers allow clips with credit and some do not.",
    "Game audio, music and other people's content in a stream can lead to copyright claims on your clip even if the streamer allows clipping.",
    "A DMCA notice or Content ID claim can remove a clip or strike your channel, no matter how short the clip is.",
+  ],
+  "limits": [
+   "Past broadcasts are deleted after 7 days, 14 days for Affiliates, and 60 days for Partners, Prime and Turbo users. Save space videos fetch their picture from Twitch when clips render, so render them before then.",
+   "Twitch mutes parts of some broadcasts that contain copyrighted music. Those parts have no sound in the download, so the moment search rarely picks them, and clips from them are silent.",
+   "Twitch clips are short (up to a minute). A clip is used whole; chat replay is only read for full broadcasts.",
+   "Chat replay is read through the same public service Twitch's own site uses. If Twitch changes it, Clipsurge says so at once and still finds clips from the sound and speech.",
+  ],
+  "warn_at": 0, "high_at": 0,
+  "links": [
+   ["Twitch Terms of Service", "https://www.twitch.tv/p/legal/terms-of-service/"],
+   ["How long Twitch keeps past broadcasts", "https://help.twitch.tv/s/article/video-on-demand"],
+   ["Twitch DMCA guidelines", "https://www.twitch.tv/p/legal/dmca-guidelines/"],
+   ["US Copyright Office: DMCA", "https://www.copyright.gov/dmca/"],
+   ["US Copyright Office: fair use", "https://www.copyright.gov/fair-use/"]],
+ },
+ "streams": {
+  "name": "Kick and other video sites", "roles": ["source"],
+  "summary": "Where else you download videos from. Clipsurge uses yt-dlp, which supports many sites. Kick chat replays are read too.",
+  "rules": [
+   "A site's Terms of Service usually forbid downloading its videos except with the site's own tools. You are responsible for following them.",
+   "A streamer or channel owns what they broadcast. Ask for permission, or check whether they allow clips and reuploads.",
+   "Game audio, music and other people's content can lead to copyright claims on your clip even if the creator allows clipping.",
   ],
   "limits": [],
   "warn_at": 0, "high_at": 0,
   "links": [
-   ["Twitch Terms of Service", "https://www.twitch.tv/p/legal/terms-of-service/"],
-   ["Twitch DMCA guidelines", "https://www.twitch.tv/p/legal/dmca-guidelines/"],
-   ["US Copyright Office: DMCA", "https://www.copyright.gov/dmca/"],
+   ["Kick Terms of Service", "https://kick.com/terms-of-service"],
    ["US Copyright Office: fair use", "https://www.copyright.gov/fair-use/"]],
  },
 }

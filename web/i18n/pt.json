@@ -1641,7 +1641,8 @@
   "Theme updated. Re-render other clips to see it there.": "Tema atualizado. Renderize outros cortes de novo para ver lá.",
   "Could not update": "Não foi possível atualizar",
   "Delete theme": "Excluir tema",
-  "Clips and projects that use it go back to Pop the next time they render.": "Cortes e projetos que usam voltam ao Pop na próxima renderização."
+  "Clips and projects that use it go back to Pop the next time they render.": "Cortes e projetos que usam voltam ao Pop na próxima renderização.",
+  "Save space: the picture is fetched from Twitch when clips render. Twitch deletes past broadcasts after 7 days (14 for Affiliates, 60 for Partners), so render your clips before then.": "Economizar espaço: a imagem é buscada na Twitch quando os cortes são renderizados. A Twitch apaga transmissões passadas após 7 dias (14 para Afiliados, 60 para Parceiros), então renderize seus cortes antes disso."
  },
  "patterns": [
   [

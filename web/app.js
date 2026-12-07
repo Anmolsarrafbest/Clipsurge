@@ -211,7 +211,11 @@ function drawVideos(P){
   const {run,label}=vstate(j);
   const img=row.querySelector("img");if((j.video||j.light)&&!img.src)img.src=`/api/jobs/${j.id}/thumb`;
   const t=row.querySelector(".vtitle");const tt=j.title||j.source;if(t.textContent!==tt)t.textContent=tt;
-  row.querySelector(".vmeta").textContent=[j.info?fmt(j.info.duration)+" · "+j.info.width+"x"+j.info.height:"",j.clips.length?j.clips.length+" clips":""].filter(Boolean).join(" · ");
+  const M=j.meta||{};
+  const who=M.channel?`${M.site?M.site+" · ":""}${M.channel}${M.kind=="clip"?" (clip"+(M.clipped_by&&M.clipped_by!=M.channel?" by "+M.clipped_by:"")+")":""}${(M.games||[]).length?" · "+M.games.slice(0,2).join(", "):""}${M.timestamp?" · "+new Date(M.timestamp*1000).toLocaleDateString(undefined,{day:"numeric",month:"short",year:"numeric"}):""}`:"";
+  const vm=row.querySelector(".vmeta"),vmText=[who,j.info?fmt(j.info.duration)+" · "+j.info.width+"x"+j.info.height:"",j.clips.length?j.clips.length+" clips":""].filter(Boolean).join(" · ");
+  const warn=M.kind=="vod"&&j.light?`<div class="small" style="color:var(--org)">Save space: the picture is fetched from Twitch when clips render. Twitch deletes past broadcasts after 7 days (14 for Affiliates, 60 for Partners), so render your clips before then.</div>`:"";
+  const vmh=`<span class="notr">${esc(vmText)}</span>${warn}`;if(vm.dataset.h!==vmh){vm.dataset.h=vmh;vm.innerHTML=vmh}
   const pr=row.querySelector(".vprog");
   const html=run?`<div class="bar rgb"><b style="width:${j.overall||0}%"></b></div><div class="small"><b class="lime">${Math.round(j.overall||0)}%</b> <span class="mu">${esc(j.note||"Starting")}${j.detail?" · "+esc(j.detail):""}</span></div>`:`<span class="pill ${j.state}">${label}</span>${j.error&&j.state!="done"?`<span class="mu small"> ${esc(j.error)}</span>`:""}`;
   if(pr.dataset.h!==html){pr.dataset.h=html;pr.innerHTML=html}

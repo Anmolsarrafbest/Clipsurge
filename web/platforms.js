@@ -1,6 +1,6 @@
 /* Copyright (c) 2026 unlimitedera. All Rights Reserved. Platform rules, TikTok connection. */
 
-const PLAT_NAMES={youtube:"YouTube",tiktok:"TikTok",twitch:"Twitch and other streaming sites"};
+const PLAT_NAMES={youtube:"YouTube",tiktok:"TikTok",twitch:"Twitch",streams:"Kick and other video sites"};
 function platformRulesHtml(D,only){
  const keys=Object.keys(D.platforms).filter(k=>!only||k==only);
  return `<div class="note2" style="margin-bottom:14px"><b>General guidance, not legal advice.</b> Platforms change their rules without notice: the official links are the source of truth. You are responsible for what you download, clip and post. Only clip content you own or have permission to use.</div>`+
