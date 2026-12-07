@@ -33,11 +33,16 @@
       .sort((x,y)=>y[0].length-x[0].length).map(([a,b])=>{const order=[];const re=new RegExp("^"+esc(a).replace(/\\?\{(\d)\\?\}/g,(_,i)=>{order.push(+i);return "(.+?)"})+"$");return [re,b,order]});
   }catch(e){return}
   const norm=s=>s.replace(/\s+/g," ").trim();
+  // Text this translator wrote is never translated again. Without this, a redraw can run a loose pattern over its own
+  // output: "{0} moment{1}" turned Spanish "momento" into "momentoooo..." one letter per redraw.
+  const DONE=new Set(Object.values(EX).map(norm));
   function tr(s){
-    const k=norm(s);if(!k||k.length>600)return null;
-    if(Object.prototype.hasOwnProperty.call(EX,k))return EX[k];
-    for(const [re,to,order] of PATS){const m=k.match(re);if(m){const v={};order.forEach((i,n)=>v[i]=m[n+1]);return to.replace(/\{(\d)\}/g,(_,i)=>v[i]!=null?v[i]:"")}}
-    return null;
+    const k=norm(s);if(!k||k.length>600||DONE.has(k))return null;
+    let r=null;
+    if(Object.prototype.hasOwnProperty.call(EX,k))r=EX[k];
+    else for(const [re,to,order] of PATS){const m=k.match(re);if(m){const v={};order.forEach((i,n)=>v[i]=m[n+1]);r=to.replace(/\{(\d)\}/g,(_,i)=>v[i]!=null?v[i]:"");break}}
+    if(r!=null){if(DONE.size>20000)DONE.clear();DONE.add(norm(r))}
+    return r;
   }
   window.t=s=>tr(s)||s;
   const SKIP=new Set(["SCRIPT","STYLE","TEXTAREA","CODE","PRE","NOSCRIPT"]);
