@@ -11,3 +11,15 @@ _demo/
 data/
 .hermes/
 .version
+
+# Local gameplay recordings, state, and OAuth credentials
+/GameplayAutomation/youtube-secrets/
+/GameplayAutomation/config.json
+/GameplayAutomation/exports/
+/GameplayAutomation/previews/
+/GameplayAutomation/logs/
+/GameplayAutomation/state/
+/GameplayAutomation/test/
+/exports/
+desktop-client.json
+client_secret*.json
