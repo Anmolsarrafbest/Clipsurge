@@ -53,6 +53,11 @@ class TestVideoDetection(unittest.TestCase):
             for name in expected:
                 np.testing.assert_array_equal(actual[name], expected[name])
 
+    def test_ocr_ignores_negative_and_substring_hits(self):
+        for text in ("space", "interface", "skill points", "No victory", "DEFEAT"):
+            with self.subTest(text=text):
+                self.assertFalse(extras.classify_ocr_lines([([], text, .98)])[0])
+
     def test_classify_ocr_lines(self):
         # Kill banner + big damage
         res_kill = [

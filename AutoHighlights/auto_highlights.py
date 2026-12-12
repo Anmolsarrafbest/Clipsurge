@@ -5,6 +5,7 @@ import hashlib
 import json
 from random import choice
 import subprocess
+import sys
 import wave
 from datetime import datetime
 from pathlib import Path
@@ -20,6 +21,7 @@ def detect(source, template):
         "-an", "-vf", f"fps={fps}:start_time=0,scale=1920:1080,crop={width}:{height}:1450:70,format=gray",
         "-threads", "1", "-f", "rawvideo", "-pix_fmt", "gray", "-"
     ]
+    templates = template if isinstance(template, (tuple, list)) else [template]
     active = []
     confirmed = []
     with subprocess.Popen(command, stdout=subprocess.PIPE) as decoder:
@@ -30,7 +32,8 @@ def detect(source, template):
             time = index / fps
             frame = np.frombuffer(data, np.uint8).reshape(height, width)
             edge = cv2.Laplacian(frame, cv2.CV_32F)
-            scores = cv2.matchTemplate(edge, template, cv2.TM_CCOEFF_NORMED)
+            matches_by_template = (cv2.matchTemplate(edge, item, cv2.TM_CCOEFF_NORMED) for item in templates)
+            scores = max(matches_by_template, key=lambda score: cv2.minMaxLoc(score[:, :300])[1])
             # The victim name is right-aligned. Use it to reject self-eliminations.
             right_scores = scores[:, 306:]
             left_scores = scores[:, :300]
@@ -85,6 +88,18 @@ def update_feed_tracks(active, confirmed, time, matches):
         if row not in updated_rows:
             recent.append(dict(time=time, last=time, x=x, y=y, hits=1, confidence=confidence))
     return recent
+
+
+def load_feed_templates(directory):
+    directory = Path(directory)
+    paths = [directory / "masterdark-template.png", *sorted(directory.glob("kill-feed-*.png"))]
+    templates = []
+    for path in paths:
+        image = cv2.imread(str(path), cv2.IMREAD_GRAYSCALE)
+        if image is None or not (1 <= image.shape[0] <= 210 and 1 <= image.shape[1] <= 130):
+            raise ValueError(f"Invalid kill-feed template: {path.name}")
+        templates.append(cv2.Laplacian(image, cv2.CV_32F))
+    return templates
 
 
 def transition_enabled(source):
@@ -249,13 +264,17 @@ def main():
     if stream["width"]*9 != stream["height"]*16 or duration < 4:
         raise ValueError("Use a 16:9 Delta Force recording at least four seconds long.")
     root = Path(__file__).resolve().parent
-    template = cv2.imread(str(root/"masterdark-template.png"),cv2.IMREAD_GRAYSCALE)
-    if template is None:
-        raise RuntimeError("The local masterDARK kill-feed template is missing.")
-    output = (root.parent/"exports"/"automatic"/datetime.now().strftime("%Y%m%d-%H%M%S-%f"))
-    output.mkdir(parents=True)
-    print(f"Scanning {source.name} locally",flush=True)
-    export(source,output,detect(source,cv2.Laplacian(template,cv2.CV_32F)),duration,long_form=args.long_form)
+    sys.path.insert(0, str(root.parent))
+    from clipsurge.workload import check_render_space, media_worker
+
+    output = root.parent / "exports" / "automatic" / datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+    with media_worker():
+        print(f"Scanning {source.name} locally", flush=True)
+        candidates = detect(source, load_feed_templates(root))
+        segments = len(candidates) if args.long_form else min(15, len(candidates))
+        check_render_space(output, min(duration, segments * 4), copies=2)
+        output.mkdir(parents=True)
+        export(source, output, candidates, duration, long_form=args.long_form)
 
 
 if __name__ == "__main__":

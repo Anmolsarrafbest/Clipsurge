@@ -9,6 +9,7 @@ from tempfile import TemporaryDirectory
 import cv2
 import numpy as np
 
+from clipsurge.workload import check_render_space
 from clipsurge.game_signals import PLAYER_DEFEAT, game_result, is_menu, visible_text
 
 
@@ -28,6 +29,8 @@ GENSHIN_TITLES = {
         "Genshin Impact Big Damage Moments", "Genshin Impact Damage Showcase",
         "Genshin Impact Best Hits",
     ),
+    "verified-damage": ("Genshin Impact Big Damage Moment",),
+    "quest-complete": ("Genshin Impact Quest and Challenge Highlights",),
     "story-or-event": (
         "Genshin Impact Story Moments", "Genshin Impact Story and Lore",
         "Genshin Impact Quest Highlights", "Genshin Impact Event and Story Scenes",
@@ -105,6 +108,7 @@ def delta_force_reels(kills, duration):
 
 
 def render_delta_force(source, destination, cuts):
+    check_render_space(destination, sum(cut["end"] - cut["start"] for cut in cuts), copies=2)
     with TemporaryDirectory(dir=destination.parent) as directory:
         work = Path(directory)
         segments = []
@@ -148,7 +152,7 @@ def read_sample(source, timestamp):
     return cv2.imdecode(np.frombuffer(encoded, np.uint8), cv2.IMREAD_COLOR) if encoded else None
 
 
-def genshin_damage_numbers(rows, region):
+def genshin_damage_numbers(rows, region, boxes=None):
     """Reject green healing and stat labels before ranking nearby combat cues."""
     values = []
     height, width = region.shape[:2]
@@ -165,7 +169,10 @@ def genshin_damage_numbers(rows, region):
         hue, saturation, value = cv2.split(hsv)
         green = (hue >= 37) & (hue <= 83) & (saturation >= 110) & (value >= 140)
         if green.mean() < .18:
-            values.append(int(text))
+            number = int(text)
+            values.append(number)
+            if boxes is not None:
+                boxes.setdefault(number, []).append(((left + right) / 2, (top + bottom) / 2))
     return values
 
 
@@ -173,13 +180,31 @@ def genshin_cues(source, duration, action):
     from rapidocr_onnxruntime import RapidOCR
 
     reader = RapidOCR(intra_op_num_threads=1, inter_op_num_threads=1)
+    capture = cv2.VideoCapture(str(source))
+    try:
+        def sample(timestamp):
+            if capture.isOpened() and capture.set(cv2.CAP_PROP_POS_MSEC, timestamp * 1000):
+                ok, frame = capture.read()
+                if ok:
+                    actual = capture.get(cv2.CAP_PROP_POS_MSEC) / 1000
+                    if abs(actual - timestamp) <= .12:
+                        return cv2.resize(frame, (960, 540), interpolation=cv2.INTER_AREA)
+            return read_sample(source, timestamp)
+
+        return scan_genshin_samples(sample, reader, duration, action)
+    finally:
+        capture.release()
+
+
+def scan_genshin_samples(sample, reader, duration, action):
     action_times = [row["time"] for row in action]
     step = max(6, int(duration / 58) + 1)
     times = sorted(set(action_times) | set(range(3, int(duration), step)))
     damage, story = [], []
     previous_damage = {}
+    verification_budget = 6
     for timestamp in times:
-        frame = read_sample(source, timestamp)
+        frame = sample(timestamp)
         if frame is None:
             continue
         central = frame[105:475, 200:760]
@@ -189,17 +214,33 @@ def genshin_cues(source, duration, action):
         lines = visible_text(subtitle_rows, .82)
         if is_menu(lines + visible_text(damage_rows, .78)):
             continue
-        values = genshin_damage_numbers(damage_rows, central)
+        positions = {}
+        values = genshin_damage_numbers(damage_rows, central, positions)
         fresh = [value for value in values if timestamp - previous_damage.get(value, -100) > 4]
         previous_damage = {value: timestamp for value in values}
         if fresh:
             largest = max(fresh)
-            damage.append({"time": timestamp, "confidence": float(np.log10(largest)), "observed": largest})
+            verified = False
+            if verification_budget and timestamp + .2 < duration:
+                verification_budget -= 1
+                followup = sample(timestamp + .2)
+                if followup is not None:
+                    region = followup[105:475, 200:760]
+                    adjacent_rows, _ = reader(region)
+                    new_positions = {}
+                    genshin_damage_numbers(adjacent_rows, region, new_positions)
+                    verified = not is_menu(visible_text(adjacent_rows, .78)) and any(
+                        3 <= (abs(x - xx) + abs(y - yy)) <= 110
+                        for x, y in positions[largest]
+                        for xx, yy in new_positions.get(largest, ())
+                    )
+            damage.append({"time": timestamp, "confidence": float(np.log10(largest)),
+                           "observed": largest, "verified": verified})
         event = game_result("genshin impact", lines)
         dialogue = any(len(re.findall(r"[^\W\d_]{2,}", line)) >= 6 for line in lines)
         if event or dialogue:
             story.append({"time": timestamp, "confidence": 2.0 if event else 1.0,
-                          "reason": event or "subtitle candidate"})
+                          "reason": event or "subtitle candidate", "verified": bool(event)})
     return damage, story
 
 
@@ -284,9 +325,12 @@ def plan(source, game, duration, action, previous=None):
         events = optional_ocr(fortnite_eliminations, source, duration, action, [])
         victories = [row for row in events if row.get("kind") == "victory"]
         eliminations = [row for row in events if row.get("kind", "elimination") == "elimination"]
+        streaks = [row for row in eliminations if any(
+            0 < abs(row["time"] - other["time"]) <= 20 for other in eliminations
+        )]
         choices = [
             ("victory-royale", "Fortnite Victory Royale", victories, 80, 1, 70),
-            ("elimination-streak", "Fortnite Elimination Streak", eliminations, 80, 2, 12),
+            ("elimination-streak", "Fortnite Elimination Streak", streaks, 80, 2, 12),
             ("elimination-with-context", "Fortnite Elimination Highlights", eliminations, 55, 1, 16),
             ("arena-action", "Fortnite Battle Highlights", action, 60, 1, 15),
         ]
@@ -299,6 +343,10 @@ def plan(source, game, duration, action, previous=None):
     else:
         damage, story = optional_ocr(genshin_cues, source, duration, action, ([], []))
         choices = [
+            ("verified-damage", "Genshin Impact Damage Highlights",
+             [row for row in damage if row.get("verified")], 55, 1, 12),
+            ("quest-complete", "Genshin Impact Quest Highlights",
+             [row for row in story if row.get("verified")], 75, 1, 64),
             ("big-damage", "Genshin Impact Damage Highlights", damage, 55, 1, 12),
             ("story-or-event", "Genshin Impact Story and Event Moments", story, 90, 1, 20),
             ("combat-burst", "Genshin Impact Combat Highlights", action, 65, 1, 12),
@@ -311,12 +359,16 @@ def plan(source, game, duration, action, previous=None):
             available.append((name,title,*window))
     if game != "genshin-impact":
         return available[0] if available else None
+    verified = [entry for entry in available if entry[0] in {"verified-damage", "quest-complete"}]
+    if verified:
+        return next((entry for entry in verified if entry[0] != previous), verified[0])
     supported = [entry for entry in available if entry[0] != "combat-burst"]
     ranked = [entry for entry in supported if entry[0] != previous]
     return rng.choice(ranked or supported or available) if available else None
 
 
 def render(source, destination: Path, start, length):
+    check_render_space(destination, length)
     subprocess.run(["ffmpeg","-v","error","-nostdin","-threads","4","-ss",str(start),"-i",str(source),
         "-t",str(length),"-map","0:v:0","-map","0:a:0?",
         "-vf","crop=trunc(ih*9/32)*2:ih:(iw-ow)/2:0,scale=1080:1920,setsar=1,fps=30",

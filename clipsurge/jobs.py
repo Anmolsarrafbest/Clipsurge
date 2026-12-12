@@ -190,77 +190,24 @@ def _logger(jid):
 def run_job(jid, start=0, stop=4):
     from .workload import media_worker
 
-    with media_worker():
-        _run_job(jid, start, stop)
+    def check_cancelled():
+        tracker = PROG.get(jid)
+        if tracker and tracker.cancel:
+            raise Cancelled()
+
+    try:
+        with media_worker(cancelled=check_cancelled):
+            _run_job(jid, start, stop)
+    except Cancelled:
+        update(jid, lambda job: job.update(state="cancelled", error="Cancelled"))
+    except (OSError, TimeoutError) as exc:
+        update(jid, lambda job: job.update(state="error", error=str(exc)))
 
 
 def _run_job(jid, start=0, stop=4):
     T = PROG.setdefault(jid, Tracker(jid))
     log = _logger(jid)
-    _tm = {"i": None, "t": time.time()}
-    def _lap(final=False):
-        """Add the time spent in the stage that just ended to the job's record (kept across resumes)."""
-        now = time.time()
-        if _tm["i"] is not None and _tm["i"] < len(STAGES):
-            name = STAGES[_tm["i"]]
-            def f(j): d = j.setdefault("timings", {}); d[name] = round(d.get(name, 0) + now - _tm["t"], 1)
-            update(jid, f)
-        _tm["t"] = now
-    def stage(i, names):
-        _lap(); _tm["i"] = i
-        update(jid, lambda j: j.update(stage=i, state="running")); T.plan(names)
-    try:
-        job = load(jid); st = job["settings"]; jd = JOBS / jid
-        feat = settings.get()["features"]
-        is_url = job["source"].startswith(("http://", "https://"))
-        around = settings.get()["video"].get("chat_scope") == "around"
-        if is_url and start <= 2 and feat["chat_replay"] and not around and not (st.get("range") and extras.chat_site(job["source"]) in ("twitch", "kick")):   # chat downloads alongside the sound and transcript
-            try: extras.prefetch_chat(job["source"], jd, (job.get("info") or {}).get("duration"))
-            except Exception: pass
-        def _finish():
-            _lap(); _tm["i"] = None
-            tm = (load(jid).get("timings") or {})
-            if tm: log("Time spent: " + " · ".join(f"{k} {int(v // 60)}m {int(v % 60):02d}s" for k, v in tm.items()))
-            T.finish_all(); update(jid, lambda j: j.update(state="done"))
-
-        if start <= 0:
-            stage(0, ["Read video info", "Download video", "Download audio", "Merge"] if is_url else ["Read file", "Copy file"])
-            video, title, info = analyze.ingest(job["source"], jd, log, T)
-            light = bool(info.pop("light", False)); info.pop("full_size", None)
-            meta = None
-            try: meta = json.loads((jd / "meta.json").read_text("utf-8")) if (jd / "meta.json").exists() else None
-            except Exception: meta = None
-            vid_val = video.name if video.parent.resolve() == jd.resolve() else str(video)
-            update(jid, lambda j: j.update(title=title or j["title"], info=info, **({"meta": meta} if meta else {}),
-                                           **({"light": True, "sound": video.name, "video": None} if light else {"video": vid_val})))
-            try: from . import library; library.sync_async()      # the folder is named after the real title
-            except Exception: pass
-        else:
-            video = _ensure_source(jid, T, log); info = load(jid)["info"]
-        if stop <= 0: return _finish()
-
-        if start <= 1:
-            stage(1, ["Extract audio", "Load speech model", "Transcribe speech"])
-            lg = st.get("language"); lg = lg if lg not in (None, "", "auto") else None
-            tr = analyze.transcribe(video, jd, log, T, info["duration"], lg, st.get("whisper_model") or None)
-            log(f"Transcript: {len(tr['words'])} words, language {tr['language']}")
-            if tr['language'] in analyze.NON_LATIN and tr.get('model') in ('tiny', 'base', 'small', 'distil-large-v3') and not st.get('whisper_model'):
-                log(f"Detected {tr['language']}: redoing the transcript with the large-v3 speech model for accuracy")
-                stage(1, ["Extract audio", "Load speech model", "Transcribe speech"])
-                tr = analyze.transcribe(video, jd, log, T, info["duration"], lg, "large-v3")
-        else:
-            tr = analyze.load_transcript(jd / "transcript.json")
-        if stop <= 1: return _finish()
-
-        if start <= 2:
-            yt = "youtube.com" in job["source"] or "youtu.be" in job["source"]
-            use_chat = feat["chat_replay"] and extras.chat_site(job["source"]) is not None
-            use_cmt = feat.get("comment_times", True) and yt
-            light = bool(load(jid).get("light"))
-            use_ocr = st["mode"] == "gaming" and feat["ocr"] and not light
-            if light and st["mode"] == "gaming" and feat["ocr"]: log("Save space: on-screen text is skipped (only the sound was downloaded)")
-            use_ai = feat["llm_rating"] and bool(llm.model_id("rating"))
-            names = (["Loudness map"] + (["Chat replay"] if use_chat else []) + (["Viewer comments"] if use_cmt else []) + (["Read on-screen text"] if use_ocr else [])
+    _tm = {…1102 tokens truncated…["Chat replay"] if use_chat else []) + (["Viewer comments"] if use_cmt else []) + (["Read on-screen text"] if use_ocr else [])
                      + (["Sound events"] if feat.get("sounds", True) else []) + (["Picture motion"] if feat.get("motion") else [])
                      + ["Score moments"] + (["AI rating"] if use_ai else []) + ["Pick best"])
             stage(2, names)
@@ -453,6 +400,8 @@ def render_all(jid, tr, log, only=None):
                 cprog(0.01, "Fetching this part of the video")
                 src, off = remote.piece(jid, float(clip["start"]), float(clip["end"]), log=lambda m: log(f"clip {cid}: {m}"))
                 tr_c, clip_c = remote.shifted(tr, clip, off)
+            from .workload import check_render_space
+            check_render_space(out, clip_c["end"] - clip_c["start"], copies=2)
             used = render.render_clip(src, job["info"], tr_c, clip_c, out, st["layout"],
                                       clip.get("caption_style") or st["captions"],
                                       st["captions"] != "off", log, cprog, st["mode"], job.get("webcam"),
@@ -497,8 +446,11 @@ def preview(jid, cid, changes):
             out = jd / "clips" / f"preview{cid}.mp4"; out.parent.mkdir(exist_ok=True)
             render.DRAFT.on = True
             try:
-                render.render_clip(src, job["info"], tr_c, clip_c, out, st["layout"], clip.get("caption_style") or st["captions"],
-                                   st["captions"] != "off", log, prog, st["mode"], job.get("webcam"), st.get("narration"), st.get("censor"), out_info={})
+                from .workload import check_render_space, media_worker
+                with media_worker():
+                    check_render_space(out, clip["end"] - clip["start"], copies=2)
+                    render.render_clip(src, job["info"], tr_c, clip_c, out, st["layout"], clip.get("caption_style") or st["captions"],
+                                       st["captions"] != "off", log, prog, st["mode"], job.get("webcam"), st.get("narration"), st.get("censor"), out_info={})
             finally: render.DRAFT.on = False
             P.update(state="done", f=1.0, note="Ready", file=f"clips/{out.name}", t=time.time())
         except Exception as e:
@@ -513,7 +465,9 @@ def rerender(jid, ids):
             update(jid, lambda j: j.update(state="running", stage=3))
             T.plan(["Find webcam"] + [f"Clip {i}" for i in ids])
             tr = analyze.load_transcript(JOBS / jid / "transcript.json")
-            render_all(jid, tr, _logger(jid), only=set(ids))
+            from .workload import media_worker
+            with media_worker():
+                render_all(jid, tr, _logger(jid), only=set(ids))
             try: extras.write_otio(load(jid), JOBS / jid)
             except Exception: pass
             T.finish_all()

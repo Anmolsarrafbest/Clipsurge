@@ -1,4 +1,5 @@
 import json
+import socket
 import subprocess
 import sys
 import tempfile
@@ -128,6 +129,9 @@ class TestFullUploadPlan(unittest.TestCase):
             self.assertEqual(rules.plan("unused", "fortnite", 180, action)[0], "elimination-streak")
         with mock.patch.object(rules, "world_war_z_results", return_value=events[2:]):
             self.assertEqual(rules.plan("unused", "world-war-z", 180, action)[0], "mission-result")
+        distant = [dict(events[0], time=10), dict(events[1], time=70)]
+        with mock.patch.object(rules, "fortnite_eliminations", return_value=distant):
+            self.assertEqual(rules.plan("unused", "fortnite", 180, action)[0], "elimination-with-context")
         box = [[1, 1], [8, 1], [8, 8], [1, 8]]
         green = np.full((10, 10, 3), (0, 255, 0), dtype=np.uint8)
         pale = np.full((10, 10, 3), 230, dtype=np.uint8)
@@ -184,6 +188,74 @@ class TestFullUploadPlan(unittest.TestCase):
                 self.assertEqual(run_gameplay.run_nightly(inputs, root / "output", root, 0, True), 0)
             full.assert_not_called()
             short.assert_not_called()
+
+    def test_scheduled_upload_safety_across_runs(self):
+        for scenario in ("local-only", "renamed-exclusion", "dns", "timeout", "missing-token", "changed-reel"):
+            with self.subTest(scenario=scenario), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                inputs = root / "input"
+                sources = inputs / "Top 10"
+                sources.mkdir(parents=True)
+                source, reel = sources / "video.mp4", root / "reel.mp4"
+                source.write_bytes(b"recording")
+                reel.write_bytes(b"approved reel")
+                state_file = root / "processed.json"
+                config = {"youtube_privacy": "private", "upload_full_video": scenario == "local-only"}
+                item = {
+                    "source_path": str(source),
+                    "status": "awaiting-upload",
+                    "fingerprint": run_gameplay.file_fingerprint(source),
+                    "version": [source.stat().st_size, source.stat().st_mtime_ns],
+                    "reel": str(reel),
+                    "reel_fingerprint": run_gameplay.file_fingerprint(reel),
+                }
+                if scenario == "renamed-exclusion":
+                    renamed = source.with_name("renamed.mp4")
+                    source.rename(renamed)
+                    config["preview_only"] = [str(renamed)]
+                if scenario == "changed-reel":
+                    reel.write_bytes(b"different video")
+                (root / "config.json").write_text(json.dumps(config), encoding="utf-8")
+                if scenario != "local-only":
+                    state_file.write_text(json.dumps({str(source): item}), encoding="utf-8")
+                failure = {"dns": [socket.gaierror(), "RECOVERED"],
+                           "timeout": [TimeoutError()], "missing-token": []}.get(scenario)
+                if failure is None:
+                    failure = AssertionError("unexpected upload")
+                with (
+                    mock.patch.object(run_gameplay, "ROOT", root),
+                    mock.patch.object(youtube_upload, "ready", return_value=scenario != "missing-token"),
+                    mock.patch.object(youtube_upload, "upload", side_effect=failure) as short,
+                    mock.patch.object(youtube_upload, "upload_full_video") as full,
+                ):
+                    args = (inputs, root / "out", root, 0)
+                    first = run_gameplay.run_nightly(*args, allow_upload=scenario != "local-only")
+                    second = run_gameplay.run_nightly(*args, allow_upload=True)
+                self.assertEqual(short.call_count, {"dns": 2, "timeout": 1}.get(scenario, 0))
+                full.assert_not_called()
+                if scenario == "dns":
+                    self.assertEqual((first, second), (1, 0))
+                if scenario == "missing-token":
+                    self.assertEqual((first, second), (1, 1))
+
+    def test_resumable_session_is_saved_and_reused(self):
+        request = mock.Mock(resumable_uri=None)
+
+        def interrupted(**kwargs):
+            request.resumable_uri = "https://example.invalid/session"
+            raise TimeoutError()
+
+        saved = mock.Mock()
+        request.next_chunk.side_effect = interrupted
+        with self.assertRaises(TimeoutError):
+            youtube_upload.send_video(request, None, saved)
+        saved.assert_called_once_with("https://example.invalid/session")
+
+        resumed = mock.Mock()
+        resumed.next_chunk.return_value = (None, {"id": "VIDEO"})
+        self.assertEqual(youtube_upload.send_video(resumed, saved.call_args.args[0], saved), "VIDEO")
+        self.assertEqual(resumed.resumable_uri, "https://example.invalid/session")
+        self.assertTrue(resumed._in_error_state)
 
     def test_recording_versions_and_csv_failure(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -250,7 +322,7 @@ class TestFullUploadPlan(unittest.TestCase):
                 upload_order.append(("long", source.name))
                 return f"FULL_{len(full_calls)}"
 
-            def fake_short(reel, game, privacy, full_video_id=None):
+            def fake_short(reel, game, privacy, full_video_id=None, **kwargs):
                 short_calls.append((Path(reel).parent.name, full_video_id))
                 upload_order.append(("short", Path(reel).parent.name))
                 return f"SHORT_{len(short_calls)}"
@@ -265,11 +337,10 @@ class TestFullUploadPlan(unittest.TestCase):
                 mock.patch.object(youtube_upload, "upload_full_video", side_effect=fake_full),
                 mock.patch.object(youtube_upload, "upload", side_effect=fake_short),
                 mock.patch.object(youtube_upload, "link_full_video_in_short", return_value=True),
-                mock.patch.object(run_gameplay.time, "strftime", side_effect=[
-                    "2026-12-12", "2026-12-12", "2026-12-13", "2026-12-14",
-                ]),
+                mock.patch.object(run_gameplay.time, "strftime") as local_day,
             ):
-                for count in (2, 2, 4, 5):
+                for day, count in zip(("12", "12", "13", "14"), (2, 2, 4, 5)):
+                    local_day.return_value = f"2026-12-{day}"
                     rc = run_gameplay.run_nightly(td / "input", out, st, minimum_age=0, allow_upload=True)
                     self.assertEqual(rc, 0)
                     self.assertEqual(len(upload_order), count)

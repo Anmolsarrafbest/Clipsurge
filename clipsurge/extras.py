@@ -318,10 +318,12 @@ def comment_signal(url, duration, log, min_hits=6):
 OCR_HITS = re.compile(r"(kill|elimin|victory|winner|you win|ace|clutch|headshot|knock|"
                       r"defeat|wasted|level up|champion|double|triple|quad|penta|mvp|"
                       r"round won|match point|first blood|boss)", re.I)
-OCR_KILL = re.compile(r"(kill|elimin|knocked|downed|headshot|squad wipe|wiped|ace|clutch|"
-                      r"double|triple|quad|penta|first blood|victory|winner|you win|"
-                      r"extracted|extraction|mission complete|boss defeated|challenge completed|"
-                      r"defeat|wasted|mvp|round won|match point)", re.I)
+OCR_KILL = re.compile(
+    r"\b(?:kills?|elimination|eliminated|knocked(?: down)?|downed|headshot|squad wipe|"
+    r"ace|clutch|(?:double|triple|quad|penta) kill|first blood|victory|winner|you win|"
+    r"extracted|mission complete(?:d)?|boss defeated|challenge completed|"
+    r"wasted|mvp|round won|match point)\b", re.I,
+)
 OCR_DAMAGE = re.compile(r"(?:\b[1-9]\d{4,}\b|(?:crit|critical|dmg|damage)\s*[:+]?\s*\d{3,})", re.I)
 
 def classify_ocr_lines(res, frame_h=540):

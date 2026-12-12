@@ -10,6 +10,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from threading import Timer
 from uuid import uuid4
 
 import cv2
@@ -19,7 +20,7 @@ ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT.parent))
 sys.path.insert(0, str(ROOT.parent / "AutoHighlights"))
 from clipsurge.workload import check_render_space, media_worker
-from auto_highlights import detect
+from auto_highlights import detect, load_feed_templates
 import game_presets
 
 VIDEO_TYPES = {".mp4", ".mkv", ".mov", ".webm", ".m4v", ".avi"}
@@ -51,6 +52,14 @@ def file_fingerprint(path):
     return f"{sz}:{h.hexdigest()[:16]}"
 
 
+def reel_digest(path):
+    with Path(path).open("rb") as stream:
+        checksum = hashlib.sha256()
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            checksum.update(block)
+    return checksum.hexdigest()
+
+
 def motion_scores(source):
     command = ["ffmpeg","-v","error","-nostdin","-threads","4","-i",str(source),"-an",
                "-vf","fps=2,scale=96:54:flags=area,format=gray","-threads","1","-f","rawvideo","-"]
@@ -72,11 +81,24 @@ def motion_scores(source):
 
 
 def audio_scores(source):
-    process = subprocess.run(["ffmpeg","-v","error","-nostdin","-i",str(source),"-vn",
-        "-ac","1","-ar","4000","-f","s16le","-"], check=True, capture_output=True, timeout=3600)
-    samples = np.frombuffer(process.stdout, dtype="<i2")
-    samples = samples[:len(samples)//2000*2000].astype(np.float32).reshape(-1,2000)
-    return np.sqrt(np.mean(samples*samples,axis=1))/32768
+    command = ["ffmpeg", "-v", "error", "-nostdin", "-i", str(source), "-vn",
+               "-ac", "1", "-ar", "4000", "-f", "s16le", "-"]
+    batches = []
+    with subprocess.Popen(command, stdout=subprocess.PIPE) as process:
+        timeout = Timer(3600, process.kill)
+        timeout.daemon = True
+        timeout.start()
+        try:
+            while data := process.stdout.read(4000 * 256):
+                samples = np.frombuffer(data[:len(data) // 4000 * 4000], dtype="<i2")
+                if samples.size:
+                    blocks = samples.astype(np.float32).reshape(-1, 2000)
+                    batches.append(np.sqrt(np.mean(blocks * blocks, axis=1)) / 32768)
+            if process.wait():
+                raise RuntimeError("Audio analysis failed")
+        finally:
+            timeout.cancel()
+    return np.concatenate(batches) if batches else np.empty(0, dtype=np.float32)
 
 
 def scale_signal(signal):
@@ -131,10 +153,7 @@ def run_recording(source, game, output, previous=None):
             print("Delta Force kill-feed detection requires a 16:9 recording.", flush=True)
             return "no-highlights", None
         print("Scanning for masterDARK on the attacker side of the kill feed.", flush=True)
-        template = cv2.imread(str(ROOT.parent / "AutoHighlights" / "masterdark-template.png"), cv2.IMREAD_GRAYSCALE)
-        if template is None:
-            raise RuntimeError("The local masterDARK kill-feed template is missing")
-        kills = detect(source, cv2.Laplacian(template, cv2.CV_32F))
+        kills = detect(source, load_feed_templates(ROOT.parent / "AutoHighlights"))
         reels = game_presets.delta_force_reels(kills, duration)
         if not reels:
             return "no-highlights", None
@@ -180,6 +199,8 @@ def run_recording(source, game, output, previous=None):
             "elimination-with-context": "Elimination banner",
             "mission-result": "Mission completion banner",
             "big-damage": "Large combat-area number near an action peak",
+            "verified-damage": "Combat-area number confirmed on adjacent frames",
+            "quest-complete": "Quest or challenge completion banner",
             "story-or-event": "Completion text or lower-screen dialogue",
             "combat-burst": "Motion and audio only",
             "arena-action": "Motion and audio only",
@@ -214,7 +235,7 @@ def write_history_csv(state_dir, state):
     csv_path = state_dir / "upload-history.csv"
     tmp = csv_path.with_suffix(".tmp")
     fields = ["date", "video_type", "game", "filename", "status", "full_uploaded", "short_uploaded",
-              "full_youtube_url", "short_youtube_url", "source_exists", "source_path"]
+              "full_youtube_url", "short_youtube_url", "source_exists", "source_path", "full_upload_attempt", "upload_error"]
     rows = []
     for key, item in state.items():
         if key == "_meta" or not isinstance(item, dict):
@@ -235,6 +256,8 @@ def write_history_csv(state_dir, state):
             "short_youtube_url": f"https://www.youtube.com/shorts/{short_id}" if short_id else "",
             "source_exists": "yes" if Path(src_str).is_file() else "deleted",
             "source_path": src_str,
+            "full_upload_attempt": item.get("full_upload_attempt", ""),
+            "upload_error": item.get("upload_error", ""),
         })
     rows.sort(key=lambda r: (r["date"], r["game"], r["filename"]), reverse=True)
     with tmp.open("w", encoding="utf-8-sig", newline="") as fh:
@@ -282,12 +305,25 @@ def _run_nightly(input_root, output_root, state_dir, minimum_age, allow_upload):
     long_form_playlist = config.get("long_form_playlist", "Highlights")
     long_form_folders = {f.casefold() for f in config.get("long_form_folders", ["Long Form", "Top 10", "Compilations"])}
     daily_limit = int(config.get("daily_upload_attempt_limit", 100))
-    quota_day = datetime.now(ZoneInfo("America/Los_Angeles")).date().isoformat()
+    max_shorts = int(config.get("max_shorts_per_day", 3))
+    daily_shorts = meta.setdefault("shorts_by_date", {})
+    pacific = ZoneInfo("America/Los_Angeles")
     max_full_per_day = int(config.get("max_full_uploads_per_day", 1) or 1)
     today_key = time.strftime("%Y-%m-%d")
     excluded_paths = preview_only | {
         str(Path(name).resolve()).casefold() for name in config.get("never_upload", [])
     }
+    saved_exclusions = set(meta.get("excluded_fingerprints", ()))
+    blocked_fps = saved_exclusions.copy()
+    for path in config.get("preview_only", []) + config.get("never_upload", []):
+        if Path(path).is_file():
+            blocked_fps.add(file_fingerprint(path))
+    for item in state.values():
+        if not isinstance(item, dict) or not item.get("fingerprint") or not item.get("source_path"):
+            continue
+        if str(Path(item["source_path"]).resolve()).casefold() in excluded_paths:
+            blocked_fps.add(item["fingerprint"])
+    meta["excluded_fingerprints"] = sorted(blocked_fps)
     upload_failed = False
 
     def excluded(key, item):
@@ -295,9 +331,11 @@ def _run_nightly(input_root, output_root, state_dir, minimum_age, allow_upload):
         parent = state.get(parent_key, {})
         source = item.get("source_path") or parent.get("source_path") or parent_key
         return (parent_key in excluded_paths or str(Path(source).resolve()).casefold() in excluded_paths
-                or item.get("never_upload") or parent.get("never_upload"))
+                or item.get("never_upload") or parent.get("never_upload")
+                or item.get("fingerprint") in blocked_fps or parent.get("fingerprint") in blocked_fps)
 
     def reserve_upload():
+        quota_day = datetime.now(pacific).date().isoformat()
         used = int(daily_attempts.get(quota_day, 0))
         if used >= daily_limit:
             print(f"Daily upload attempt limit reached ({used}/{daily_limit}).", flush=True)
@@ -324,16 +362,18 @@ def _run_nightly(input_root, output_root, state_dir, minimum_age, allow_upload):
         if time.time() - stat.st_mtime < minimum_age:
             continue
         identity = str(source.resolve()).casefold()
-        if identity in excluded_paths or state.get(identity, {}).get("never_upload"):
+        if identity in excluded_paths:
             continue
         version = [stat.st_size,stat.st_mtime_ns]
         if state.get(identity,{}).get("version") == version:
             continue
         fp = file_fingerprint(source)
+        if fp in blocked_fps:
+            continue
         if fp in known_fps:
             prior_recording = known_fps[fp]
             prior_source = prior_recording.get("source_path")
-            if prior_source and not Path(prior_source).is_file():
+            if prior_source and (not Path(prior_source).is_file() or file_fingerprint(prior_source) != fp):
                 prior_recording["source_path"] = str(source.resolve())
                 for item in state.values():
                     if isinstance(item, dict) and item.get("source_path") == prior_source:
@@ -352,6 +392,7 @@ def _run_nightly(input_root, output_root, state_dir, minimum_age, allow_upload):
             state[identity] = {
                 "version": version,
                 "fingerprint": fp,
+                "never_upload": not allow_upload,
                 "date": today_key,
                 "source_path": str(source.resolve()),
                 "video_type": "long_form_highlight",
@@ -381,11 +422,13 @@ def _run_nightly(input_root, output_root, state_dir, minimum_age, allow_upload):
             state[identity] = {
                 "version": version,
                 "fingerprint": fp,
+                "never_upload": not allow_upload,
                 "date": today_key,
                 "source_path": str(source.resolve()),
                 "video_type": "gameplay_recording",
                 "status": result,
                 "reel": reel,
+                "reel_fingerprint": reel_digest(reel) if reel else None,
                 "game": game,
                 "preset": metadata.get("mode"),
             }
@@ -393,6 +436,7 @@ def _run_nightly(input_root, output_root, state_dir, minimum_age, allow_upload):
                 state[f"{identity}#{target.name}-{index}"] = {
                     **state[identity], "reel": extra, "recording_key": identity,
                     "fingerprint": None,
+                    "reel_fingerprint": reel_digest(extra),
                 }
             known_fps[fp] = state[identity]
             save_state(state_file,state)
@@ -400,8 +444,23 @@ def _run_nightly(input_root, output_root, state_dir, minimum_age, allow_upload):
         except Exception as exc:
             print(f"{relative}: failed; will retry next run: {exc}",file=sys.stderr,flush=True)
 
+    if blocked_fps != saved_exclusions:
+        save_state(state_file, state)
+    publishing = allow_upload and youtube_upload.ready()
+    credentials_needed = any(
+        key != "_meta" and isinstance(item, dict) and not excluded(key, item)
+        and (item.get("status") == "awaiting-upload" or
+             (upload_full and not item.get("full_youtube_id") and not item.get("recording_key")
+              and item.get("full_upload_attempt") in (None, "started", "retry")
+              and (item.get("status") == "long_form_pending" or item.get("youtube_id"))))
+        for key, item in state.items()
+    )
+    if allow_upload and not publishing and credentials_needed:
+        print("YouTube authorization is missing. Run the authorization command to reconnect.", file=sys.stderr, flush=True)
+        upload_failed = True
+
     # Publish source recordings before their derived Shorts.
-    if upload_full and allow_upload and youtube_upload.ready():
+    if upload_full and publishing:
         sources_with_reels = {
             item["recording_key"] for item in state.values()
             if isinstance(item, dict) and item.get("recording_key") and item.get("reel")
@@ -410,14 +469,17 @@ def _run_nightly(input_root, output_root, state_dir, minimum_age, allow_upload):
         pending_long = [
             (k, it) for k, it in state.items()
             if k != "_meta" and isinstance(it, dict) and not it.get("full_youtube_id") and not it.get("recording_key")
-            and not excluded(k, it) and not it.get("full_upload_attempt")
+            and not excluded(k, it)
+            and (it.get("full_upload_attempt") in (None, "retry") or
+                 (it.get("full_upload_attempt") == "started" and it.get("full_session")))
             and (it.get("video_type") == "long_form_highlight"
-                 or (it.get("reel") and it.get("status") != "highlight-needs-review") or k in sources_with_reels or bool(it.get("youtube_id")))
+                 or (it.get("reel") and it.get("status") not in {"highlight-needs-review", "reel-changed"}) or k in sources_with_reels or bool(it.get("youtube_id")))
         ]
         # Prioritize recordings with derived Shorts, then standalone highlights.
         pending_long.sort(key=lambda kv: (1 if kv[1].get("video_type") == "long_form_highlight" else 0, kv[1].get("date") or ""))
         for key, item in pending_long:
-            used_full = int(daily_full.get(today_key, 0))
+            upload_date = time.strftime("%Y-%m-%d")
+            used_full = int(daily_full.get(upload_date, 0))
             if max_full_per_day > 0 and used_full >= max_full_per_day:
                 print(f"Daily long-form upload limit ({max_full_per_day}/day) reached for {today_key}; remaining deferred to next day.", flush=True)
                 break
@@ -437,15 +499,25 @@ def _run_nightly(input_root, output_root, state_dir, minimum_age, allow_upload):
                 sj = Path(item["reel"]).parent / "source.json"
                 if sj.is_file():
                     meta_json = json.loads(sj.read_text(encoding="utf-8"))
-            if not reserve_upload():
+            if not item.get("full_session") and not reserve_upload():
                 break
             item["full_upload_attempt"] = "started"
             save_state(state_file, state)
 
             def record_full_id(video_id):
                 item["full_youtube_id"] = video_id
+                if is_highlight:
+                    item["status"] = "long_form_uploaded"
+                elif item.get("youtube_id"):
+                    item["status"] = "fully_uploaded"
                 item.pop("full_upload_attempt", None)
-                daily_full[today_key] = used_full + 1
+                item.pop("full_session", None)
+                item.pop("upload_error", None)
+                daily_full[upload_date] = used_full + 1
+                save_state(state_file, state)
+
+            def save_full_session(uri):
+                item["full_session"] = uri
                 save_state(state_file, state)
 
             try:
@@ -459,6 +531,8 @@ def _run_nightly(input_root, output_root, state_dir, minimum_age, allow_upload):
                     thumb_timestamp=meta_json.get("start"),
                     work_dir=Path(item["reel"]).parent if item.get("reel") else None,
                     on_uploaded=record_full_id,
+                    session_uri=item.get("full_session"),
+                    save_session=save_full_session,
                 )
                 if not item.get("full_youtube_id"):
                     record_full_id(full_id)
@@ -491,12 +565,13 @@ def _run_nightly(input_root, output_root, state_dir, minimum_age, allow_upload):
             except Exception as exc:
                 upload_failed = True
                 if not item.get("full_youtube_id"):
-                    item["full_upload_attempt"] = "needs-review"
+                    item["full_upload_attempt"] = youtube_upload.upload_failure(exc, bool(item.get("full_session")))
+                    item["upload_error"] = type(exc).__name__
                     save_state(state_file, state)
-                print(f"Long-form upload requires review ({type(exc).__name__}): {exc}", file=sys.stderr, flush=True)
+                print(f"Long-form upload failed ({type(exc).__name__}); state: {item.get('full_upload_attempt', 'uploaded')}", file=sys.stderr, flush=True)
 
     # Publish Shorts once their source recording has a YouTube ID.
-    if allow_upload and youtube_upload.ready():
+    if publishing:
         for key, item in list(state.items()):
             if key == "_meta" or not isinstance(item, dict):
                 continue
@@ -505,27 +580,58 @@ def _run_nightly(input_root, output_root, state_dir, minimum_age, allow_upload):
             reel = item.get("reel")
             if not reel or not Path(reel).is_file():
                 continue
-            if excluded(key, item) or item.get("status") != "awaiting-upload":
+            resumable = item.get("status") == "upload-started" and item.get("short_session")
+            if excluded(key, item) or (item.get("status") != "awaiting-upload" and not resumable):
                 continue
+            expected_fingerprint = item.get("reel_fingerprint")
+            actual_fingerprint = (file_fingerprint(reel) if expected_fingerprint and ":" in expected_fingerprint
+                                  else reel_digest(reel))
+            if expected_fingerprint and expected_fingerprint != actual_fingerprint:
+                item["status"] = "reel-changed"
+                item["upload_error"] = "Rendered file changed"
+                print(f"Rendered file changed; holding Short: {Path(reel).name}", file=sys.stderr, flush=True)
+                save_state(state_file, state)
+                upload_failed = True
+                continue
+            item["reel_fingerprint"] = actual_fingerprint
             parent = state.get(item.get("recording_key"), {})
             if parent.get("version") == item.get("version") and parent.get("full_youtube_id"):
                 item["full_youtube_id"] = parent["full_youtube_id"]
             if upload_full and not item.get("full_youtube_id"):
                 print(f"Waiting for the full recording before uploading {Path(reel).name}.", flush=True)
                 continue
-            if not reserve_upload():
+            upload_date = time.strftime("%Y-%m-%d")
+            short_count = int(daily_shorts.get(upload_date, 0))
+            if max_shorts > 0 and short_count >= max_shorts:
+                print("Daily Shorts limit reached.", flush=True)
+                break
+            if not item.get("short_session") and not reserve_upload():
                 break
             item["status"] = "upload-started"
             save_state(state_file, state)
+            def save_short_session(uri):
+                item["short_session"] = uri
+                save_state(state_file, state)
+
             try:
-                video_id = youtube_upload.upload(Path(reel), item.get("game") or "Gaming", privacy, full_video_id=item.get("full_youtube_id"))
+                video_id = youtube_upload.upload(
+                    Path(reel), item.get("game") or "Gaming", privacy,
+                    full_video_id=item.get("full_youtube_id"),
+                    session_uri=item.get("short_session"), save_session=save_short_session,
+                )
             except Exception as exc:
                 upload_failed = True
-                item["status"] = "upload-needs-review"
+                outcome = youtube_upload.upload_failure(exc, bool(item.get("short_session")))
+                item["status"] = {"retry": "awaiting-upload", "review": "upload-needs-review",
+                                  "invalid": "upload-invalid"}[outcome]
+                item["upload_error"] = type(exc).__name__
                 save_state(state_file, state)
-                print(f"YouTube Short upload needs review ({type(exc).__name__}); check YouTube Studio.", file=sys.stderr, flush=True)
+                print(f"YouTube Short upload failed ({type(exc).__name__}); state: {item['status']}", file=sys.stderr, flush=True)
                 continue
             item["youtube_id"] = video_id
+            item.pop("short_session", None)
+            item.pop("upload_error", None)
+            daily_shorts[upload_date] = short_count + 1
             item["status"] = ("fully_uploaded" if (item.get("full_youtube_id") or not upload_full) else "short_only (full_pending)")
             save_state(state_file, state)
             print(f"Uploaded Short ({privacy}): https://www.youtube.com/shorts/{video_id}", flush=True)
@@ -538,6 +644,15 @@ def _run_nightly(input_root, output_root, state_dir, minimum_age, allow_upload):
 
     if not found and not any(k != "_meta" and isinstance(v, dict) and not v.get("full_youtube_id") for k, v in state.items()):
         print("No new settled gameplay recordings.",flush=True)
+    unresolved = [item for key, item in state.items() if isinstance(item, dict)
+                  and key != "_meta" and not excluded(key, item)
+                  and (item.get("status") == "upload-needs-review"
+                       or (item.get("status") == "upload-started" and not item.get("short_session"))
+                       or item.get("full_upload_attempt") in {"review", "needs-review"}
+                       or (item.get("full_upload_attempt") == "started" and not item.get("full_session")))]
+    if allow_upload and unresolved:
+        print(f"{len(unresolved)} upload(s) have uncertain outcomes. Check YouTube Studio before retrying.", file=sys.stderr, flush=True)
+        upload_failed = True
     if upload_failed or processed < found:
         return 1
     return 0
@@ -551,7 +666,10 @@ def main():
     parser.add_argument("--output",type=Path,default=ROOT/"exports")
     parser.add_argument("--state",type=Path,default=ROOT/"state")
     parser.add_argument("--minimum-age",type=int,default=MIN_AGE_SECONDS)
-    parser.add_argument("--local-only",action="store_true",help=argparse.SUPPRESS)
+    parser.add_argument("--local-only", action="store_true",
+                        help="Keep new recordings and reels out of the automatic upload queue")
+    parser.add_argument("--approve-reel", type=Path,
+                        help="Queue a specific review-only reel for the next scheduled run")
     args = parser.parse_args()
     args.state.mkdir(parents=True,exist_ok=True)
     with (args.state/"run.lock").open("a+b") as lock:
@@ -561,6 +679,20 @@ def main():
         except OSError:
             print("Another gameplay scan is already running.")
             return 0
+        if args.approve_reel:
+            if args.local_only:
+                parser.error("--approve-reel cannot be combined with --local-only")
+            state_file = args.state / "processed.json"
+            state = json.loads(state_file.read_text("utf-8")) if state_file.is_file() else {}
+            for item in state.values():
+                if (isinstance(item, dict) and item.get("reel")
+                        and Path(item["reel"]).resolve() == args.approve_reel.resolve()
+                        and item.get("status") == "highlight-needs-review"
+                        and not item.get("never_upload")):
+                    item["status"] = "awaiting-upload"
+                    save_state(state_file, state)
+                    return 0
+            parser.error("No eligible review-only reel matches that path")
         return run_nightly(args.input,args.output,args.state,args.minimum_age,not args.local_only)
 
 

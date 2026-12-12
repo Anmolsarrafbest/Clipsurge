@@ -1,3 +1,4 @@
+# Copyright (c) 2026 unlimitedera. All Rights Reserved.
 """Lightweight rules shared by desktop and scheduled gameplay detection."""
 import re
 
@@ -6,7 +7,7 @@ MENU_TEXT = re.compile(
     r"pause|resume game|quit to|main menu|connecting|battle pass|equipped|loadout)\b|loading\.{2,}",
     re.I,
 )
-PLAYER_DEFEAT = re.compile(r"\b(?:eliminated\s*by|you (?:were|have been) (?:eliminated|killed)|you placed)\b", re.I)
+PLAYER_DEFEAT = re.compile(r"\b(?:eliminated\s*by|you (?:were|have been) (?:eliminated|killed)|you placed|defeat|no victory|not victorious)\b", re.I)
 GAME_RESULTS = {
     "fortnite": (r"\bvictory\s+royale\b",),
     "world war z": (r"\bmission (?:complete|completed|success)\b", r"\b(?:team|mission) victory\b"),

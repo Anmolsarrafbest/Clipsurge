@@ -1451,6 +1451,33 @@ def outline_redo(jid: str, lang: str = "en"):
     try: return outline.redo(jid, lang if lang in ("en", "ar") else "en")
     except FileNotFoundError: raise HTTPException(404, "No such video")
 
+@app.api_route("/api/jobs/{jid}/source-video", methods=["GET", "HEAD"])
+def source_video(jid: str):
+    """Serve only the current source registered for this job."""
+    if not re.fullmatch(r"[a-zA-Z0-9_-]+", jid):
+        raise HTTPException(404)
+    try:
+        job = jobs.load(jid)
+    except FileNotFoundError:
+        raise HTTPException(404)
+    name = job.get("video")
+    if not name:
+        raise HTTPException(404)
+    job_dir = (JOBS / jid).resolve()
+    source = (job_dir / name).resolve()
+    if not source.is_relative_to(job_dir):
+        try:
+            reference = json.loads((job_dir / "source_ref.json").read_text("utf-8"))
+            original = Path(reference["path"]).resolve()
+        except (OSError, ValueError, KeyError, TypeError):
+            raise HTTPException(404)
+        if source != original:
+            raise HTTPException(404)
+    if not source.is_file():
+        raise HTTPException(404)
+    return FileResponse(source)
+
+
 @app.get("/files/{jid}/{path:path}")
 def files(jid: str, path: str):
     p = (JOBS / jid / path).resolve()

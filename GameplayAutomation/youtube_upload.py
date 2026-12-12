@@ -1,6 +1,7 @@
 """Dedicated OAuth and upload for GameplayAutomation."""
 import json
 import re
+import socket
 import subprocess
 import sys
 from pathlib import Path
@@ -8,7 +9,11 @@ from pathlib import Path
 from google.oauth2.credentials import Credentials
 from google_auth_oauthlib.flow import InstalledAppFlow
 from googleapiclient.discovery import build
-from googleapiclient.http import MediaFileUpload
+from googleapiclient.http import HttpRequest, MediaFileUpload
+from google.auth.exceptions import RefreshError
+from googleapiclient.errors import HttpError
+from httplib2 import Http, ServerNotFoundError
+from google_auth_httplib2 import AuthorizedHttp
 
 ROOT = Path(__file__).resolve().parent
 SECRETS = ROOT / "youtube-secrets"
@@ -37,7 +42,67 @@ def authorize():
 
 def _client():
     auth = Credentials.from_authorized_user_file(str(TOKEN))
-    return build("youtube", "v3", credentials=auth, cache_discovery=False)
+    return build("youtube", "v3", http=AuthorizedHttp(auth, http=Http(timeout=60)), cache_discovery=False)
+
+
+def upload_failure(error, has_session):
+    """Classify failures where retrying cannot create another video."""
+    if isinstance(error, (socket.gaierror, ServerNotFoundError, ConnectionRefusedError, RefreshError)):
+        return "retry"
+    if isinstance(error, HttpError):
+        status = error.resp.status
+        reason = str(getattr(error, "error_details", None) or error.reason)
+        if status in (401, 429) or any(code in reason for code in
+                                      ("quotaExceeded", "dailyLimitExceeded", "uploadLimitExceeded", "rateLimitExceeded")):
+            return "retry"
+        if status in (400, 413, 415):
+            return "invalid"
+        if status in (403, 404, 410):
+            return "review"
+    return "retry" if has_session else "review"
+
+
+class UploadTransport:
+    """Record a session before the first media chunk can be sent."""
+
+    def __init__(self, http, remember):
+        self.http = http
+        self.remember = remember
+
+    def request(self, uri, method="GET", **kwargs):
+        response, content = self.http.request(uri, method, **kwargs)
+        if ((method == "POST" and response.status == 200) or response.status == 308):
+            if response.get("location"):
+                self.remember(response["location"])
+        return response, content
+
+
+def send_video(request, session_uri, save_session, report=None):
+    """Persist the resumable URL and query the server offset when resuming."""
+    if session_uri:
+        request.resumable_uri = session_uri
+        request._in_error_state = True
+    response = None
+    known_uri = session_uri
+
+    def remember(uri):
+        nonlocal known_uri
+        if uri and uri != known_uri:
+            if save_session is not None:
+                save_session(uri)
+            known_uri = uri
+
+    kwargs = {"num_retries": 3}
+    if isinstance(request, HttpRequest):
+        kwargs["http"] = UploadTransport(request.http, remember)
+    while response is None:
+        try:
+            status, response = request.next_chunk(**kwargs)
+        finally:
+            remember(getattr(request, "resumable_uri", None))
+        if status and report:
+            report(int(status.progress() * 100))
+    return response["id"]
 
 
 def _clean_title(raw_name, game):
@@ -133,6 +198,8 @@ def upload_full_video(
     work_dir=None,
     tags=None,
     on_uploaded=None,
+    session_uri=None,
+    save_session=None,
 ):
     """Upload a full recording via resumable API upload, set a generated thumbnail, and add to `playlist_name`."""
     source_path = Path(source_path)
@@ -163,16 +230,15 @@ def upload_full_video(
             },
             media_body=media,
         )
-        response = None
         last_pct = -10
-        while response is None:
-            status, response = request.next_chunk(num_retries=5)
-            if status:
-                pct = int(status.progress() * 100)
-                if pct >= last_pct + 10:
-                    print(f"Full video upload: {pct}%", flush=True)
-                    last_pct = pct
-        video_id = response["id"]
+
+        def report(percent):
+            nonlocal last_pct
+            if percent >= last_pct + 10:
+                print(f"Full video upload: {percent}%", flush=True)
+                last_pct = percent
+
+        video_id = send_video(request, session_uri, save_session, report)
         if on_uploaded is not None:
             on_uploaded(video_id)
 
@@ -202,7 +268,7 @@ def upload_full_video(
         return video_id
 
 
-def upload(reel, game, privacy, full_video_id=None):
+def upload(reel, game, privacy, full_video_id=None, *, session_uri=None, save_session=None):
     metadata_path = Path(reel).parent / "source.json"
     metadata = json.loads(metadata_path.read_text(encoding="utf-8")) if metadata_path.is_file() else {}
     game_tag = "".join(character for character in game.title() if character.isalnum())
@@ -220,10 +286,7 @@ def upload(reel, game, privacy, full_video_id=None):
             },
             media_body=media,
         )
-        response = None
-        while response is None:
-            _, response = request.next_chunk(num_retries=5)
-        return response["id"]
+        return send_video(request, session_uri, save_session)
 
 
 def link_full_video_in_short(short_id, full_video_id):
