@@ -20,7 +20,8 @@ def detect(source, template):
         "-an", "-vf", f"fps={fps}:start_time=0,scale=1920:1080,crop={width}:{height}:1450:70,format=gray",
         "-threads", "1", "-f", "rawvideo", "-pix_fmt", "gray", "-"
     ]
-    tracks = []
+    active = []
+    confirmed = []
     with subprocess.Popen(command, stdout=subprocess.PIPE) as decoder:
         index = 0
         while data := decoder.stdout.read(width * height):
@@ -33,28 +34,57 @@ def detect(source, template):
             # The victim name is right-aligned. Use it to reject self-eliminations.
             right_scores = scores[:, 306:]
             left_scores = scores[:, :300]
+            matches = []
             for _ in range(4):
                 _, confidence, _, (x, y) = cv2.minMaxLoc(left_scores)
                 if confidence < 0.57:
                     break
                 left_scores[max(0, y-17):y+18] = -1
-                if np.max(right_scores[max(0, y-7):y+8]) >= 0.48:
-                    continue
-                prior = next((track for track in reversed(tracks)
-                              if 0 < time-track["last"] <= 1
-                              and abs(x-track["x"]) <= 3
-                              and y >= track["y"]-15), None)
-                if prior is None:
-                    tracks.append(dict(time=time, last=time, x=x, y=y, hits=1, confidence=confidence))
-                else:
-                    prior.update(last=time, x=x, y=y, hits=prior["hits"]+1,
-                                 confidence=max(confidence, prior["confidence"]))
+                if np.max(right_scores[max(0, y-7):y+8]) < 0.48:
+                    matches.append((x, y, confidence))
+            active = update_feed_tracks(active, confirmed, time, matches)
             index += 1
             if index % (fps*60) == 0:
                 print(f"Scanned {int(time)//60 + 1} minute(s)", flush=True)
         if decoder.wait():
             raise RuntimeError("FFmpeg could not decode the recording.")
-    return [track for track in tracks if track["hits"] >= 2 and track["confidence"] >= 0.68]
+    confirmed.extend(track for track in active if confirmed_track(track))
+    return sorted(confirmed, key=lambda track: track["time"])
+
+
+def confirmed_track(track):
+    return track["hits"] >= 2 and track["confidence"] >= 0.68
+
+
+def update_feed_tracks(active, confirmed, time, matches):
+    """Associate each feed row with at most one track per sampled frame."""
+    recent = []
+    for track in active:
+        if time - track["last"] <= 1:
+            recent.append(track)
+        elif confirmed_track(track):
+            confirmed.append(track)
+    pairs = []
+    for row, (x, y, _) in enumerate(matches):
+        for index, track in enumerate(recent):
+            dx, dy = abs(x - track["x"]), y - track["y"]
+            if dx <= 3 and -15 <= dy <= 48:
+                pairs.append((abs(dy), dx, time - track["last"], row, index))
+    updated_rows = set()
+    updated_tracks = set()
+    for _, _, _, row, index in sorted(pairs):
+        if row in updated_rows or index in updated_tracks:
+            continue
+        x, y, confidence = matches[row]
+        track = recent[index]
+        track.update(last=time, x=x, y=y, hits=track["hits"] + 1,
+                     confidence=max(confidence, track["confidence"]))
+        updated_rows.add(row)
+        updated_tracks.add(index)
+    for row, (x, y, confidence) in enumerate(matches):
+        if row not in updated_rows:
+            recent.append(dict(time=time, last=time, x=x, y=y, hits=1, confidence=confidence))
+    return recent
 
 
 def transition_enabled(source):

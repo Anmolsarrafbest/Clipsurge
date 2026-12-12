@@ -4,6 +4,7 @@ import json, re, threading, time
 from pathlib import Path
 import numpy as np
 from .config import DATA, FFMPEG
+from .game_signals import MENU_TEXT as OCR_MENU, PLAYER_DEFEAT
 from . import settings
 
 # ---------- signal: Twitch and Kick chat replay (sampled: how fast chat moves at each moment) ----------
@@ -317,6 +318,48 @@ def comment_signal(url, duration, log, min_hits=6):
 OCR_HITS = re.compile(r"(kill|elimin|victory|winner|you win|ace|clutch|headshot|knock|"
                       r"defeat|wasted|level up|champion|double|triple|quad|penta|mvp|"
                       r"round won|match point|first blood|boss)", re.I)
+OCR_KILL = re.compile(r"(kill|elimin|knocked|downed|headshot|squad wipe|wiped|ace|clutch|"
+                      r"double|triple|quad|penta|first blood|victory|winner|you win|"
+                      r"extracted|extraction|mission complete|boss defeated|challenge completed|"
+                      r"defeat|wasted|mvp|round won|match point)", re.I)
+OCR_DAMAGE = re.compile(r"(?:\b[1-9]\d{4,}\b|(?:crit|critical|dmg|damage)\s*[:+]?\s*\d{3,})", re.I)
+
+def classify_ocr_lines(res, frame_h=540):
+    """Classify RapidOCR results [(box, text, conf), ...] into (kill, damage, story, menu, tags)."""
+    if not res:
+        return False, False, False, False, []
+    kill = dmg = story = False
+    lines = [item[1] for item in res if item and len(item) >= 2 and item[1]]
+    menu = any(OCR_MENU.search(line) for line in lines)
+    defeat = any(PLAYER_DEFEAT.search(line) for line in lines)
+    tags = []
+    for item in res:
+        if not item or len(item) < 2:
+            continue
+        box, txt = item[0], str(item[1] or "").strip()
+        if not txt:
+            continue
+        if not menu and not defeat and OCR_KILL.search(txt):
+            kill = True
+            m = OCR_KILL.search(txt)
+            if m and len(tags) < 3: tags.append(m.group(0).lower())
+        if not menu and OCR_DAMAGE.search(txt):
+            dmg = True
+            m = OCR_DAMAGE.search(txt)
+            if m and len(tags) < 3: tags.append(f"{m.group(0)} dmg")
+        # Subtitle / dialogue in lower third (not a menu line)
+        if not menu and len(txt.split()) >= 3:
+            try:
+                yc = sum(p[1] for p in box) / max(1, len(box))
+            except Exception:
+                yc = 0
+            if yc >= 0.65 * frame_h:
+                story = True
+    if story and "dialogue" not in tags and len(tags) < 3:
+        tags.append("dialogue")
+    if menu and not kill and not dmg and "menu" not in tags:
+        tags.append("menu")
+    return kill, dmg, story, menu, tags
 
 def _grab(video, t, w=640):
     """One frame at time t via a fast keyframe seek (OpenCV seeks are ~2.7 s/frame on AV1)."""
@@ -327,54 +370,131 @@ def _grab(video, t, w=640):
                        capture_output=True, env=_ENV)
     return r.stdout
 
-def ocr_signal(video, duration, log, energy=None, step=3.0, prog=None, workers=4):
-    """Looks for on-screen words like KILL / VICTORY / ACE, but only during LOUD stretches
-    (top 25% of the volume map), a few frames per stretch, several frames in parallel."""
+def _should_ocr_frame(t, last_ocr_t, active_mask, menu_mask, base_step=5.0, dense_step=1.5):
+    """Decide whether to run RapidOCR on this frame: skip menus, dense on active moments, wide baseline otherwise."""
+    sec = int(t)
+    if menu_mask is not None and 0 <= sec < len(menu_mask) and menu_mask[sec] > 0.5:
+        return False
+    is_active = bool(active_mask is not None and 0 <= sec < len(active_mask) and active_mask[sec])
+    need_step = dense_step if is_active else base_step
+    return (t - last_ocr_t) >= need_step - 0.05
+
+def ocr_events(video, duration, log, energy=None, step=1.5, prog=None, workers=4, sig=None):
+    """Stream the full video in one FFmpeg pipe (no loudness gate) with adaptive sampling:
+    skips static/menu frames, samples densely (~1.5s) around flashes/cutscenes/sound/energy peaks,
+    and uses a wider baseline (~5-6s) on calm gameplay."""
     try:
-        import cv2
-        from concurrent.futures import ThreadPoolExecutor, as_completed
         from rapidocr_onnxruntime import RapidOCR
     except Exception:
         return None
-    n = int(duration) + 2
+    import subprocess
+    from .render import _ENV
+    dur = float(duration or 0)
+    if dur <= 0:
+        return None
+    base_step = 6.0 if dur > 3600 else 5.0
+    dense_step = max(1.5, float(step))
+    fps = 1.0 / dense_step
+    w, h = 800, 450
+    n = int(dur) + 2
+
+    sig = sig or {}
+    menu_mask = sig.get("menu")
+    active_mask = np.zeros(n, dtype=bool)
+    for k, thr in (("flash", 0.25), ("cutscene", 0.25), ("sound", 0.30)):
+        arr = sig.get(k)
+        if arr is not None and len(arr):
+            m = min(n, len(arr))
+            active_mask[:m] |= (np.asarray(arr[:m]) > thr)
     if energy is not None and len(energy) > 10:
         thr = np.percentile(energy, 75)
-        secs = np.where(np.asarray(energy) >= thr)[0]
-    else:
-        secs = np.arange(0, n)
-    times, last = [], -99.0
-    for t in secs:                       # one sample every `step` seconds inside loud stretches
-        if t - last >= step:
-            times.append(float(t)); last = t
-    if not times:
-        return None
-    log(f"Reading on-screen text in {len(times)} loud moments")
-    engines = [RapidOCR() for _ in range(workers)]     # one engine per thread
-    sig = np.zeros(n)
+        m = min(n, len(energy))
+        active_mask[:m] |= (np.asarray(energy[:m]) >= thr)
+    if active_mask.any():
+        # Dilate active windows by +-2s so pre/post-event banners are caught
+        k = np.ones(5, dtype=int)
+        active_mask = np.convolve(active_mask.astype(int), k, "same") > 0
+
+    est_frames = max(1, int(dur * fps))
+    log(f"Scanning full video on-screen text (adaptive {dense_step:.1f}s active / {base_step:.0f}s calm, {w}x{h})")
+    engine = RapidOCR(intra_op_num_threads=1, inter_op_num_threads=1)
+    kill_s = np.zeros(n, dtype=np.float32)
+    dmg_s = np.zeros(n, dtype=np.float32)
+    story_s = np.zeros(n, dtype=np.float32)
+    menu_s = np.zeros(n, dtype=np.float32)
+    tags_by_sec = {}
+
+    p = subprocess.Popen([FFMPEG, "-v", "error", "-i", str(video), "-an",
+                          "-vf", f"fps={fps:.4f},scale={w}:{h}:flags=bilinear,format=bgr24",
+                          "-f", "rawvideo", "-"],
+                         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=_ENV,
+                         **__import__('clipsurge.osx', fromlist=['bg']).bg())
+    fs = w * h * 3
+    prev_small = None
+    last_menu = False
+    last_ocr_t = -99.0
     hits = done = 0
+    idx = 0
+    try:
+        while True:
+            buf = p.stdout.read(fs)
+            if len(buf) < fs:
+                break
+            t = idx * dense_step
+            idx += 1
+            sec = min(n - 1, int(t))
+            if not _should_ocr_frame(t, last_ocr_t, active_mask, menu_mask, base_step=base_step, dense_step=dense_step):
+                continue
+            fr = np.frombuffer(buf, dtype=np.uint8).reshape(h, w, 3)
+            small = fr[::10, ::10, 1].astype(np.float32)
+            if prev_small is not None and float(np.abs(small - prev_small).mean()) < 1.2:
+                if last_menu and sec < n:
+                    menu_s[sec] += 0.7
+                continue
+            prev_small = small
+            last_ocr_t = t
+            result, _ = engine(fr)
+            kill, damage, story, last_menu, tags = classify_ocr_lines(result, frame_h=h)
+            if kill:
+                kill_s[sec] += 1.0
+                hits += 1
+            if damage:
+                dmg_s[sec] += 1.0
+                hits += 1
+            if story:
+                story_s[sec] += 0.6
+            if last_menu and not kill and not damage:
+                menu_s[sec] += 1.0
+            if tags:
+                tags_by_sec.setdefault(sec, []).extend(tags)
+            done += 1
+            if prog:
+                prog(min(1.0, idx / est_frames), f"{done} frames read, {hits} action hits")
+    except BaseException:
+        p.kill()
+        p.wait()
+        raise
+    finally:
+        p.stdout.close()
+    if p.wait():
+        log("On-screen text scan failed during video decoding")
+        return None
+    if not done:
+        return None
 
-    def work(i, t):
-        buf = _grab(video, t)
-        if not buf:
-            return t, False
-        fr = cv2.imdecode(np.frombuffer(buf, np.uint8), cv2.IMREAD_COLOR)
-        res, _ = engines[i % workers](fr)
-        return t, bool(res and any(OCR_HITS.search(r[1]) for r in res))
+    def _sm(a, k=5):
+        return np.convolve(a, np.ones(k) / k * 2.5, "same") if a.any() else a
 
-    with ThreadPoolExecutor(workers) as ex:
-        futs = [ex.submit(work, i, t) for i, t in enumerate(times)]
-        try:
-            for f in as_completed(futs):
-                t, hit = f.result()
-                if hit:
-                    sig[int(t)] += 1; hits += 1
-                done += 1
-                if prog: prog(done / len(times), f"{done} of {len(times)} frames · {hits} hits")
-        except BaseException:
-            for f in futs: f.cancel()
-            raise
-    log(f"On-screen text hits: {hits}")
-    return np.convolve(sig, np.ones(7) / 7 * 3, "same") if hits else None
+    kill_sm, dmg_sm, story_sm, menu_sm = _sm(kill_s, 7), _sm(dmg_s, 5), _sm(story_s, 7), _sm(menu_s, 5)
+    combined = np.maximum(0.0, kill_sm * 1.4 + dmg_sm * 1.1 + story_sm * 0.5 - menu_sm * 0.8)
+    log(f"On-screen text hits: {hits} action ({int(kill_s.sum())} kill/banner, {int(dmg_s.sum())} big damage, {int(story_s.sum() / 0.6)} dialogue)")
+    return {"kill": kill_sm, "damage": dmg_sm, "story": story_sm, "menu": menu_sm,
+            "combined": combined if combined.any() else None, "tags": tags_by_sec}
+
+def ocr_signal(video, duration, log, energy=None, step=3.0, prog=None, workers=4):
+    """Backward-compatible wrapper returning the combined per-second OCR signal."""
+    ev = ocr_events(video, duration, log, energy=energy, step=min(step, 2.0), prog=prog, workers=workers)
+    return ev["combined"] if ev else None
 
 # ---------- exports ----------
 def _srt_time(t):

@@ -81,15 +81,19 @@ def check_one(d, it):
     for vid, title, ts in sorted(vids, key=lambda v: v[2]):
         if vid in seen: continue
         if len(started) >= MAX_QUEUE: break                       # the rest stay unseen and are picked up on the next check
-        seen.add(vid)
-        if ts and ts < it["since"] - 3600: continue
+        if ts and ts < it["since"] - 3600:
+            seen.add(vid)
+            continue
         try: inf = _info(vid)
-        except Exception: seen.discard(vid); continue             # not ready yet (new uploads can take a minute): try again next time
-        why = ("live now" if inf["live"] else "shorts are not clipped again" if inf["shorts"] or 0 < inf["dur"] <= 180 else
+        except Exception: continue  # Replay metadata may not be ready yet.
+        if inf["live"]:
+            continue
+        why = ("shorts are not clipped again" if inf["shorts"] or 0 < inf["dur"] <= 180 else
                f"shorter than {it['min_min']:g} minutes" if inf["dur"] < it["min_min"] * 60 else f"longer than {it['max_h']:g} hours" if inf["dur"] > it["max_h"] * 3600 else "")
-        if why: _note(d, f"Skipped \"{title[:50]}\" ({it['name']}): {why}"); continue
+        if why: seen.add(vid); _note(d, f"Skipped \"{title[:50]}\" ({it['name']}): {why}"); continue
         try:
             j = jobs.create("https://www.youtube.com/watch?v=" + vid, {}, it["project"])
+            seen.add(vid)
             started.append(j["id"]); it["queued"] += 1; it["last_video"] = title[:80]; _note(d, f"Queued \"{title[:50]}\" from {it['name']}")
         except Exception as e: _note(d, f"Could not queue \"{title[:40]}\": {str(e)[:80]}")
     it["seen"] = list(seen)[-300:]

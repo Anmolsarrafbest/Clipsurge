@@ -65,6 +65,18 @@ def ingest(src, jobdir, log, T=None):
         if T:
             for n in ("Read video info", "Download video", "Download audio", "Merge"): T.done(n, "already done")
         return snd[0], None, li
+    ref_file = jobdir / "source_ref.json"
+    if ref_file.exists():
+        try:
+            ref_p = Path(json.loads(ref_file.read_text("utf-8"))["path"])
+            if ref_p.exists():
+                info = probe(ref_p)
+                if T:
+                    for n in ("Read video info", "Download video", "Download audio", "Merge", "Read file", "Copy file"):
+                        T.done(n, "already done")
+                return ref_p, None, info
+        except Exception:
+            pass
     have = [p for p in jobdir.glob("source.*") if p.suffix not in (".part", ".json", ".ytdl", ".tmp")]
     if have and not list(jobdir.glob("*.part")):          # resume: download already finished
         try:
@@ -138,12 +150,10 @@ def ingest(src, jobdir, log, T=None):
         if not p.exists():
             raise FileNotFoundError(src)
         T and T.set("Read file", 0.5, p.name)
-        path = jobdir / ("source" + p.suffix)
+        path = p.resolve()
+        (jobdir / "source_ref.json").write_text(json.dumps({"path": str(path)}, indent=1), "utf-8")
         T and T.done("Read file")
-        if p.resolve() != path.resolve():
-            T and T.set("Copy file", None, "Copying to the project folder")
-            shutil.copy2(p, path)
-        T and T.done("Copy file")
+        T and T.done("Copy file", "Linked original file (no copy)")
         title = p.stem
     return path, title, probe(path)
 
@@ -397,9 +407,16 @@ def audio_energy(video):
 HYPE = re.compile(r"\b(no way|oh my god|omg|insane|crazy|unbelievable|what the|holy|wow|"
                   r"never|secret|nobody|everyone|biggest|worst|best|mistake|truth|"
                   r"shocking|incredible|wait|actually|honestly|literally|million|"
-                  r"love|hate|hilarious|funny|laugh|scary|impossible)\b", re.I)
+                  r"love|hate|hilarious|funny|laugh|scary|impossible|"
+                  r"bhai|arre|arey|oye|abey|abe|kya baat|kya hi|pagal|khatam|"
+                  r"mar gaya|maar|maara|bach gaya|bacha|bhago|bhaag|nikal|ruko|"
+                  r"dekho|suno|sach me|sachchi|maza|mazaa|hatt|baap re|oh bhai|clutch|op)\b|"
+                  r"(?:भाई|अरे|ओये|क्या बात|पागल|खत्म|मर गया|मार|मारा|बच गया|बचा|"
+                  r"भागो|भाग|निकल|रुको|देखो|सुनो|सच में|मज़ा|मजा|हट|बाप रे|हे भगवान|ओ भाई)", re.I)
 HOOK = re.compile(r"^(why|how|what|did you|have you|nobody|everyone|the (secret|truth|biggest)|"
-                  r"here'?s|stop|never|you (won'?t|need|should)|imagine)", re.I)
+                  r"here'?s|stop|never|you (won'?t|need|should)|imagine|"
+                  r"kya|kaise|kyu|kyon|kab|kahan|kaun|suno|dekho|bhai|arre|arey|"
+                  r"क्या|कैसे|क्यों|कब|कहाँ|कौन|सुनो|देखो|भाई|अरे)", re.I)
 
 MODES = {  # peak, mean, keywords, speech-rate, hook
     "auto":     (0.30, 0.15, 0.20, 0.20, 0.15),
@@ -533,6 +550,56 @@ def find_moments(video, tr, duration, mode, count, minlen, maxlen, log, extra=No
                       "kw": min(1.0, len(HYPE.findall(text)) / 3),
                       "wps": len(text.split()) / (e - s),
                       "hook": 1.0 if HOOK.search(segs[i]["text"]) or "?" in segs[i]["text"] else 0.0})
+    # Event-anchored candidates: catch silent kills, big damage, cutscenes, or laughter outside speech boundaries
+    n_sec = int(duration) + 1
+    ev_drive = np.zeros(n_sec, dtype=np.float32)
+    for key, wt in (("ocr_kill", 2.0), ("ocr_damage", 1.6), ("cutscene", 1.3), ("flash", 1.0), ("ocr_story", 0.7), ("sound_laugh", 1.2)):
+        arr = sig.get(key)
+        if arr is not None and len(arr):
+            m = min(n_sec, len(arr))
+            ev_drive[:m] += np.asarray(arr[:m], dtype=np.float32) * wt
+    for mkey in ("menu", "ocr_menu"):
+        arr = sig.get(mkey)
+        if arr is not None and len(arr):
+            m = min(n_sec, len(arr))
+            ev_drive[:m] -= np.asarray(arr[:m], dtype=np.float32) * 1.5
+    if ev_drive.max() > 0.7:
+        win_len = min(maxlen, max(minlen, (minlen + maxlen) * 0.45))
+        order = np.argsort(-ev_drive, kind="stable")
+        picked_t = []
+        for t_pk in order:
+            if ev_drive[t_pk] <= 0.7:
+                break
+            if any(abs(int(t_pk) - pt) < minlen * 0.6 for pt in picked_t):
+                continue
+            cs = max(0.0, float(t_pk) - win_len * 0.6)
+            ce = min(float(duration), cs + win_len)
+            cs = max(0.0, ce - win_len)
+            if ce - cs < minlen * 0.7:
+                continue
+            # Skip if an existing speech candidate already centers near this peak
+            if any(c["s"] + 2.0 <= t_pk <= c["e"] - 2.0 for c in cands):
+                picked_t.append(int(t_pk))
+                continue
+            zz = z[int(cs): int(ce) + 1]
+            if len(zz) == 0:
+                continue
+            ext = 0.0
+            for ex in (extra or []):
+                seg_ex = ex[int(cs): int(ce) + 1]
+                if len(seg_ex): ext = max(ext, float(seg_ex.max()))
+            def _mx2(a): seg_a = a[int(cs): int(ce) + 1] if a is not None else []; return float(np.max(seg_a)) if len(seg_a) else 0.0
+            def _mn2(a): seg_a = a[int(cs): int(ce) + 1] if a is not None else []; return float(np.mean(seg_a)) if len(seg_a) else 0.0
+            txt = " ".join(x["text"] for x in segs if x["e"] >= cs and x["s"] <= ce).strip()
+            cands.append({"s": cs, "e": ce, "text": txt, "ext": ext, "len": ce - cs,
+                          "snd": _mx2(sig.get("sound")), "mot": _mn2(sig.get("motion")),
+                          "peak": float(zz.max()), "mean": float(zz.mean()),
+                          "kw": min(1.0, len(HYPE.findall(txt)) / 3),
+                          "wps": len(txt.split()) / max(1.0, ce - cs),
+                          "hook": 1.0 if txt and (HOOK.search(txt) or "?" in txt) else 0.0})
+            picked_t.append(int(t_pk))
+            if len(picked_t) >= 24:
+                break
     if not cands:
         raise RuntimeError("video too short or silent to find moments")
     w = MODES.get(mode, MODES["auto"])
@@ -589,6 +656,48 @@ def find_moments(video, tr, duration, mode, count, minlen, maxlen, log, extra=No
         if ww > 0 and any(c[key] for c in cands):
             pc = _pct([c[key] for c in cands])
             for n, c in enumerate(cands): c["heur"] = (1 - ww) * c["heur"] + ww * 100 * pc[n]
+    # Visual & sound-event fusion (kills, big damage, cutscenes, laughter) + static/menu penalty
+    def _sig_slice(arr, s0, e0, fn):
+        if arr is None or not len(arr): return 0.0
+        sl = arr[max(0, int(s0)): min(len(arr), int(e0) + 1)]
+        return float(fn(sl)) if len(sl) else 0.0
+    ocr_tags = sig.get("ocr_tags") or {}
+    vis_cols = {}
+    for vkey, skey, fn in (("vk", "ocr_kill", np.max), ("vd", "ocr_damage", np.max),
+                           ("vc", "cutscene", np.mean), ("vf", "flash", np.max),
+                           ("vs", "ocr_story", np.mean), ("vl", "sound_laugh", np.max),
+                           ("vsh", "sound_shout", np.max)):
+        vals = [_sig_slice(sig.get(skey), c["s"], c["e"], fn) for c in cands]
+        vis_cols[vkey] = (vals, _pct(vals) if any(v > 0.05 for v in vals) else np.zeros(len(cands)))
+    for n, c in enumerate(cands):
+        vk, pk_vk = vis_cols["vk"][0][n], vis_cols["vk"][1][n]
+        vd, pk_vd = vis_cols["vd"][0][n], vis_cols["vd"][1][n]
+        vc, pk_vc = vis_cols["vc"][0][n], vis_cols["vc"][1][n]
+        vf, pk_vf = vis_cols["vf"][0][n], vis_cols["vf"][1][n]
+        vs, pk_vs = vis_cols["vs"][0][n], vis_cols["vs"][1][n]
+        vl, pk_vl = vis_cols["vl"][0][n], vis_cols["vl"][1][n]
+        vsh, pk_vsh = vis_cols["vsh"][0][n], vis_cols["vsh"][1][n]
+        vmenu = max(_sig_slice(sig.get("menu"), c["s"], c["e"], np.mean),
+                    _sig_slice(sig.get("ocr_menu"), c["s"], c["e"], np.mean))
+        c["heur"] += (22.0 * pk_vk * (vk > 0.1) + 18.0 * pk_vd * (vd > 0.1)
+                      + 15.0 * pk_vc * (vc > 0.18) + 10.0 * pk_vf * (vf > 0.25)
+                      + 8.0 * pk_vs * (vs > 0.1) + 12.0 * pk_vl * (vl > 0.25)
+                      + 8.0 * pk_vsh * (vsh > 0.3)
+                      - 28.0 * min(1.0, vmenu))
+        # Concise visual summary for _llm_rate()
+        vnotes = []
+        tlist = []
+        for sec in range(int(c["s"]), int(c["e"]) + 1):
+            for tg in ocr_tags.get(sec, ()):
+                if tg not in tlist and len(tlist) < 4: tlist.append(tg)
+        if vk > 0.1: vnotes.append("kill/elimination banner")
+        if vd > 0.1: vnotes.append("big damage spike")
+        if vc > 0.25: vnotes.append("cutscene/HUD-hidden")
+        if vf > 0.3: vnotes.append("visual burst/flash")
+        if vl > 0.3: vnotes.append("laughter")
+        if vmenu > 0.45 and vk <= 0.1 and vd <= 0.1: vnotes.append("mostly static/menu screen")
+        if tlist: vnotes.append("on-screen: " + ", ".join(tlist))
+        c["visual"] = "; ".join(vnotes)
     has_brief = bool(brief.get("ideas") or brief.get("avoid") or brief.get("prompt"))
     for c in cands: c["_bs"] = c["_po"] = 0.0
     if has_brief:
@@ -609,7 +718,9 @@ def find_moments(video, tr, duration, mode, count, minlen, maxlen, log, extra=No
         log(f"Ranking with what Clipsurge learned from your choices ({lm['source']}, {int(lm['alpha']*100)}% weight)")
     # scores are not capped while ranking: capped at 100, many moments tie and the earliest one always won
     cands.sort(key=lambda c: -c["heur"])
-    for c in cands: c["heur_raw"] = c["heur"]; c["heur"] = float(min(100, max(0, c["heur"])))
+    max_raw = max((c["heur"] for c in cands), default=100.0)
+    scale = 100.0 / max_raw if max_raw > 100.0 else 1.0
+    for c in cands: c["heur_raw"] = c["heur"]; c["heur"] = float(min(100, max(0, c["heur"] * scale)))
     keep = []
     for c in cands:  # non-max suppression
         if all(min(c["e"], k["e"]) - max(c["s"], k["s"]) < 0.2 * (c["e"] - c["s"]) for k in keep):
@@ -695,7 +806,7 @@ def find_moments(video, tr, duration, mode, count, minlen, maxlen, log, extra=No
     for n, c in enumerate(keep[:count]):
         out.append({"id": n + 1, "start": round(c["s"], 2), "end": round(c["e"], 2),
                     "score": c["score"], "title": c["title"], "tags": c["tags"],
-                    "text": c["text"][:400], "idea": c.get("idea", ""), "feat": c["feat"], "why": c.get("why"),
+                    "text": c["text"][:400], "visual": c.get("visual", ""), "idea": c.get("idea", ""), "feat": c["feat"], "why": c.get("why"),
                     "lang": lang or "", "mode": mode, "approved": True, "status": "pending"})
     T and T.done("Pick best", f"{len(out)} moments")
     return out
@@ -844,7 +955,7 @@ def _llm_rate(cands, mode, log, brief=None):
         return {}
     p = llm.provider("rating")
     log(f"Rating moments with {p['name']}...")
-    items = [{"id": i, "text": c["text"][:500]} for i, c in enumerate(cands)]
+    items = [{"id": i, "text": c["text"][:500], **({"visual": c["visual"]} if c.get("visual") else {})} for i, c in enumerate(cands)]
     wants = ""
     if brief and brief.get("ideas"):
         wants += "The creator wants moments like:\n- " + "\n- ".join(brief["ideas"]) + "\nScore moments that match these much higher and set \"idea\" to the matching line (else \"\").\n"
@@ -858,8 +969,11 @@ def _llm_rate(cands, mode, log, brief=None):
     try:
         from . import insights; wants += insights.llm_hint(mode)
     except Exception: pass
-    sysmsg = ("You pick viral short-video moments. For each candidate rate 0-100 how well it works "
-        "as a standalone short (hook, emotion, surprise, clear payoff). Write titles and hashtags in the same "
+    sysmsg = ("You pick viral short-video moments. Each candidate may include 'text' (spoken transcript, "
+        "possibly Hindi/English/other) and 'visual' (what was detected on screen: kills, big damage, cutscenes, "
+        "dialogue, laughter, or static menus). Rate 0-100 how well it works as a standalone short (real kills, "
+        "big damage, story moments, funny banter/fails, clear payoff). Score static/menu/loading screens very low. "
+        "Write titles and hashtags in the same "
         "language and script as the transcript (never mix in English letters unless the transcript does). " + wants + "Reply ONLY with a JSON "
         'array: [{"id":0,"score":0-100,"title":"max 8 words catchy title","hashtags":["#a","#b"],"idea":""}]')
     # small batches, each saved as soon as it is rated: a slow local model that times out loses one batch, not all,

@@ -523,6 +523,46 @@ def _plan_speaker(video, start, end, fw, fh, tr, prog, log, clip):
         log(f"clip {clip['id']}: speaker detection failed ({type(e).__name__}: {e})")
         return None
 
+def _game_crop_x(video, start, end, fw, fh, cw):
+    """Pick a 9:16 horizontal crop X offset that keeps a third-person protagonist AND the center crosshair in frame."""
+    center_x = (fw - cw) // 2
+    if cw >= fw:
+        return 0
+    try:
+        cap = cv2.VideoCapture(str(video))
+        if not cap.isOpened():
+            return center_x
+        samples = []
+        for f in (0.15, 0.35, 0.55, 0.75, 0.9):
+            cap.set(cv2.CAP_PROP_POS_MSEC, (start + (end - start) * f) * 1000.0)
+            ok, fr = cap.read()
+            if ok and fr is not None:
+                samples.append(cv2.resize(cv2.cvtColor(fr, cv2.COLOR_BGR2GRAY), (160, 90)))
+        cap.release()
+        if len(samples) < 2:
+            return center_x
+        stack = np.stack(samples, axis=0).astype(np.float32)
+        # Lower-middle band where third-person protagonists stand; high edge contrast + low temporal variance = character
+        band = stack[:, 40:84, :]
+        std_t = band.std(axis=0) + 1.0
+        gx = np.abs(np.diff(band.mean(axis=0), axis=1, prepend=band.mean(axis=0)[:, :1]))
+        score_x = (gx / (std_t * 0.25 + 4.0)).mean(axis=0)
+        # Compare left-shoulder (0.28..0.45), center (0.42..0.58), right-shoulder (0.56..0.72)
+        l_sc = float(score_x[45:72].mean())
+        c_sc = float(score_x[67:93].mean())
+        r_sc = float(score_x[90:115].mean())
+        # Keep crosshair (fw * 0.5) inside the crop while giving room for left/right shoulder character
+        min_x = max(0, int(fw * 0.5 - cw * 0.86))
+        max_x = min(fw - cw, int(fw * 0.5 - cw * 0.14))
+        if l_sc >= c_sc * 0.98 and l_sc >= r_sc * 0.90:
+            return min_x
+        if r_sc > l_sc * 1.35 and r_sc > c_sc * 1.35:
+            return max_x
+        return center_x
+    except Exception:
+        return center_x
+
+
 def render_clip(video, info, tr, clip, out_path, layout="auto", cap_style="pop",
                 captions=True, log=print, prog=None, mode="auto", webcam=None, narr=None, censor_job=None, out_info=None):
     from . import fx, extras
@@ -704,8 +744,10 @@ def render_clip(video, info, tr, clip, out_path, layout="auto", cap_style="pop",
             y0 = int(np.clip(float(m.get("cy", 0.5)) * fh - ch / 2, 0, fh - ch))
             xe = f"{x0}+({x1}-{x0})*t/{dur:.3f}" if x1 != x0 else str(x0)
             fc = f"[0:v]crop={cw}:{ch}:x='{xe}':y={y0},scale={W}:{H}:flags=lanczos,format=yuv420p{ass}[v]"
-        elif used == "game":    # gameplay only, centered 9:16 crop
-            fc = f"[0:v]crop='min(iw,ih*{W}/{H})':'min(ih,iw*{H}/{W})',scale={W}:{H},format=yuv420p{ass}[v]"
+        elif used in ("game", "fill"):    # gameplay only, 9:16 crop shifted to keep protagonist + crosshair in frame
+            cw = min(fw, int(fh * W / H)) // 2 * 2
+            gx = _game_crop_x(video, start, end, fw, fh, cw)
+            fc = f"[0:v]crop={cw}:{fh}:{gx}:0,scale={W}:{H}:flags=lanczos,format=yuv420p{ass}[v]"
         else:                   # fit: full frame over a blurred copy (blurred small, then scaled up: same look, about 8x faster)
             bw, bh = W // 4 // 2 * 2, H // 4 // 2 * 2
             fit = f"scale={W}:-2" if W / H <= info["width"] / info["height"] else f"scale=-2:{H}"

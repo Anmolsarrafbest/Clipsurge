@@ -1406,8 +1406,8 @@ def _drop_source(jid):
     try: from . import remote; freed += remote.clean(jid)      # Save space pieces: fetched again when needed
     except Exception: pass
     for name in (j.get("video"), "audio.wav"):
-        p = JOBS / jid / name if name else None
-        if p and p.is_file():
+        p = JOBS / jid / name if name and not Path(name).is_absolute() else None
+        if p and p.resolve().is_relative_to((JOBS / jid).resolve()) and p.is_file():
             try: freed += p.stat().st_size; p.unlink()
             except OSError: raise HTTPException(400, "The file is in use. Try again in a moment.")
     return freed

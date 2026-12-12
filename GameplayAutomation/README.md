@@ -21,12 +21,14 @@ Exports, logs and processed-file records are stored in this folder. Review the r
 
 Reels saved before authorization stay local. An upload whose outcome is uncertain is marked for review in state\processed.json. Check YouTube Studio before submitting that recording again.
 
+When full recording uploads are enabled, the scheduler uploads the source recording first, with a default limit of one full video per day. Its Shorts wait for the full video's YouTube ID. The scheduler adds the full video URL to each Short's description and logs the Studio edit link for setting the Shorts player's Related video field.
+
 
 ## Automatic game presets
 
-Delta Force rotates among a kill streak, a continuous one-minute action window, a shorter kill with its lead-in, and a battle-action window. Kill-focused ideas use masterDARK's attacker-side feed. Genshin Impact rotates among big-damage candidates, story or event windows, and combat bursts. It uses on-screen text and motion/audio cues, so a detection can be wrong. The job picks a different idea from the last reel for that game when another idea has enough evidence.
+Delta Force groups nearby matches in masterDARK's attacker-side kill feed into fights. It keeps the fights in one Short through 130 seconds and splits longer montages at fight boundaries. Each part must have at least 60 seconds of fight footage. Each montage ends with its strongest fight. The source must be 16:9.
 
-The named presets export a continuous 50-to-90-second, edge-to-edge vertical crop with no blurred padding. Recordings shorter than 50 seconds, or recordings without a usable cue, are skipped. Public upload follows the existing youtube_privacy setting. See source.json alongside the export for the preset and source timestamp.
+Automatic Shorts must run from 60 to 130 seconds, with 120 seconds as the preferred upper length. Fortnite and Genshin Impact export continuous clips and can rotate to a different preset from the previous reel. Genshin Impact looks for big damage, story or event text, and combat bursts. Public upload follows the existing youtube_privacy setting. See source.json alongside the export for the preset and source timestamps.
 
 
 
@@ -41,3 +43,13 @@ The standalone Delta Force exporter uses the same transition logic for a longer 
 ```
 
 The long-form option keeps all non-overlapping detected highlights and saves the result locally.
+
+
+## Detection review
+
+Each new export records its selection reason in `source.json`. Motion-only picks and
+Genshin damage, story and dialogue candidates are saved locally as `highlight-needs-review`.
+They are held from automatic publishing so you can inspect the export first.
+Fortnite gives Victory Royale and elimination banners priority. World War Z
+checks for a mission result at a small number of timestamps. If local OCR is
+unavailable, these presets can still save motion-based exports for review.
