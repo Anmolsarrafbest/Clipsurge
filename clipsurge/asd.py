@@ -7,6 +7,8 @@ frame: above 0 means this face is the one speaking. It learned real speech from 
 biting, chewing, drinking or a nod do not count, and a face that talks while the sound is someone else's does not either.
 
 Three small model files (3.3 MB together) are downloaded on first use and checked against their SHA-256."""
+from .video_gpu import accelerated
+from .workload import watched_ffmpeg
 import subprocess
 import numpy as np
 from .config import DATA, FFMPEG
@@ -126,16 +128,18 @@ def _crop(gray, box):
     f = cv2.resize(f, (224, 224))
     return f[56:168, 56:168]
 
+@accelerated
 def crops(video, start, end, fw, fh, boxes):
     """{face: (frames, 112, 112) uint8 and a seen-mask}, reading the clip once at 25 fps in grey."""
     n = boxes[next(iter(boxes))].shape[0] if boxes else 0
     out = {i: np.zeros((n, CROP, CROP), np.uint8) for i in boxes}; ok = {i: np.zeros(n, bool) for i in boxes}
-    p = subprocess.Popen([FFMPEG, "-v", "error", "-ss", f"{start:.3f}", "-t", f"{end - start:.3f}", "-i", str(video), "-an",
-                          "-vf", f"fps={FPS}", "-f", "rawvideo", "-pix_fmt", "gray", "-"], stdout=subprocess.PIPE)
+    command = [FFMPEG, "-v", "error", "-ss", f"{start:.3f}", "-t", f"{end - start:.3f}", "-i", str(video), "-an",
+                          "-frames:v", str(n), "-vf", f"fps={FPS}", "-f", "rawvideo", "-pix_fmt", "gray", "-"]
     k = 0
-    try:
+    with watched_ffmpeg(command, "Face crops") as (p, advance):
         while k < n:
             buf = p.stdout.read(fw * fh)
+            advance()
             if len(buf) < fw * fh: break
             g = np.frombuffer(buf, np.uint8).reshape(fh, fw)
             for i, B in boxes.items():
@@ -143,8 +147,6 @@ def crops(video, start, end, fw, fh, boxes):
                     c = _crop(g, B[k])
                     if c is not None and c.shape == (CROP, CROP): out[i][k] = c; ok[i][k] = True
             k += 1
-    finally:
-        p.stdout.close(); p.kill(); p.wait()
     return out, ok
 
 # ---------------------------------------------------------------- scoring

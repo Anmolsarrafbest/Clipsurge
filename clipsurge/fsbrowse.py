@@ -1,5 +1,6 @@
 # Copyright (c) 2026 unlimitedera. All Rights Reserved.
 """Browse this PC's folders for video files (local app, read-only listing + thumbnails)."""
+from .video_gpu import run_video
 import hashlib, os, subprocess
 from pathlib import Path
 from .config import DATA, FFMPEG
@@ -54,7 +55,7 @@ def thumb(path, at=None):
     if out.exists():
         return out
     for ss in ([at] if at is not None else [8, 2, 0]):
-        subprocess.run([FFMPEG, "-y", "-v", "error", "-ss", str(ss), "-i", str(p), "-frames:v", "1",
+        run_video([FFMPEG, "-y", "-v", "error", "-ss", str(ss), "-i", str(p), "-frames:v", "1",
                         "-vf", "scale=320:-2", "-q:v", "5", str(out)], capture_output=True)
         if out.exists() and out.stat().st_size > 0:
             return out

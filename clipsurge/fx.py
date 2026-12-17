@@ -2,6 +2,7 @@
 """Clip extras: output shape, jump cuts (pauses and filler words out), keyword emphasis, emoji,
 hook text, translated captions, B-roll. Every step fails safe: if it cannot run, the clip renders
 the normal way and the log says why."""
+from .video_gpu import run_video
 import hashlib, json, re, subprocess, urllib.parse, urllib.request
 from pathlib import Path
 from . import settings
@@ -27,7 +28,7 @@ def look(ed):
     return out
 
 def _run(cmd, cwd=None, timeout=900):
-    r = subprocess.run([FFMPEG, "-y", "-v", "error"] + cmd, capture_output=True, text=True, cwd=cwd, timeout=timeout)
+    r = run_video([FFMPEG, "-y", "-v", "error"] + cmd, capture_output=True, text=True, cwd=cwd, timeout=timeout)
     if r.returncode: raise RuntimeError(r.stderr.strip()[-300:] or "ffmpeg failed")
 
 def _has_audio(path):

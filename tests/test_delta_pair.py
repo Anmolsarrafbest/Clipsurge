@@ -1,0 +1,122 @@
+import json
+from datetime import datetime
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "GameplayAutomation"))
+import run_gameplay as rg
+import delta_pair as dp
+import youtube_upload as yt
+
+
+def hits():
+    return [dict(time=t+i, confidence=.91) for t in range(10, 180, 20) for i in range(3)]
+
+
+class PairTests(unittest.TestCase):
+    def test_selection(self):
+        full, short = dp.plan([("a", 200, hits()), ("b", 200, hits())])
+        self.assertEqual({c["source"] for c in short}, {0, 1})
+        self.assertTrue(60 <= dp.length(short) <= 69)
+        self.assertTrue(90 <= dp.length(full) <= 270)
+        self.assertEqual(full[-1], short[-1])
+        self.assertTrue(all(c in full for c in short))
+        for i, a in enumerate(full):
+            for b in full[i+1:]:
+                if a["source"] == b["source"]:
+                    self.assertLessEqual(min(a["end"], b["end"]), max(a["start"], b["start"]))
+
+    def test_sparse(self):
+        self.assertIsNone(dp.plan([("a", 200, hits()), ("b", 200, [])]))
+        self.assertIsNone(dp.plan([("a", 200, hits()[:3]), ("b", 200, hits()[:3])]))
+
+    def test_clutch(self):
+        cut = dict(kill_cues=1, fight_score=80)
+        self.assertIsNone(dp.score(cut, ""))
+        self.assertEqual(dp.score(cut, "overtime score")["label"], "HOLD THE LINE")
+
+    def test_closed_weeks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            game = root / "Delta Force"
+            game.mkdir()
+            for day in (13, 14, 17, 20, 21):
+                (game/f"Delta Force 2026.12.{day} - capture.mp4").write_bytes(bytes([day]))
+            def groups(day, done=()):
+                return rg.closed_delta_weeks(root, rg.date(2026,12,day), "2026-12-14", done, set(), set(), 0)
+            self.assertEqual(groups(20), [])
+            self.assertEqual(len(groups(21)[0][1]), 3)
+            self.assertEqual(groups(23), groups(21))
+            self.assertEqual(groups(23, {"2026-12-14"}), [])
+
+    def test_weekly(self):
+        self.workflow(number=3,weekly=True)
+
+    def workflow(self, enabled=True, local=False, fail=False, number=2, weekly=False):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            game = root / "in" / "Delta Force"
+            game.mkdir(parents=True)
+            for i in range(number):
+                (game / f"input{i} 2026.12.1{4+i}.mp4").write_bytes(bytes([i])*300)
+            (root / "config.json").write_text(json.dumps({
+                "delta_pair_highlights": enabled, "youtube_privacy": "private",
+                "delta_weekly_highlights": weekly, "delta_weekly_start": "2026-12-14",
+                "full_video_privacy": "private", "upload_full_video": True}))
+            def media(path):
+                vertical = path.name == "Score-Rush.mp4"
+                return {"format": {"duration": float(path.read_text()) if path.parent != game else 200},
+                        "streams": [{"codec_type":"video","width":1080 if vertical else 1920,
+                                     "height":1920 if vertical else 1080}]}
+            def render(sessions, cuts, path, vertical):
+                path.parent.mkdir(parents=True)
+                path.write_text(str(dp.length(cuts)))
+            state = {}
+            calls = []
+            def full(*args, **kw):
+                calls.append("full")
+                if fail:
+                    raise ConnectionError()
+                return "parent"
+            def short(*args, **kw):
+                calls.append(kw["full_video_id"])
+                return "short"
+            with (patch.object(rg, "ROOT", root), patch.object(rg, "media_info", media),
+                  patch.object(rg, "datetime", wraps=rg.datetime) as clock,
+                  patch.object(rg, "detect", return_value=hits()) as detect,
+                  patch.object(rg, "load_feed_templates"), patch.object(dp, "hud_reader", return_value=None),
+                  patch.object(dp, "render", render), patch.object(rg, "run_recording", return_value=("skipped",None)) as old,
+                  patch.object(yt, "ready", return_value=True), patch.object(yt, "upload_full_video", full),
+                  patch.object(yt, "upload", short), patch.object(yt, "set_full_thumbnail"),
+                  patch.object(yt, "set_full_playlist"), patch.object(yt, "_client", side_effect=AssertionError)):
+                clock.now.return_value = datetime(2026,12,21,18)
+                for _ in range(2 if not fail else 1):
+                    rg._run_nightly(root/"in",root/"out",root/"test.sqlite",state,0,not local)
+                if weekly:
+                    self.assertEqual(calls, ["full","parent"])
+                    self.assertEqual(state["_meta"]["delta_weeks"], {"2026-12-14":"queued"})
+                    self.assertEqual(old.call_count,3)
+                elif enabled and number==2:
+                    self.assertEqual(detect.call_count,2)
+                    self.assertEqual(old.call_count,0)
+                    self.assertEqual(calls, [] if local else ["full"] if fail else ["full","parent"])
+                    if local:
+                        self.assertTrue(all(v["never_upload"] for k,v in state.items() if k!="_meta"))
+                else:
+                    self.assertEqual(old.call_count,number)
+
+    def test_local(self):
+        self.workflow(local=True)
+
+    def test_publish_once(self):
+        self.workflow()
+
+    def test_parent_failure(self):
+        self.workflow(fail=True)
+
+    def test_old_mode(self):
+        self.workflow(enabled=False,local=True)
+        self.workflow(number=1,local=True)

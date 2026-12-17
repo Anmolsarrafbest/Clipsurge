@@ -1,6 +1,7 @@
 # Copyright (c) 2026 unlimitedera. All Rights Reserved.
 """Branding kit (experimental): a logo or text watermark, and an intro and outro, added to every clip when it finishes rendering.
 It is the last step on the finished file. If anything goes wrong the clip is left exactly as it was."""
+from .video_gpu import run_video
 import json, random, re, subprocess, shutil, uuid
 from pathlib import Path
 from .config import DATA, FFMPEG
@@ -79,7 +80,7 @@ def _convert(src, out, max_s):
     else: cmd += ["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-t", f"{t:.2f}", "-vf", vf, "-map", "0:v", "-map", "1:a"]
     from .render import _enc
     cmd += _enc() + ["-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(out)]
-    r = subprocess.run(cmd, capture_output=True, text=True, env=_env())
+    r = run_video(cmd, capture_output=True, text=True, env=_env())
     if r.returncode or not out.exists(): raise ValueError("Could not read that video: " + r.stderr[-120:])
     return round(_probe(out)[0], 2), dur > max_s + 0.2
 
@@ -200,7 +201,7 @@ def apply(path, work, log=print):
     fc.append("".join(parts) + f"concat=n={nseg}:v=1:a=1[v][a]")
     from .render import _enc
     cmd += ["-filter_complex", ";".join(fc), "-map", "[v]", "-map", "[a]"] + _enc() + ["-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(tmp)]
-    r = subprocess.run(cmd, capture_output=True, text=True, env=_env())
+    r = run_video(cmd, capture_output=True, text=True, env=_env())
     if r.returncode or not tmp.exists() or tmp.stat().st_size < 1000:
         tmp.unlink(missing_ok=True); log("branding skipped: " + r.stderr[-160:].replace("\n", " ")); return False
     tmp.replace(path)

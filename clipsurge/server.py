@@ -1,7 +1,9 @@
 # Copyright (c) 2026 unlimitedera. All Rights Reserved.
 """Clipsurge web server: python -m clipsurge.server"""
+from .video_gpu import run_video
 import datetime, json, re, shutil, threading
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
+from tempfile import TemporaryDirectory, mkdtemp
 from fastapi import FastAPI, UploadFile, File, Form, HTTPException, Request
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -430,14 +432,37 @@ def set_range(jid: str, r: RangeReq):
     jobs.update(jid, f)
     return {"range": rg}
 
+def _upload_root():
+    root = DATA / "uploads"
+    root.mkdir(exist_ok=True, parents=True)
+    return root
+
+
+def _store_upload(file: UploadFile) -> Path:
+    # The source stays linked to this path for previews, resumes and re-renders.
+    name = PureWindowsPath(file.filename or "").name
+    if not name or name == ".." or ":" in name or name.endswith((" ", ".")) or PureWindowsPath(name).is_reserved():
+        raise HTTPException(400, "Invalid video filename")
+    directory = Path(mkdtemp(prefix="video-", dir=_upload_root()))
+    destination = directory / name
+    partial = directory / (".uploading" if name.casefold() != ".uploading" else ".part")
+    try:
+        with partial.open("xb") as stream:
+            shutil.copyfileobj(file.file, stream)
+        partial.replace(destination)
+    except BaseException:
+        partial.unlink(missing_ok=True)
+        directory.rmdir()
+        raise
+    return destination
+
+
 @app.post("/api/projects/{pid}/upload")
-async def upload_videos(pid: str, files: list[UploadFile] = File(...)):
+def upload_videos(pid: str, files: list[UploadFile] = File(...)):
     projects.get(pid)
-    up = DATA / "uploads"; up.mkdir(exist_ok=True, parents=True)
     made = []
-    for f in files:
-        dst = up / Path(f.filename).name
-        with open(dst, "wb") as o: shutil.copyfileobj(f.file, o)
+    for file in files:
+        dst = _store_upload(file)
         made.append({"id": jobs.create(str(dst), {}, pid)["id"], "source": str(dst)})
     return made
 
@@ -491,7 +516,7 @@ def clip_poster(jid: str, cid: int):
     if not c.get("file"): raise HTTPException(404)
     mp4 = JOBS / jid / c["file"]; jpg = mp4.with_suffix(".jpg")
     if not jpg.exists() or jpg.stat().st_mtime < mp4.stat().st_mtime:
-        subprocess.run([FFMPEG, "-y", "-v", "error", "-ss", str(1 + __import__("clipsurge.brand", fromlist=["x"]).intro_len()), "-i", str(mp4), "-frames:v", "1",
+        run_video([FFMPEG, "-y", "-v", "error", "-ss", str(1 + __import__("clipsurge.brand", fromlist=["x"]).intro_len()), "-i", str(mp4), "-frames:v", "1",
                         "-vf", "scale=270:-2", "-q:v", "5", str(jpg)], capture_output=True, env=_ENV)
     if not jpg.exists(): raise HTTPException(404)
     return FileResponse(jpg, headers={"Cache-Control": "max-age=3600"})
@@ -543,16 +568,17 @@ def get_job(jid: str):
     except FileNotFoundError: raise HTTPException(404)
 
 @app.post("/api/jobs")
-async def new_job(url: str = Form(""), mode: str = Form("auto"), count: int = Form(5),
+def new_job(url: str = Form(""), mode: str = Form("auto"), count: int = Form(5),
                   minlen: int = Form(20), maxlen: int = Form(55),
                   layout: str = Form("auto"), captions: str = Form("pop"), project: str = Form("inbox"),
                   file: UploadFile | None = File(None)):
     src = url.strip()
     if file is not None and file.filename:
-        up = DATA / "uploads"; up.mkdir(exist_ok=True, parents=True)
-        dst = up / Path(file.filename).name
-        with open(dst, "wb") as f: shutil.copyfileobj(file.file, f)
-        src = str(dst)
+        try:
+            projects.get(project)
+        except (FileNotFoundError, ValueError) as exc:
+            raise HTTPException(400, "Create a project first, then add videos to it.") from exc
+        src = str(_store_upload(file))
     if not src: raise HTTPException(400, "give a link or a file")
     try:
         return jobs.create(src, {"mode": mode, "count": count, "minlen": minlen,
@@ -1101,22 +1127,30 @@ async def brand_logo(file: UploadFile = File(...)):
     except ValueError as e: raise HTTPException(400, str(e))
 
 @app.post("/api/tools/brand/bumper/{which}")
-async def brand_bumper(which: str, file: UploadFile = File(...)):
+def brand_bumper(which: str, file: UploadFile = File(...)):
     from . import brand
-    up = DATA / "uploads"; up.mkdir(exist_ok=True, parents=True); dst = up / ("brand-" + Path(file.filename or "x.mp4").name)
-    with open(dst, "wb") as f: shutil.copyfileobj(file.file, f)
-    try: return await __import__("asyncio").to_thread(brand.set_bumper, which, dst)
-    except ValueError as e: raise HTTPException(400, str(e))
-    finally: dst.unlink(missing_ok=True)
+    with TemporaryDirectory(dir=_upload_root()) as folder:
+        dst = Path(folder) / "bumper.mp4"
+        with dst.open("wb") as stream:
+            shutil.copyfileobj(file.file, stream)
+        try:
+            return brand.set_bumper(which, dst)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc))
+
 
 @app.post("/api/tools/brand/ad")
-async def brand_ad(file: UploadFile = File(...)):
+def brand_ad(file: UploadFile = File(...)):
     from . import brand
-    up = DATA / "uploads"; up.mkdir(exist_ok=True, parents=True); dst = up / ("ad-" + Path(file.filename or "ad.mp4").name)
-    with open(dst, "wb") as f: shutil.copyfileobj(file.file, f)
-    try: return await __import__("asyncio").to_thread(brand.add_ad, dst, file.filename or "Ad")
-    except ValueError as e: raise HTTPException(400, str(e))
-    finally: dst.unlink(missing_ok=True)
+    with TemporaryDirectory(dir=_upload_root()) as folder:
+        dst = Path(folder) / "ad.mp4"
+        with dst.open("wb") as stream:
+            shutil.copyfileobj(file.file, stream)
+        try:
+            return brand.add_ad(dst, file.filename or "Ad")
+        except ValueError as exc:
+            raise HTTPException(400, str(exc))
+
 
 @app.delete("/api/tools/brand/ad/{aid}")
 def brand_ad_del(aid: str):
@@ -1406,8 +1440,8 @@ def _drop_source(jid):
     try: from . import remote; freed += remote.clean(jid)      # Save space pieces: fetched again when needed
     except Exception: pass
     for name in (j.get("video"), "audio.wav"):
-        p = JOBS / jid / name if name else None
-        if p and p.is_file():
+        p = JOBS / jid / name if name and not Path(name).is_absolute() else None
+        if p and p.resolve().is_relative_to((JOBS / jid).resolve()) and p.is_file():
             try: freed += p.stat().st_size; p.unlink()
             except OSError: raise HTTPException(400, "The file is in use. Try again in a moment.")
     return freed
@@ -1450,6 +1484,34 @@ def outline_get(jid: str, lang: str = "en", start: bool = True):
 def outline_redo(jid: str, lang: str = "en"):
     try: return outline.redo(jid, lang if lang in ("en", "ar") else "en")
     except FileNotFoundError: raise HTTPException(404, "No such video")
+
+@app.api_route("/api/jobs/{jid}/source-video", methods=["GET", "HEAD"])
+def source_video(jid: str):
+    """Serve only the current source registered for this job."""
+    if not re.fullmatch(r"[a-zA-Z0-9_-]+", jid):
+        raise HTTPException(404)
+    try:
+        job = jobs.load(jid)
+    except FileNotFoundError:
+        raise HTTPException(404)
+    name = job.get("video")
+    if not name:
+        raise HTTPException(404)
+    job_dir = (JOBS / jid).resolve()
+    source = (job_dir / name).resolve()
+    if not source.is_relative_to(job_dir):
+        try:
+            original = analyze.checked_source(job_dir)
+        except RuntimeError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        except (OSError, ValueError, KeyError, TypeError):
+            raise HTTPException(404)
+        if source != original:
+            raise HTTPException(404)
+    if not source.is_file():
+        raise HTTPException(404)
+    return FileResponse(source)
+
 
 @app.get("/files/{jid}/{path:path}")
 def files(jid: str, path: str):

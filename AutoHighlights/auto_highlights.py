@@ -5,6 +5,7 @@ import hashlib
 import json
 from random import choice
 import subprocess
+import sys
 import wave
 from datetime import datetime
 from pathlib import Path
@@ -12,7 +13,13 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+if __name__ == "__main__":
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from clipsurge.video_gpu import accelerated
+from clipsurge.workload import check_render_space, encode_video, media_worker, watched_ffmpeg
 
+
+@accelerated
 def detect(source, template):
     width, height, fps = 450, 210, 4
     command = [
@@ -20,41 +27,86 @@ def detect(source, template):
         "-an", "-vf", f"fps={fps}:start_time=0,scale=1920:1080,crop={width}:{height}:1450:70,format=gray",
         "-threads", "1", "-f", "rawvideo", "-pix_fmt", "gray", "-"
     ]
-    tracks = []
-    with subprocess.Popen(command, stdout=subprocess.PIPE) as decoder:
+    templates = template if isinstance(template, (tuple, list)) else [template]
+    active = []
+    confirmed = []
+    with watched_ffmpeg(command, "Delta Force scan") as (decoder, advance):
         index = 0
         while data := decoder.stdout.read(width * height):
+            advance()
             if len(data) != width * height:
                 raise RuntimeError("Incomplete frame from FFmpeg.")
             time = index / fps
             frame = np.frombuffer(data, np.uint8).reshape(height, width)
             edge = cv2.Laplacian(frame, cv2.CV_32F)
-            scores = cv2.matchTemplate(edge, template, cv2.TM_CCOEFF_NORMED)
+            matches_by_template = (cv2.matchTemplate(edge, item, cv2.TM_CCOEFF_NORMED) for item in templates)
+            scores = max(matches_by_template, key=lambda score: cv2.minMaxLoc(score[:, :300])[1])
             # The victim name is right-aligned. Use it to reject self-eliminations.
             right_scores = scores[:, 306:]
             left_scores = scores[:, :300]
+            matches = []
             for _ in range(4):
                 _, confidence, _, (x, y) = cv2.minMaxLoc(left_scores)
                 if confidence < 0.57:
                     break
                 left_scores[max(0, y-17):y+18] = -1
-                if np.max(right_scores[max(0, y-7):y+8]) >= 0.48:
-                    continue
-                prior = next((track for track in reversed(tracks)
-                              if 0 < time-track["last"] <= 1
-                              and abs(x-track["x"]) <= 3
-                              and y >= track["y"]-15), None)
-                if prior is None:
-                    tracks.append(dict(time=time, last=time, x=x, y=y, hits=1, confidence=confidence))
-                else:
-                    prior.update(last=time, x=x, y=y, hits=prior["hits"]+1,
-                                 confidence=max(confidence, prior["confidence"]))
+                if np.max(right_scores[max(0, y-7):y+8]) < 0.48:
+                    matches.append((x, y, confidence))
+            active = update_feed_tracks(active, confirmed, time, matches)
             index += 1
             if index % (fps*60) == 0:
                 print(f"Scanned {int(time)//60 + 1} minute(s)", flush=True)
         if decoder.wait():
             raise RuntimeError("FFmpeg could not decode the recording.")
-    return [track for track in tracks if track["hits"] >= 2 and track["confidence"] >= 0.68]
+    confirmed.extend(track for track in active if confirmed_track(track))
+    return sorted(confirmed, key=lambda track: track["time"])
+
+
+def confirmed_track(track):
+    return track["hits"] >= 2 and track["confidence"] >= 0.68
+
+
+def update_feed_tracks(active, confirmed, time, matches):
+    """Associate each feed row with at most one track per sampled frame."""
+    recent = []
+    for track in active:
+        if time - track["last"] <= 1:
+            recent.append(track)
+        elif confirmed_track(track):
+            confirmed.append(track)
+    pairs = []
+    for row, (x, y, _) in enumerate(matches):
+        for index, track in enumerate(recent):
+            dx, dy = abs(x - track["x"]), y - track["y"]
+            if dx <= 3 and -15 <= dy <= 48:
+                pairs.append((abs(dy), dx, time - track["last"], row, index))
+    updated_rows = set()
+    updated_tracks = set()
+    for _, _, _, row, index in sorted(pairs):
+        if row in updated_rows or index in updated_tracks:
+            continue
+        x, y, confidence = matches[row]
+        track = recent[index]
+        track.update(last=time, x=x, y=y, hits=track["hits"] + 1,
+                     confidence=max(confidence, track["confidence"]))
+        updated_rows.add(row)
+        updated_tracks.add(index)
+    for row, (x, y, confidence) in enumerate(matches):
+        if row not in updated_rows:
+            recent.append(dict(time=time, last=time, x=x, y=y, hits=1, confidence=confidence))
+    return recent
+
+
+def load_feed_templates(directory):
+    directory = Path(directory)
+    paths = [directory / "masterdark-template.png", *sorted(directory.glob("kill-feed-*.png"))]
+    templates = []
+    for path in paths:
+        image = cv2.imread(str(path), cv2.IMREAD_GRAYSCALE)
+        if image is None or not (1 <= image.shape[0] <= 210 and 1 <= image.shape[1] <= 130):
+            raise ValueError(f"Invalid kill-feed template: {path.name}")
+        templates.append(cv2.Laplacian(image, cv2.CV_32F))
+    return templates
 
 
 def transition_enabled(source):
@@ -171,7 +223,7 @@ def export(source, output, candidates, duration, *, long_form=False):
     palettes = arrow_palettes()
     with_sound = use_transitions and subprocess.check_output(
         ["ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries", "stream=index",
-         "-of", "csv=p=0", str(source)], text=True
+         "-of", "csv=p=0", str(source)], text=True, timeout=30
     ).strip()
     if with_sound:
         write_arrow_whooshes(parts / "arrow-whoosh.wav", (0,), 0.45)
@@ -193,14 +245,14 @@ def export(source, output, candidates, duration, *, long_form=False):
                 "alimiter=limit=0.89:level=0:latency=1[mix]",
                 "-map", "[mix]",
             ]
-        subprocess.run(["ffmpeg","-v","error","-nostdin","-threads","4","-ss",str(pick["start"]),
+        encode_video(["ffmpeg","-y","-v","error","-nostdin","-threads","4","-ss",str(pick["start"]),
             "-i",str(source),*audio_input,"-t","4","-map","0:v:0",*audio_map,
             "-vf","crop=trunc(ih*9/32)*2:ih:(iw-ow)/2:0,scale=1080:1920,setsar=1,fps=30" + transition,
             "-c:v","libx264","-threads","4","-preset","veryfast","-crf","20","-pix_fmt","yuv420p",
-            "-c:a","aac","-ar","48000",str(parts/name)],cwd=parts,check=True)
+            "-c:a","aac","-ar","48000",str(parts/name)], cwd=parts)
     listing.write_text("ffconcat version 1.0\n"+"".join(f"file '{name}'\n" for name in names),encoding="utf-8")
-    subprocess.run(["ffmpeg","-v","error","-nostdin","-f","concat","-safe","1","-i",str(listing),
-        "-t",str(len(names)*4),"-c","copy","-movflags","+faststart",str(output/"delta-force-reel.mp4")],check=True)
+    encode_video(["ffmpeg","-y","-v","error","-nostdin","-f","concat","-safe","1","-i",str(listing),
+        "-t",str(len(names)*4),"-c","copy","-movflags","+faststart",str(output/"delta-force-reel.mp4")], stage="Montage concatenation")
     print(f"Reel saved to {output / 'delta-force-reel.mp4'}")
 
 
@@ -213,19 +265,21 @@ def main():
     if not source.is_file():
         raise ValueError("Choose a recording file.")
     metadata = json.loads(subprocess.check_output(["ffprobe","-v","error","-select_streams","v:0",
-        "-show_entries","stream=width,height:format=duration","-of","json",str(source)]))
+        "-show_entries","stream=width,height:format=duration","-of","json",str(source)], timeout=30))
     stream = metadata["streams"][0]
     duration = float(metadata["format"]["duration"])
     if stream["width"]*9 != stream["height"]*16 or duration < 4:
         raise ValueError("Use a 16:9 Delta Force recording at least four seconds long.")
     root = Path(__file__).resolve().parent
-    template = cv2.imread(str(root/"masterdark-template.png"),cv2.IMREAD_GRAYSCALE)
-    if template is None:
-        raise RuntimeError("The local masterDARK kill-feed template is missing.")
-    output = (root.parent/"exports"/"automatic"/datetime.now().strftime("%Y%m%d-%H%M%S-%f"))
-    output.mkdir(parents=True)
-    print(f"Scanning {source.name} locally",flush=True)
-    export(source,output,detect(source,cv2.Laplacian(template,cv2.CV_32F)),duration,long_form=args.long_form)
+
+    output = root.parent / "exports" / "automatic" / datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+    with media_worker():
+        print(f"Scanning {source.name} locally", flush=True)
+        candidates = detect(source, load_feed_templates(root))
+        segments = len(candidates) if args.long_form else min(15, len(candidates))
+        check_render_space(output, min(duration, segments * 4), copies=2)
+        output.mkdir(parents=True)
+        export(source, output, candidates, duration, long_form=args.long_form)
 
 
 if __name__ == "__main__":

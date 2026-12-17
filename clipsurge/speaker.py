@@ -8,6 +8,8 @@ Idea: audio alone cannot say WHO talks on a single mic, so combine
 Faces come from YuNet (OpenCV FaceDetectorYN, much better than Haar on small or turned faces),
 Haar is the fallback when the model file is missing.
 """
+from .video_gpu import accelerated
+from .workload import watched_ffmpeg
 import os, subprocess
 from pathlib import Path
 import cv2
@@ -70,15 +72,15 @@ def _motion(prev, cur, roi):
     return float(np.mean(np.abs((b - b.mean()) - (a - a.mean()))))
 
 
+@accelerated
 def analyse(video, start, end, fw, fh, words, prog=None):
     """Returns dict(times, ids, tracks, scores, speech, fw, fh). tracks[id] = list of (frame_idx, box)."""
     sw = DET_W if fw > DET_W else fw
     sh = int(round(fh * sw / fw / 2)) * 2
     det = _detector(sw, sh)
     cas = None if det is not None else cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_frontalface_default.xml")
-    p = subprocess.Popen([FFMPEG, "-v", "error", "-ss", str(start), "-t", str(end - start), "-i", str(video),
-                          "-vf", f"fps={FPS},scale={sw}:{sh}", "-f", "rawvideo", "-pix_fmt", "bgr24", "-"],
-                         stdout=subprocess.PIPE, env=_ENV)
+    command = [FFMPEG, "-v", "error", "-ss", str(start), "-t", str(end - start), "-i", str(video),
+                          "-vf", f"fps={FPS},scale={sw}:{sh}", "-f", "rawvideo", "-pix_fmt", "bgr24", "-"]
     total = max(1, int((end - start) * FPS))
     centers = []                 # identity -> running (cx, cy, size) in detector pixels
     tracks = {}                  # identity -> {frame: (x,y,w,h) in source pixels}
@@ -88,58 +90,60 @@ def analyse(video, start, end, fw, fh, words, prog=None):
     cuts = [0]                   # first frame of every shot (camera cut = new shot)
     k = sw / fw
     n = 0
-    while True:
-        buf = p.stdout.read(sw * sh * 3)
-        if len(buf) < sw * sh * 3:
-            break
-        img = np.frombuffer(buf, np.uint8).reshape(sh, sw, 3)
-        gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
-        cut = prev is not None and float(np.mean(np.abs(gray.astype(np.int16) - prev.astype(np.int16)))) > 28
-        if cut:
-            cuts.append(n)
-            last_box.clear()     # a new camera angle: nobody carries over
-        fs = _faces(det, cas, img)
-        row = {}
-        seen = set()
-        for f in sorted(fs, key=lambda d: -d["box"][2] * d["box"][3]):
-            x, y, w, h = f["box"]
-            cx, cy = x + w / 2, y + h / 2
-            # match to an identity by 2D position (people keep their seat); new seat -> new identity
-            best, bd = None, 1.0
-            for i, (ox, oy, os_) in enumerate(centers):
-                d = float(np.hypot(ox - cx, oy - cy)) / max(w, os_, 8)
-                if d < bd and i not in seen:
-                    best, bd = i, d
-            if best is None:
-                centers.append((cx, cy, w))
-                best = len(centers) - 1
-            else:
-                ox, oy, os_ = centers[best]
-                centers[best] = (0.8 * ox + 0.2 * cx, 0.8 * oy + 0.2 * cy, 0.8 * os_ + 0.2 * w)
-            seen.add(best)
-            tracks.setdefault(best, {})[n] = (x / k, y / k, w / k, h / k)
-            last_box[best] = (n, f)
-        # people whose face was missed this frame keep their last box for up to 1.5 s
-        for i, (fn, f) in list(last_box.items()):
-            if i not in seen and n - fn <= int(3.0 * FPS):
-                seen.add(i)
-        for i in seen:
-            f = last_box[i][1]
-            if prev is None or cut:
-                row[i] = None
-                continue
-            x, y, w, h = f["box"]
-            mx, my = f["mouth"]
-            ex, ey = f["eyes"]
-            hw, hh = max(5, w * 0.30), max(4, h * 0.17)
-            row[i] = (_motion(prev, gray, _roi(gray, mx, my, hw, hh)),
-                      _motion(prev, gray, _roi(gray, ex, ey, hw, hh)))
-        raw.append(row)
-        prev = gray
-        n += 1
-        if prog and n % 6 == 0:
-            prog(min(1.0, n / total))
-    p.stdout.close(); p.wait()
+    with watched_ffmpeg(command, "Speaker detection", env=_ENV) as (p, advance):
+        while True:
+            buf = p.stdout.read(sw * sh * 3)
+            advance()
+            if len(buf) < sw * sh * 3:
+                break
+            img = np.frombuffer(buf, np.uint8).reshape(sh, sw, 3)
+            gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+            cut = prev is not None and float(np.mean(np.abs(gray.astype(np.int16) - prev.astype(np.int16)))) > 28
+            if cut:
+                cuts.append(n)
+                last_box.clear()     # a new camera angle: nobody carries over
+            fs = _faces(det, cas, img)
+            row = {}
+            seen = set()
+            for f in sorted(fs, key=lambda d: -d["box"][2] * d["box"][3]):
+                x, y, w, h = f["box"]
+                cx, cy = x + w / 2, y + h / 2
+                # match to an identity by 2D position (people keep their seat); new seat -> new identity
+                best, bd = None, 1.0
+                for i, (ox, oy, os_) in enumerate(centers):
+                    d = float(np.hypot(ox - cx, oy - cy)) / max(w, os_, 8)
+                    if d < bd and i not in seen:
+                        best, bd = i, d
+                if best is None:
+                    centers.append((cx, cy, w))
+                    best = len(centers) - 1
+                else:
+                    ox, oy, os_ = centers[best]
+                    centers[best] = (0.8 * ox + 0.2 * cx, 0.8 * oy + 0.2 * cy, 0.8 * os_ + 0.2 * w)
+                seen.add(best)
+                tracks.setdefault(best, {})[n] = (x / k, y / k, w / k, h / k)
+                last_box[best] = (n, f)
+            # people whose face was missed this frame keep their last box for up to 1.5 s
+            for i, (fn, f) in list(last_box.items()):
+                if i not in seen and n - fn <= int(3.0 * FPS):
+                    seen.add(i)
+            for i in seen:
+                f = last_box[i][1]
+                if prev is None or cut:
+                    row[i] = None
+                    continue
+                x, y, w, h = f["box"]
+                mx, my = f["mouth"]
+                ex, ey = f["eyes"]
+                hw, hh = max(5, w * 0.30), max(4, h * 0.17)
+                row[i] = (_motion(prev, gray, _roi(gray, mx, my, hw, hh)),
+                          _motion(prev, gray, _roi(gray, ex, ey, hw, hh)))
+            raw.append(row)
+            prev = gray
+            n += 1
+            if prog and n % 6 == 0:
+                prog(min(1.0, n / total))
+        p.stdout.close(); p.wait()
     ids = sorted(i for i in tracks if len(tracks[i]) >= 3)
     # drop faces that never move at all (paintings, posters, photos on the wall)
     live = {}

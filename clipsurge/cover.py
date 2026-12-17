@@ -1,6 +1,7 @@
 # Copyright (c) 2026 unlimitedera. All Rights Reserved.
 """Cover pictures (thumbnails) for clips: a frame from the source video, cropped to the clip's shape around the
 biggest face, with a big title. 'Auto pick' chooses a sharp frame where a face is large."""
+from .video_gpu import run_video
 import re, subprocess
 from pathlib import Path
 import cv2, numpy as np
@@ -10,7 +11,7 @@ from .config import FFMPEG
 STYLES = ("lime", "white", "none")
 
 def _frame(video, t):
-    r = subprocess.run([FFMPEG, "-v", "error", "-ss", f"{max(0.0, t):.2f}", "-i", str(video), "-frames:v", "1",
+    r = run_video([FFMPEG, "-v", "error", "-ss", f"{max(0.0, t):.2f}", "-i", str(video), "-frames:v", "1",
                         "-f", "image2pipe", "-vcodec", "png", "-"], capture_output=True, timeout=60)
     if r.returncode or not r.stdout: return None
     return cv2.imdecode(np.frombuffer(r.stdout, np.uint8), cv2.IMREAD_COLOR)

@@ -188,6 +188,23 @@ def _logger(jid):
     return f
 
 def run_job(jid, start=0, stop=4):
+    from .workload import media_worker
+
+    def check_cancelled():
+        tracker = PROG.get(jid)
+        if tracker and tracker.cancel:
+            raise Cancelled()
+
+    try:
+        with media_worker(cancelled=check_cancelled):
+            _run_job(jid, start, stop)
+    except Cancelled:
+        update(jid, lambda job: job.update(state="cancelled", error="Cancelled"))
+    except (OSError, TimeoutError) as exc:
+        update(jid, lambda job: job.update(state="error", error=str(exc)))
+
+
+def _run_job(jid, start=0, stop=4):
     T = PROG.setdefault(jid, Tracker(jid))
     log = _logger(jid)
     _tm = {"i": None, "t": time.time()}
@@ -223,8 +240,9 @@ def run_job(jid, start=0, stop=4):
             meta = None
             try: meta = json.loads((jd / "meta.json").read_text("utf-8")) if (jd / "meta.json").exists() else None
             except Exception: meta = None
+            vid_val = video.name if video.parent.resolve() == jd.resolve() else str(video)
             update(jid, lambda j: j.update(title=title or j["title"], info=info, **({"meta": meta} if meta else {}),
-                                           **({"light": True, "sound": video.name, "video": None} if light else {"video": video.name})))
+                                           **({"light": True, "sound": video.name, "video": None} if light else {"video": vid_val})))
             try: from . import library; library.sync_async()      # the folder is named after the real title
             except Exception: pass
         else:
@@ -278,25 +296,65 @@ def run_job(jid, start=0, stop=4):
                     if cs is not None: extra.append(cs)
                 except Exception as e: log(f"Viewer comments skipped ({type(e).__name__})")
                 T.done("Viewer comments")
-            if use_ocr:
-                o = extras.ocr_signal(video, info["duration"], log, energy=energy,
-                                      prog=lambda f, d="": T.set("Read on-screen text", f, d))
-                if o is not None: extra.append(o)
-                T.done("Read on-screen text")
             sig = {}
             if feat.get("sounds", True):
                 T.set("Sound events", None, "Listening for laughter, cheering and shouting")
                 try:
                     from . import senses
                     ev = senses.sounds(jd / "audio.wav", info["duration"]); sig["sound"] = np.max([ev[k] for k in ev], axis=0)
+                    for k in ("laugh", "shout", "crowd"):
+                        if k in ev: sig[f"sound_{k}"] = ev[k]
                     T.done("Sound events", f"{int((sig['sound'] > 0.3).sum())} seconds with a notable sound")
                 except Exception as e: log(f"Sound events skipped ({type(e).__name__})"); T.done("Sound events", "skipped")
+            if not light:
+                try:
+                    from . import senses
+                    vsf = jd / "visual_states.npz"
+                    stat = video.stat()
+                    cache_key = json.dumps([str(video.resolve()), stat.st_size, stat.st_mtime_ns,
+                                            senses.VISUAL_CACHE_VERSION, info["duration"], 1])
+                    visual = None
+                    if vsf.exists():
+                        try:
+                            with np.load(vsf) as cached:
+                                if cached["key"].item() == cache_key:
+                                    visual = {key: cached[key] for key in ("cutscene", "menu", "flash")}
+                        except (OSError, ValueError, KeyError):
+                            pass
+                    if visual is None:
+                        visual = senses.visual_states(video, info["duration"])
+                        np.savez(vsf, key=cache_key, **visual)
+                    sig.update(visual)
+                except Exception as e:
+                    log(f"Visual states skipped ({type(e).__name__})")
+            if use_ocr:
+                oe = extras.ocr_events(video, info["duration"], log, energy=energy,
+                                       prog=lambda f, d="": T.set("Read on-screen text", f, d), sig=sig)
+                if oe:
+                    if oe.get("combined") is not None:
+                        extra.append(oe["combined"])
+                    for k in ("kill", "damage", "story", "menu", "tags"):
+                        if k in oe: sig[f"ocr_{k}"] = oe[k]
+                T.done("Read on-screen text")
             if feat.get("motion") and not light:
                 T.set("Picture motion", None, "Measuring how much the picture changes")
                 try:
                     from . import senses
-                    mf = jd / "motion.npy"
-                    sig["motion"] = np.load(mf) if mf.exists() else senses.motion(video, info["duration"])[0]; np.save(mf, sig["motion"])
+                    mf = jd / "motion-v1.npz"
+                    stat = video.stat()
+                    motion_key = json.dumps([str(video.resolve()), stat.st_size, stat.st_mtime_ns, info["duration"]])
+                    motion = None
+                    if mf.exists():
+                        try:
+                            with np.load(mf) as cached:
+                                if cached["key"].item() == motion_key:
+                                    motion = cached["motion"]
+                        except (OSError, ValueError, KeyError):
+                            pass
+                    if motion is None:
+                        motion = senses.motion(video, info["duration"])[0]
+                        np.savez(mf, key=motion_key, motion=motion)
+                    sig["motion"] = motion
                     T.done("Picture motion")
                 except Exception as e: log(f"Picture motion skipped ({type(e).__name__})"); T.done("Picture motion", "skipped")
             if st.get("whole") or extras.twitch_kind(job["source"]) == "clip":   # a reshared short or a Twitch clip: one clip, the whole video
@@ -318,6 +376,8 @@ def run_job(jid, start=0, stop=4):
 
         if start <= 3:
             stage(3, ["Find webcam"] + [f"Clip {c['id']}" for c in load(jid)["clips"]])
+            from .workload import check_render_space
+            check_render_space(jd)
             render_all(jid, tr, log)
         if stop <= 3: return _finish()
 
@@ -340,19 +400,24 @@ def run_job(jid, start=0, stop=4):
 def _ensure_source(jid, T, log):
     """The source video (or, for Save space jobs, the sound), fetched again first if it was deleted to free disk space."""
     job = load(jid); jd = JOBS / jid
-    if job.get("video") and (jd / job["video"]).exists(): return jd / job["video"]
+    video = jd / job["video"] if job.get("video") else None
+    source = analyze.checked_source(jd, video)
+    if source is not None and source.exists():
+        return source
     if job.get("light") and job.get("sound") and (jd / job["sound"]).exists(): return jd / job["sound"]
     log("The source video was deleted to save space: getting it again")
     video, title, info = analyze.ingest(job["source"], jd, log, T)
     light = bool(info.pop("light", False)); info.pop("full_size", None)
-    update(jid, lambda j: j.update(info=info, **({"light": True, "sound": video.name, "video": None} if light else {"video": video.name})))
+    vid_val = video.name if video.parent.resolve() == jd.resolve() else str(video)
+    update(jid, lambda j: j.update(info=info, **({"light": True, "sound": video.name, "video": None} if light else {"video": vid_val})))
     return video
 
 def render_all(jid, tr, log, only=None):
     T = PROG.setdefault(jid, Tracker(jid))
     video = _ensure_source(jid, T, log)
     job = load(jid); st = job["settings"]; jd = JOBS / jid
-    light = bool(job.get("light")) and not (job.get("video") and (jd / job["video"]).exists())
+    has_vid = bool(job.get("video")) and (Path(job["video"]).exists() if Path(job["video"]).is_absolute() else (jd / job["video"]).exists())
+    light = bool(job.get("light")) and not has_vid
     if light: from . import remote
     if "webcam" not in job:   # find the webcam once per video, reuse for every clip
         if settings.get()["features"]["webcam_detect"]:
@@ -391,6 +456,8 @@ def render_all(jid, tr, log, only=None):
                 cprog(0.01, "Fetching this part of the video")
                 src, off = remote.piece(jid, float(clip["start"]), float(clip["end"]), log=lambda m: log(f"clip {cid}: {m}"))
                 tr_c, clip_c = remote.shifted(tr, clip, off)
+            from .workload import check_render_space
+            check_render_space(out, clip_c["end"] - clip_c["start"], copies=2)
             used = render.render_clip(src, job["info"], tr_c, clip_c, out, st["layout"],
                                       clip.get("caption_style") or st["captions"],
                                       st["captions"] != "off", log, cprog, st["mode"], job.get("webcam"),
@@ -425,7 +492,8 @@ def preview(jid, cid, changes):
                 if note: P["note"] = note
             log = lambda m: None
             src, tr_c, clip_c, off = None, tr, clip, 0.0
-            if job.get("video") and (jd / job["video"]).exists(): src = jd / job["video"]
+            if job.get("video") and (jd / job["video"]).exists():
+                src = analyze.checked_source(jd, jd / job["video"])
             elif job.get("light"):
                 from . import remote
                 prog(0.01, "Fetching this part of the video")
@@ -435,8 +503,11 @@ def preview(jid, cid, changes):
             out = jd / "clips" / f"preview{cid}.mp4"; out.parent.mkdir(exist_ok=True)
             render.DRAFT.on = True
             try:
-                render.render_clip(src, job["info"], tr_c, clip_c, out, st["layout"], clip.get("caption_style") or st["captions"],
-                                   st["captions"] != "off", log, prog, st["mode"], job.get("webcam"), st.get("narration"), st.get("censor"), out_info={})
+                from .workload import check_render_space, media_worker
+                with media_worker():
+                    check_render_space(out, clip["end"] - clip["start"], copies=2)
+                    render.render_clip(src, job["info"], tr_c, clip_c, out, st["layout"], clip.get("caption_style") or st["captions"],
+                                       st["captions"] != "off", log, prog, st["mode"], job.get("webcam"), st.get("narration"), st.get("censor"), out_info={})
             finally: render.DRAFT.on = False
             P.update(state="done", f=1.0, note="Ready", file=f"clips/{out.name}", t=time.time())
         except Exception as e:
@@ -451,7 +522,9 @@ def rerender(jid, ids):
             update(jid, lambda j: j.update(state="running", stage=3))
             T.plan(["Find webcam"] + [f"Clip {i}" for i in ids])
             tr = analyze.load_transcript(JOBS / jid / "transcript.json")
-            render_all(jid, tr, _logger(jid), only=set(ids))
+            from .workload import media_worker
+            with media_worker():
+                render_all(jid, tr, _logger(jid), only=set(ids))
             try: extras.write_otio(load(jid), JOBS / jid)
             except Exception: pass
             T.finish_all()
