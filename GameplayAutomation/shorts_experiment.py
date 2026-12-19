@@ -66,6 +66,9 @@ def continuous(source, data):
     activity = data["activity"]
     candidates = []
     for event in data["events"] + data["peaks"]:
+        if (source.get("game") == "Genshin Impact" and "observed" in event
+                and not presets.qualifying_hit(event)):
+            continue
         cue = event["time"]
         kind = event.get("category", "combat")
         if event.get("kind") == "victory" or "reason" in event and source["game"] == "World War Z":
@@ -198,7 +201,14 @@ def plan(app, inventory, cache, state, target=10):
     return dict(assignments=assignments, detected=counts, duplicate_segments=len(rejected))
 
 
+def low_damage(item):
+    return (item.get("game") == "Genshin Impact" and item.get("damage") is not None
+            and item["damage"] < presets.MIN_TITLE_DAMAGE)
+
+
 def render(app, source, item, folder):
+    if low_damage(item):
+        raise ValueError("Genshin damage Shorts require a verified hit above 400,000")
     path = Path(source["path"])
     if app.file_fingerprint(path) != item["fp"]:
         raise ValueError("Inventory recording changed")
@@ -286,6 +296,8 @@ def enroll(app, inventory, result, state, state_file, output, today, weekly, exc
     for item in assignments:
         if pending >= 2:
             break
+        if low_damage(item):
+            continue
         slot, fp = item["slot"], item["fp"]
         source = sources[fp]
         if slot in state or fp not in parents or not allowed(source, fp, exclusions, blocked):

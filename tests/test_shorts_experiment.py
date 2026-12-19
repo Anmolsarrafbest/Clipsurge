@@ -13,6 +13,23 @@ import shorts_report as report
 import youtube_upload
 
 
+def test_one_hit_requires_verified_damage_over_four_lakh():
+    rules = app.game_presets
+    source = dict(game="Genshin Impact", duration=120)
+    for amount, verified, allowed in [(25000, True, False), (399999, True, False),
+                                      (400000, True, False), (400001, False, False),
+                                      (400001, True, True)]:
+        event = dict(time=20, observed=amount, verified=verified, category="combat")
+        data = dict(events=[event], peaks=[], activity=[.8] * 240)
+        assert bool(experiment.continuous(source, data)) == allowed
+        assert bool(rules.plan("unused", "genshin-impact", 120, [],
+                               genshin_events=([event], []))) == allowed
+        assert experiment.low_damage(dict(game=source["game"], damage=amount)) == (amount <= 400000)
+        assert rules.low_hit_title(f"{amount:,} Damage in One Hit | Genshin Impact") == (amount <= 400000)
+    assert rules.low_hit_title("4,00,000 Damage in One Hit")
+    assert not rules.low_hit_title("A Genshin Story")
+
+
 def test_inventory_matches_distinct_moments_and_freezes(tmp_path):
     root = tmp_path / "in"
     game = root / "Fortnite"

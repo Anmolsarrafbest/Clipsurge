@@ -52,7 +52,7 @@ def organize(base, state_dir):
         if not root.is_dir():
             continue
         for folder in sorted(root.iterdir()):
-            if not folder.is_dir() or folder.name in GAMES.values():
+            if not folder.is_dir() or folder.name in GAMES.values() or folder.name == "Queued Videos":
                 continue
             videos = list(folder.rglob("*.mp4"))
             game = game_for(folder.name)
@@ -118,7 +118,7 @@ def organize(base, state_dir):
             if not archive.resolve().is_relative_to(base.resolve()):
                 raise ValueError("Artifact path escapes the workspace")
             for folder in list(root.iterdir()):
-                if not folder.is_dir() or folder.name in GAMES.values():
+                if not folder.is_dir() or folder.name in GAMES.values() or folder.name == "Queued Videos":
                     continue
                 target = archive / folder.name
                 if target.exists():

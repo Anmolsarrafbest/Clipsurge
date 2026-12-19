@@ -21,7 +21,7 @@ MIN_SECONDS = 60
 MAX_SECONDS = 130
 DELTA_MIN_SECONDS = 20
 DELTA_MAX_SECONDS = 48
-MIN_TITLE_DAMAGE = 20000
+MIN_TITLE_DAMAGE = 400_001
 GENSHIN_SHORT_LIMIT = 119
 DELTA_MAX_REELS = 5
 
@@ -60,6 +60,16 @@ def short_title(source, mode, index=0):
     titles = DELTA_TITLES if mode == "kill-montage" else GENSHIN_TITLES[mode]
     seed = int.from_bytes(hashlib.sha256(Path(source).name.encode("utf-8")).digest()[:8], "big")
     return titles[(seed + index) % len(titles)]
+
+
+def qualifying_hit(event):
+    return event.get("verified") and (event.get("observed") or 0) >= MIN_TITLE_DAMAGE
+
+
+def low_hit_title(title):
+    """Catch older rendered one-hit titles, including Indian digit grouping."""
+    hit = re.search(r"([0-9][0-9,]*)\s+damage\s+(?:in\s+one\s+hit|hit)\b", title or "", re.I)
+    return bool(hit and int(hit[1].replace(",", "")) < MIN_TITLE_DAMAGE)
 
 
 def genshin_full_title(mode, verified_damage=None, named_title=None):
@@ -452,7 +462,7 @@ def genshin_challenge_highlights(scan, damage, story, action, activity, duration
     stage_at = sorted(scan["stages"])
     combat = [(t, "burst", 0) for t in scan["bursts"]]
     combat += [(row["time"], "motion", 0) for row in action]
-    combat += [(row["time"], "damage", row["observed"]) for row in damage if row["verified"]]
+    combat += [(row["time"], "damage", row["observed"]) for row in damage if qualifying_hit(row)]
     combat += [(row["time"], "clear", 0) for row in story if row["verified"]
                and row["reason"] in {"floor cleared", "challenge completed", "act cleared",
                                      "performance completed", "chamber cleared"}]
@@ -473,7 +483,7 @@ def genshin_challenge_highlights(scan, damage, story, action, activity, duration
             active = activity[int(start * 2):ceil(end * 2)]
             density = float(np.mean(active)) if len(active) else 0
             cleared = any(cue == "clear" for _, cue, _ in nearby)
-            if not (cleared or max(hits, default=0) >= 20000 or len(hits) >= 2
+            if not (cleared or hits
                     or (burst_count >= 2 and density >= .48 and (motion_count or burst_count >= 3))):
                 continue
             stage = next((n for when, n in reversed(stage_at) if when <= t + 2), None)
@@ -546,7 +556,8 @@ def genshin_challenge_metadata(challenge_type, clip=None):
         heading += f" {stage_label}"
         tags.append(stage_label)
     damage = clip["verified_damage"]
-    highlight = f"{damage:,} Damage" if damage else "Clear" if clip["clear"] else "Combat Highlights"
+    highlight = (f"{damage:,} Damage" if damage >= MIN_TITLE_DAMAGE
+                 else "Clear" if clip["clear"] else "Combat Highlights")
     return {"title": f"{heading} — {highlight} | Genshin Impact", "tags": tags}
 
 
@@ -695,10 +706,9 @@ def plan(source, game, duration, action, previous=None, *, activity=(), details=
         )
         choices = [
             ("verified-damage", "Genshin Impact Damage Highlights",
-             [row for row in damage if row.get("verified")], 55, 1, 12),
+             [row for row in damage if qualifying_hit(row)], 55, 1, 12),
             ("quest-complete", "Genshin Impact Quest Highlights",
              [row for row in story if row.get("verified")], 75, 1, 64),
-            ("big-damage", "Genshin Impact Damage Highlights", damage, 55, 1, 12),
             ("story-or-event", "Genshin Impact Story and Event Moments", story, 90, 1, 20),
             ("combat-burst", "Genshin Impact Combat Highlights", action, 65, 1, 12),
         ]

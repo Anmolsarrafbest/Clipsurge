@@ -29,6 +29,7 @@ import shorts_experiment
 import shorts_inventory
 import delta_pair
 import delta_footage
+import channel_uploads
 from upload_ledger import LEDGER_FILENAME, load_state, save_state
 
 VIDEO_TYPES = {".mp4", ".mkv", ".mov", ".webm", ".m4v", ".avi"}
@@ -351,6 +352,13 @@ def write_history_csv(state_dir, state):
         vtype = item.get("video_type") or "gameplay_recording"
         full_id = item.get("full_youtube_id") or ""
         short_id = item.get("youtube_id") or ""
+        for kind in ("short", "full"):
+            match = item.get(kind + "_channel_match", {})
+            if match.get("confirmed"):
+                if kind == "short":
+                    short_id = short_id or match["id"]
+                else:
+                    full_id = full_id or match["id"]
         rows.append({
             "date": item.get("date") or "",
             "video_type": vtype,
@@ -447,14 +455,11 @@ def upload_priority_now(priority_paths, state_dir):
         return 0
 
     with youtube_upload._client() as y:
-        existing = {}
-        try:
-            ch = y.channels().list(part="contentDetails", mine=True).execute()["items"][0]
-            up_pl = ch["contentDetails"]["relatedPlaylists"]["uploads"]
-            items = y.playlistItems().list(part="snippet", playlistId=up_pl, maxResults=50).execute().get("items", [])
-            existing = {it["snippet"]["title"].casefold(): it["snippet"]["resourceId"]["videoId"] for it in items}
-        except Exception:
-            pass
+        videos = read_channel_uploads()
+        _, _, _, excluded = upload_exclusions(state, config)
+        if channel_uploads.reconcile(videos, state, youtube_upload.reel_metadata, media_info, excluded):
+            save_state(state_file, state)
+        sent = set()
 
         for vid_path in targets:
             parts = vid_path.resolve().relative_to(ROOT.parent.resolve()).parts if vid_path.resolve().is_relative_to(ROOT.parent.resolve()) else ()
@@ -481,8 +486,12 @@ def upload_priority_now(priority_paths, state_dir):
             )
             clean_stem = re.sub(r"^\d+[-_ ]*", "", vid_path.stem).replace("-", " ").replace("_", " ").strip()
             title = (meta_j.get("title") or (f"{clean_stem} | {game}" if game.casefold() not in clean_stem.casefold() else clean_stem))[:100]
-            if title.casefold() in existing:
-                print(f"Already uploaded (YouTube title match): {vid_path.name} -> https://youtu.be/{existing[title.casefold()]}", flush=True)
+            if game_presets.low_hit_title(title):
+                print(f"Skipping low-damage clip: {vid_path.name}", flush=True)
+                continue
+            match = channel_uploads.match(videos, vid_path, title, media_info)
+            if match or fp in sent:
+                print(f"Skipping existing or possible duplicate: {vid_path.name}", flush=True)
                 continue
             info = media_info(vid_path)
             vstream = next((s for s in info.get("streams", []) if s.get("codec_type") == "video"), {})
@@ -532,6 +541,8 @@ def upload_priority_now(priority_paths, state_dir):
                         off += len(chunk)
                         print(f"  {vid_path.name}: {int(off * 100 / fsize)}%", flush=True)
             yt_id = resp_json["id"]
+            sent.add(fp)
+            channel_uploads.mark_sent(state, vid_path, yt_id, "short" if is_short else "full")
             url = f"https://www.youtube.com/shorts/{yt_id}" if is_short else f"https://www.youtube.com/watch?v={yt_id}"
             print(f"Uploaded ({privacy}): {url}", flush=True)
             key = str(vid_path.resolve()).casefold()
@@ -561,6 +572,7 @@ def run_nightly(input_root, output_root, state_dir, minimum_age, allow_upload, p
             write_history_csv(state_dir, load_state(state_file))
         except OSError as exc:
             print(f"Upload history CSV could not be refreshed: {exc}", file=sys.stderr, flush=True)
+        try_refresh_queue(output_root, state_dir, date.today() + timedelta(days=int(allow_upload)))
         try:
             if allow_upload:
                 analytics_feedback.refresh(state, state_dir)
@@ -621,6 +633,83 @@ def closed_delta_weeks(root, today, start, done, excluded, blocked, minimum_age,
     return [(k, groups[k]) for k in sorted(groups) if k not in unsettled]
 
 
+def upload_exclusions(state, config):
+    meta = state.get("_meta", {})
+    trial_enabled = config.get("shorts_experiment") == shorts_inventory.TRIAL
+    preview_only = {str(Path(name).resolve()).casefold() for name in config.get("preview_only", [])}
+    excluded_paths = preview_only | {
+        str(Path(name).resolve()).casefold() for name in config.get("never_upload", [])
+    }
+    saved_exclusions = set(meta.get("excluded_fingerprints", ()))
+    blocked_fps = saved_exclusions.copy()
+    for path in config.get("preview_only", []) + config.get("never_upload", []):
+        if Path(path).is_file():
+            blocked_fps.add(file_fingerprint(path))
+    for item in state.values():
+        if not isinstance(item, dict) or not item.get("fingerprint") or not item.get("source_path"):
+            continue
+        if str(Path(item["source_path"]).resolve()).casefold() in excluded_paths:
+            blocked_fps.add(item["fingerprint"])
+
+    def excluded(key, item):
+        if game_presets.low_hit_title(item.get("title")):
+            return True
+        if item.get("experiment") and (not trial_enabled or item["experiment"] != shorts_inventory.TRIAL
+                                       or item.get("original", "").casefold() in excluded_paths):
+            return True
+        if any(str(Path(p).resolve()).casefold() in excluded_paths
+               or state.get(str(p).casefold(), {}).get("fingerprint") in blocked_fps
+               for p in item.get("pair_sources", ())):
+            return True
+        parent_key = item.get("recording_key") or key
+        parent = state.get(parent_key, {})
+        source = item.get("source_path") or parent.get("source_path") or parent_key
+        return (parent_key in excluded_paths or str(Path(source).resolve()).casefold() in excluded_paths
+                or item.get("never_upload") or parent.get("never_upload")
+                or item.get("fingerprint") in blocked_fps or parent.get("fingerprint") in blocked_fps)
+
+    return excluded_paths, blocked_fps, saved_exclusions, excluded
+
+
+def read_channel_uploads():
+    import youtube_upload
+    with youtube_upload._client() as api:
+        return channel_uploads.fetch(api)
+
+
+def sync_channel_queue(output, state_dir):
+    import youtube_upload
+    state_file = state_dir / LEDGER_FILENAME
+    state = load_state(state_file)
+    config = json.loads((ROOT / "config.json").read_text(encoding="utf-8-sig"))
+    _, _, _, excluded = upload_exclusions(state, config)
+    videos = read_channel_uploads()
+    print(f"Checked {len(videos)} channel uploads.")
+    if channel_uploads.reconcile(videos, state, youtube_upload.reel_metadata, media_info, excluded):
+        save_state(state_file, state)
+    refresh_queue(output, state_dir)
+    write_history_csv(state_dir, state)
+
+
+def refresh_queue(output, state_dir, first_day=None):
+    import queued_videos
+    config = json.loads((ROOT / "config.json").read_text(encoding="utf-8-sig"))
+    state = load_state(state_dir / LEDGER_FILENAME)
+    _, _, _, excluded = upload_exclusions(state, config)
+    paths = [Path(p).resolve() for p in config.get("priority_uploads") or []]
+    entries = queued_videos.plan(state, config, output.resolve(), first_day or date.today(),
+                                 excluded, lambda k, row: _is_priority(k, row, paths), shorts_only)
+    queued_videos.sync(output.resolve(), state_dir, entries)
+    print(f"Queued Videos refreshed ({len(entries)} videos, estimated upload dates).")
+
+
+def try_refresh_queue(*args):
+    try:
+        refresh_queue(*args)
+    except Exception as exc:
+        print(f"Queue folder refresh failed ({exc})", file=sys.stderr, flush=True)
+
+
 def _run_nightly(input_root, output_root, state_file, state, minimum_age, allow_upload, priority_uploads=None):
     import youtube_upload
     config = json.loads((ROOT/"config.json").read_text(encoding="utf-8-sig"))
@@ -631,7 +720,6 @@ def _run_nightly(input_root, output_root, state_file, state, minimum_age, allow_
         for name, materials in upcoming_materials.items()
     ):
         raise ValueError("genshin_upcoming_materials must map character names to lists of material names.")
-    preview_only = {str(Path(name).resolve()).casefold() for name in config.get("preview_only", [])}
     privacy = config["youtube_privacy"]
     if privacy not in {"private","unlisted","public"}:
         raise ValueError("Invalid YouTube privacy setting")
@@ -697,36 +785,9 @@ def _run_nightly(input_root, output_root, state_file, state, minimum_age, allow_
         except Exception:
             pass
     today_key = time.strftime("%Y-%m-%d")
-    excluded_paths = preview_only | {
-        str(Path(name).resolve()).casefold() for name in config.get("never_upload", [])
-    }
-    saved_exclusions = set(meta.get("excluded_fingerprints", ()))
-    blocked_fps = saved_exclusions.copy()
-    for path in config.get("preview_only", []) + config.get("never_upload", []):
-        if Path(path).is_file():
-            blocked_fps.add(file_fingerprint(path))
-    for item in state.values():
-        if not isinstance(item, dict) or not item.get("fingerprint") or not item.get("source_path"):
-            continue
-        if str(Path(item["source_path"]).resolve()).casefold() in excluded_paths:
-            blocked_fps.add(item["fingerprint"])
+    excluded_paths, blocked_fps, saved_exclusions, excluded = upload_exclusions(state, config)
     meta["excluded_fingerprints"] = sorted(blocked_fps)
     upload_failed = False
-
-    def excluded(key, item):
-        if item.get("experiment") and (not trial_enabled or item["experiment"] != shorts_inventory.TRIAL
-                                       or item.get("original", "").casefold() in excluded_paths):
-            return True
-        if any(str(Path(p).resolve()).casefold() in excluded_paths
-               or state.get(str(p).casefold(), {}).get("fingerprint") in blocked_fps
-               for p in item.get("pair_sources", ())):
-            return True
-        parent_key = item.get("recording_key") or key
-        parent = state.get(parent_key, {})
-        source = item.get("source_path") or parent.get("source_path") or parent_key
-        return (parent_key in excluded_paths or str(Path(source).resolve()).casefold() in excluded_paths
-                or item.get("never_upload") or parent.get("never_upload")
-                or item.get("fingerprint") in blocked_fps or parent.get("fingerprint") in blocked_fps)
 
     def upload_slot(quota_day):
         used = int(daily_attempts.get(quota_day, 0))
@@ -825,7 +886,11 @@ def _run_nightly(input_root, output_root, state_file, state, minimum_age, allow_
                 print(f"Set Related video in Studio: https://studio.youtube.com/video/{pair[0]}/edit "
                       f"(source video ID: {full_id})", flush=True)
 
+    channel_videos = None
+    checked_at = 0
+
     def publish():
+        nonlocal channel_videos, checked_at
         nonlocal publishing_stopped, upload_failed, shorts_uploaded, full_uploaded
         if not allow_upload or publishing_stopped:
             return
@@ -855,6 +920,17 @@ def _run_nightly(input_root, output_root, state_file, state, minimum_age, allow_
             if credentials_needed:
                 publishing_stopped = upload_failed = True
                 print("YouTube authorization is missing. Run the authorization command to reconnect.", file=sys.stderr, flush=True)
+            return
+
+        try:
+            if channel_videos is None or time.monotonic() - checked_at > 300:
+                channel_videos = read_channel_uploads()
+                checked_at = time.monotonic()
+            if channel_uploads.reconcile(channel_videos, state, youtube_upload.reel_metadata, media_info, excluded):
+                save_state(state_file, state)
+        except Exception as exc:
+            publishing_stopped = upload_failed = True
+            print(f"Channel duplicate check failed ({type(exc).__name__}). Uploads paused.", file=sys.stderr, flush=True)
             return
 
         # Publish eligible Shorts before starting long transfers (priority paths first).
@@ -887,6 +963,10 @@ def _run_nightly(input_root, output_root, state_file, state, minimum_age, allow_
                 continue
             resumable = item.get("status") == "upload-started" and item.get("short_session")
             if excluded(key, item) or (item.get("status") != "awaiting-upload" and not resumable):
+                continue
+            if game_presets.low_hit_title(youtube_upload.reel_metadata(reel).get("title")):
+                item["status"] = "rejected-low-damage"
+                save_state(state_file, state)
                 continue
             parent = state.get(item.get("recording_key"), {})
             if parent.get("version") == item.get("version") and parent.get("full_youtube_id"):
@@ -944,6 +1024,7 @@ def _run_nightly(input_root, output_root, state_file, state, minimum_age, allow_
                 print(f"YouTube Short upload failed ({type(exc).__name__}); state: {item['status']}", file=sys.stderr, flush=True)
                 continue
             item["youtube_id"] = video_id
+            channel_uploads.mark_sent(state, Path(reel), video_id, "short")
             item["uploaded_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
             if item.get("full_youtube_id"):
                 # A resumed session may have started before its full ID was known.
@@ -997,7 +1078,7 @@ def _run_nightly(input_root, output_root, state_file, state, minimum_age, allow_
                 kv[1].get("date") or "",
             ))
             for key, item in pending_long:
-                if key in attempted_full:
+                if key in attempted_full or item.get("full_upload_attempt") == "already-uploaded":
                     continue
                 upload_date = time.strftime("%Y-%m-%d")
                 used_full = int(daily_full.get(upload_date, 0))
@@ -1071,6 +1152,17 @@ def _run_nightly(input_root, output_root, state_file, state, minimum_age, allow_
                 pl_name = youtube_upload.gameplay_playlist(game, long_form_playlist)
                 meta_json = youtube_upload.reel_metadata(upload_source)
                 full_title = meta_json.get("full_title") or upload_source.stem
+                # A session edit may have been rendered after the initial queue check.
+                try:
+                    match = channel_uploads.match(channel_videos, upload_source, full_title, media_info)
+                except Exception as exc:
+                    publishing_stopped = upload_failed = True
+                    print(f"Long video duplicate check failed ({type(exc).__name__}). Uploads paused.", flush=True)
+                    return
+                if match:
+                    channel_uploads.record(item, "full", upload_source, match)
+                    save_state(state_file, state)
+                    continue
                 thumb_timestamp = meta_json.get("full_thumbnail_timestamp", meta_json.get("start"))
                 work_dir = upload_source.parent
                 if not item.get("full_session"):
@@ -1086,6 +1178,7 @@ def _run_nightly(input_root, output_root, state_file, state, minimum_age, allow_
 
                 def record_full_id(video_id):
                     item["full_youtube_id"] = video_id
+                    channel_uploads.mark_sent(state, upload_source, video_id, "full")
                     item["full_metadata_pending"] = {
                         "thumbnail": {"title": full_title, "timestamp": thumb_timestamp,
                                       "game": game, "work_dir": str(work_dir)},
@@ -1618,7 +1711,13 @@ def main():
                          help="Clear the failure hold on a reviewed recording for the next scan")
     actions.add_argument("--approve-reel", type=Path,
                         help="Queue a specific review-only reel for the next scheduled run")
+    actions.add_argument("--sync-queue", action="store_true",
+                         help="Check channel uploads and refresh the queue without publishing")
+    actions.add_argument("--refresh-queue", action="store_true",
+                         help="Refresh the dated Queued Videos folder without uploading")
     args = parser.parse_args()
+    if (args.sync_queue or args.refresh_queue) and args.priority:
+        parser.error("Queue checks cannot be combined with --priority")
     if args.local_only and args.priority:
         parser.error("--priority uploads immediately and cannot be used with --local-only")
     args.state.mkdir(parents=True,exist_ok=True)
@@ -1628,6 +1727,12 @@ def main():
             msvcrt.locking(lock.fileno(),msvcrt.LK_NBLCK,1)
         except OSError:
             print("Another gameplay scan is already running.")
+            return 0
+        if args.sync_queue:
+            sync_channel_queue(args.output, args.state)
+            return 0
+        if args.refresh_queue:
+            refresh_queue(args.output, args.state)
             return 0
         if args.retry_recording:
             state_file = args.state / LEDGER_FILENAME
@@ -1651,10 +1756,14 @@ def main():
                         and not item.get("never_upload")):
                     item["status"] = "awaiting-upload"
                     save_state(state_file, state)
+                    try_refresh_queue(args.output, args.state)
                     return 0
             parser.error("No eligible review-only reel matches that path")
         if args.priority:
-            return upload_priority_now(args.priority, args.state)
+            try:
+                return upload_priority_now(args.priority, args.state)
+            finally:
+                try_refresh_queue(args.output, args.state)
         return run_nightly(args.input,args.output,args.state,args.minimum_age,not args.local_only, priority_uploads=args.priority)
 
 

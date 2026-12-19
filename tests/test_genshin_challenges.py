@@ -63,15 +63,15 @@ class TestGenshinChallenges(unittest.TestCase):
             "markers": [2, 65], "bursts": [12, 22, 45, 50, 82, 93, 145],
         }
         damage = [{"time": t, "observed": amount, "verified": True}
-                  for t, amount in [(25, 52000), (50, 999999), (92, 142500)]]
+                  for t, amount in [(25, 452000), (50, 999999), (92, 542500)]]
         story = [{"time": 95, "reason": "floor cleared", "verified": True}]
         clips = presets.genshin_challenge_highlights(scan, damage, story, [], [.8] * 320, 160)
-        self.assertEqual([clip["verified_damage"] for clip in clips], [142500, 52000])
+        self.assertEqual([clip["verified_damage"] for clip in clips], [542500, 452000])
         self.assertEqual([clip["stage"] for clip in clips], [12, 11])
         for clip in clips:
             self.assertLess(clip["length"], 120)
             self.assertTrue(clip["start"] >= 65 or clip["start"] + clip["length"] <= 40)
-        self.assertIn("Floor 12 — 142,500 Damage", presets.genshin_challenge_metadata("spiral-abyss", clips[0])["title"])
+        self.assertIn("Floor 12 — 542,500 Damage", presets.genshin_challenge_metadata("spiral-abyss", clips[0])["title"])
 
     def test_original_stays_local_with_or_without_shorts(self):
         cases = [
@@ -98,7 +98,7 @@ class TestGenshinChallenges(unittest.TestCase):
                     challenge_scan.update(challenge_type=challenge, menus=[], stages=[(3, 8)],
                                           markers=[3, 90], bursts=[])
                     times = (25, 90) if with_shorts else ()
-                    return [{"time": t, "observed": 40000 + t, "verified": True} for t in times], []
+                    return [{"time": t, "observed": 400000 + t, "verified": True} for t in times], []
 
                 def render(_source, destination, start, length, **kwargs):
                     self.assertTrue(kwargs["challenge"])

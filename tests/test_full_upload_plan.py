@@ -273,7 +273,7 @@ class TestFullUploadPlan(unittest.TestCase):
     def test_genshin_damage_size_and_completion_compete_deterministically(self):
         rules = run_gameplay.game_presets
         damage = [{"time": t, "observed": 2000, "verified": True} for t in (20, 30, 40)]
-        damage.append({"time": 160, "observed": 150000, "verified": True})
+        damage.append({"time": 160, "observed": 400001, "verified": True})
         story = [{"time": 280, "confidence": 2, "verified": True}]
         with mock.patch.object(rules, "genshin_cues", return_value=(damage, story)):
             for previous in ("verified-damage", "quest-complete", None):
@@ -645,9 +645,25 @@ class TestNightlyRegressions(unittest.TestCase):
             self.assertEqual(self.run_nightly(), 0)
             self.assertEqual(events, ["upload", "Action", "Action"])
 
-    def test_revoked_login_stops_queue_until_token_changes(self):
+    def test_duplicate_queue_rows_upload_only_once(self):
         state = run_gameplay.load_state(self.state)
         state["another"] = dict(state["clip"])
+        run_gameplay.save_state(self.state, state)
+        self.assertEqual(self.run_nightly(), 0)
+        self.upload.assert_called_once()
+        self.assertEqual(run_gameplay.load_state(self.state)["another"]["status"], "already-uploaded")
+
+    def test_channel_check_failure_stops_uploads(self):
+        with mock.patch.object(run_gameplay, "read_channel_uploads", side_effect=TimeoutError):
+            self.assertEqual(self.run_nightly(), 1)
+            self.upload.assert_not_called()
+            self.assertEqual(run_gameplay.load_state(self.state)["clip"]["status"], "awaiting-upload")
+
+    def test_revoked_login_stops_queue_until_token_changes(self):
+        state = run_gameplay.load_state(self.state)
+        another = self.root / "another.mp4"
+        another.write_bytes(b"another")
+        state["another"] = dict(state["clip"], reel=str(another))
         run_gameplay.save_state(self.state, state)
         token = self.root / "token.json"
         token.write_bytes(b"old")

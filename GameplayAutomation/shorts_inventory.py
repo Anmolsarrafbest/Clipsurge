@@ -82,7 +82,7 @@ def freeze(app, root, output, state_dir, state, exclusions, blocked, age):
     archives = 0
     for directory in (output, app.ROOT / "previews"):
         for path in sorted(directory.rglob("*.mp4")):
-            if TRIAL in path.parts or "Saved Footage" in path.parts or any("test" in part.lower() or "verification" in part.lower()
+            if "Queued Videos" in path.parts or TRIAL in path.parts or "Saved Footage" in path.parts or any("test" in part.lower() or "verification" in part.lower()
                                           for part in path.relative_to(directory).parts[:-1]):
                 continue
             archives += 1

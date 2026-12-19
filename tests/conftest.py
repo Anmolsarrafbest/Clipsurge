@@ -12,6 +12,9 @@ from clipsurge import analyze, learn, llm, competitors, comptext
 
 @pytest.fixture(autouse=True)
 def _isolated(monkeypatch, tmp_path):
+    import sys
+    if "run_gameplay" in sys.modules:
+        monkeypatch.setattr(sys.modules["run_gameplay"], "read_channel_uploads", lambda: {})
     monkeypatch.setattr(analyze, "_llm_rate", lambda *a, **k: {})
     monkeypatch.setattr(learn, "apply", lambda *a, **k: None)
     monkeypatch.setattr(llm, "model_id", lambda role="rating": None)
