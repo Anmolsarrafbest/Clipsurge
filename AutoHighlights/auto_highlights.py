@@ -13,7 +13,13 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+if __name__ == "__main__":
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from clipsurge.video_gpu import accelerated
+from clipsurge.workload import check_render_space, encode_video, media_worker, watched_ffmpeg
 
+
+@accelerated
 def detect(source, template):
     width, height, fps = 450, 210, 4
     command = [
@@ -24,9 +30,10 @@ def detect(source, template):
     templates = template if isinstance(template, (tuple, list)) else [template]
     active = []
     confirmed = []
-    with subprocess.Popen(command, stdout=subprocess.PIPE) as decoder:
+    with watched_ffmpeg(command, "Delta Force scan") as (decoder, advance):
         index = 0
         while data := decoder.stdout.read(width * height):
+            advance()
             if len(data) != width * height:
                 raise RuntimeError("Incomplete frame from FFmpeg.")
             time = index / fps
@@ -216,7 +223,7 @@ def export(source, output, candidates, duration, *, long_form=False):
     palettes = arrow_palettes()
     with_sound = use_transitions and subprocess.check_output(
         ["ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries", "stream=index",
-         "-of", "csv=p=0", str(source)], text=True
+         "-of", "csv=p=0", str(source)], text=True, timeout=30
     ).strip()
     if with_sound:
         write_arrow_whooshes(parts / "arrow-whoosh.wav", (0,), 0.45)
@@ -238,14 +245,14 @@ def export(source, output, candidates, duration, *, long_form=False):
                 "alimiter=limit=0.89:level=0:latency=1[mix]",
                 "-map", "[mix]",
             ]
-        subprocess.run(["ffmpeg","-v","error","-nostdin","-threads","4","-ss",str(pick["start"]),
+        encode_video(["ffmpeg","-y","-v","error","-nostdin","-threads","4","-ss",str(pick["start"]),
             "-i",str(source),*audio_input,"-t","4","-map","0:v:0",*audio_map,
             "-vf","crop=trunc(ih*9/32)*2:ih:(iw-ow)/2:0,scale=1080:1920,setsar=1,fps=30" + transition,
             "-c:v","libx264","-threads","4","-preset","veryfast","-crf","20","-pix_fmt","yuv420p",
-            "-c:a","aac","-ar","48000",str(parts/name)],cwd=parts,check=True)
+            "-c:a","aac","-ar","48000",str(parts/name)], cwd=parts)
     listing.write_text("ffconcat version 1.0\n"+"".join(f"file '{name}'\n" for name in names),encoding="utf-8")
-    subprocess.run(["ffmpeg","-v","error","-nostdin","-f","concat","-safe","1","-i",str(listing),
-        "-t",str(len(names)*4),"-c","copy","-movflags","+faststart",str(output/"delta-force-reel.mp4")],check=True)
+    encode_video(["ffmpeg","-y","-v","error","-nostdin","-f","concat","-safe","1","-i",str(listing),
+        "-t",str(len(names)*4),"-c","copy","-movflags","+faststart",str(output/"delta-force-reel.mp4")], stage="Montage concatenation")
     print(f"Reel saved to {output / 'delta-force-reel.mp4'}")
 
 
@@ -258,16 +265,17 @@ def main():
     if not source.is_file():
         raise ValueError("Choose a recording file.")
     metadata = json.loads(subprocess.check_output(["ffprobe","-v","error","-select_streams","v:0",
-        "-show_entries","stream=width,height:format=duration","-of","json",str(source)]))
+        "-show_entries","stream=width,height:format=duration","-of","json",str(source)], timeout=30))
     stream = metadata["streams"][0]
     duration = float(metadata["format"]["duration"])
     if stream["width"]*9 != stream["height"]*16 or duration < 4:
         raise ValueError("Use a 16:9 Delta Force recording at least four seconds long.")
     root = Path(__file__).resolve().parent
-    sys.path.insert(0, str(root.parent))
-    from clipsurge.workload import check_render_space, media_worker
 
-    output = root.parent / "exports" / "automatic" / datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+    kind = "Long Videos" if args.long_form else "Shorts"
+    generated = datetime.now()
+    output = (root.parent / "exports" / "Delta-Force" / kind
+              / generated.strftime("%Y-%m-%d") / generated.strftime("%Y%m%d-%H%M%S-%f"))
     with media_worker():
         print(f"Scanning {source.name} locally", flush=True)
         candidates = detect(source, load_feed_templates(root))

@@ -3,7 +3,7 @@
 
     python deploy/site.py OUT_DIR [--verify google-site-verification-token]
 
-PRIVACY.md and TERMS.md are the source; the pages are made from them so the website never drifts from the repository.
+docs/PRIVACY.md and docs/TERMS.md are the source; the pages are made from them so the website never drifts from the repository.
 The token from Google Search Console (HTML tag method) goes into the homepage's <head>."""
 import html, re, sys
 from pathlib import Path
@@ -27,8 +27,9 @@ def inline(t):
     def link(m):
         txt, url = m.group(1), m.group(2)
         if url.startswith("mailto:") or url.startswith("http") or url.startswith("#"): pass
-        elif url in ("PRIVACY.md", "TERMS.md"): url = url[:-3].lower() + ".html"
-        else: url = f"{REPO}/blob/main/{url}"
+        elif url in ("PRIVACY.md", "TERMS.md", "docs/PRIVACY.md", "docs/TERMS.md"):
+            url = Path(url).stem.lower() + ".html"
+        else: url = f"{REPO}/blob/main/{'docs/' if not url.startswith('../') else ''}{url.removeprefix('../')}"
         return f'<a href="{html.escape(url)}">{txt}</a>'
     return re.sub(r"\[([^\]]+)\]\(([^)]+)\)", link, t)
 
@@ -96,8 +97,8 @@ def build(out, token=None):
     out = Path(out); out.mkdir(parents=True, exist_ok=True)
     head = f'<meta name="google-site-verification" content="{html.escape(token)}">' if token else ""
     (out / "index.html").write_text(page("Clipsurge: long videos into short clips, on your computer", HOME, head), "utf-8")
-    (out / "privacy.html").write_text(page("Privacy Policy - Clipsurge", md((ROOT / "PRIVACY.md").read_text("utf-8"))), "utf-8")
-    terms = (ROOT / "TERMS.md").read_text("utf-8").replace("# Terms of use", "# Terms of Service", 1)
+    (out / "privacy.html").write_text(page("Privacy Policy - Clipsurge", md((ROOT / "docs/PRIVACY.md").read_text("utf-8"))), "utf-8")
+    terms = (ROOT / "docs/TERMS.md").read_text("utf-8").replace("# Terms of use", "# Terms of Service", 1)
     (out / "terms.html").write_text(page("Terms of Service - Clipsurge", md(terms)), "utf-8")
     return [out / n for n in ("index.html", "privacy.html", "terms.html")]
 

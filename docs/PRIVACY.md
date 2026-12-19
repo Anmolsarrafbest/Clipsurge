@@ -18,7 +18,7 @@ Everything Clipsurge makes or keeps is saved as files in the Clipsurge folder on
 - keys you type in for optional services (an AI provider, Pexels, a web search service)
 
 These files are not encrypted by Clipsurge. Anyone who can open your computer's files can read them, so treat the
-`secrets` folder and `data/settings.json` like passwords. [Where your data and secrets live](docs/USAGE.md#23-where-your-data-and-secrets-live)
+`secrets` folder and `data/settings.json` like passwords. [Where your data and secrets live](USAGE.md#23-where-your-data-and-secrets-live)
 lists every file.
 
 ## YouTube (Google) data

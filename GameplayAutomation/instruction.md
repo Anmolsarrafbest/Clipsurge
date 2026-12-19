@@ -10,7 +10,7 @@ This handoff is for anyone operating or editing the gameplay automation on this 
 | `E:\Clipsurge-Test\GameplayAutomation\` | Windows runner, presets, YouTube uploader, configuration, logs and outputs. |
 | `E:\Clipsurge-Test\AutoHighlights\auto_highlights.py` | Shared montage exporter, Delta Force kill-feed detection, arrow wipe and whoosh. |
 | `GameplayAutomation\previews\` | Manually prepared previews and final edits. |
-| `GameplayAutomation\exports\` | Default nightly output. Most reels have a `source.json` showing the source and preset. |
+| `exports\` | Default nightly output. Most reels have a `source.json` showing the source and preset. |
 | `GameplayAutomation\state\` | The nightly input ledger and a separate manual upload log. Preserve these to avoid duplicate uploads. |
 | `GameplayAutomation\youtube-secrets\` | Desktop OAuth client and refresh token. Keep this folder local and private. |
 
@@ -51,7 +51,7 @@ The nightly run uses `youtube_privacy` in `config.json` and the dedicated OAuth 
 - **Missing or expired YouTube authorization**. Use `Connect-YouTube.bat` and authorize the intended channel. Keep tokens and OAuth client contents out of chat, logs and version control.
 - **`uploadLimitExceeded`**. Keep the file pending and wait 24 hours before retrying. Do not reupload a confirmed successful video.
 - **`upload-needs-review` or unclear result**. Check YouTube Studio and the ledgers for the video before retrying.
-- **Nothing processed**. Check the game's folder name, the file's last-write time, exclusions and `state\processed.json`.
+- **Nothing processed**. Check the game's folder name, the file's last-write time, exclusions and the `state\upload-history.csv` report. The upload ledger is `state\processed.sqlite`.
 - **7 p.m. job did not run**. Check the Windows task and the dated log in `GameplayAutomation\logs`. Use `Get-ScheduledTaskInfo -TaskName 'Clipsurge Gameplay Highlights'` to verify the last and next run.
 
 Before changing scripts, read `README.md` alongside this file and verify the currently installed code. Use local-only validation before testing automatic posting. A request for a preview keeps the result local; a manual public upload requires the user's go-ahead.

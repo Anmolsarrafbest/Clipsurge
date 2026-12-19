@@ -131,20 +131,22 @@ def _hash(*names):
         if p.exists(): h.update(p.read_bytes())
     return h.hexdigest()
 
-REQ = ("requirements.txt", "requirements-ocr.txt", "requirements-lips.txt", "requirements-gpu.txt", "constraints.txt")
+REQ = tuple("dependencies/" + name for name in
+            ("requirements.txt", "requirements-ocr.txt", "requirements-lips.txt",
+             "requirements-gpu.txt", "constraints.txt"))
 
 def _pip():
     py = sys.executable
-    con = ["-c", "constraints.txt"] if (ROOT / "constraints.txt").exists() else []     # the exact tested versions
+    con = ["-c", "dependencies/constraints.txt"] if (ROOT / "dependencies/constraints.txt").exists() else []
     def run(*a): return subprocess.run([py, "-m", "pip", "install", "--quiet", "--disable-pip-version-check", *con, *a],
                                        cwd=str(ROOT), capture_output=True, text=True, **__import__('clipsurge.osx', fromlist=['bg']).bg())
-    r = run("-r", "requirements.txt")
+    r = run("-r", "dependencies/requirements.txt")
     if r.returncode: raise RuntimeError("Installing packages failed: " + (r.stderr or r.stdout)[-300:])
-    if (ROOT / "requirements-ocr.txt").exists(): run("-r", "requirements-ocr.txt", "--no-deps")
-    if (ROOT / "requirements-lips.txt").exists(): run("-r", "requirements-lips.txt", "--no-deps")
+    if (ROOT / "dependencies/requirements-ocr.txt").exists(): run("-r", "dependencies/requirements-ocr.txt", "--no-deps")
+    if (ROOT / "dependencies/requirements-lips.txt").exists(): run("-r", "dependencies/requirements-lips.txt", "--no-deps")
     try:
-        if subprocess.run(["nvidia-smi"], capture_output=True, **__import__('clipsurge.osx', fromlist=['bg']).bg()).returncode == 0 and (ROOT / "requirements-gpu.txt").exists():
-            run("-r", "requirements-gpu.txt")
+        if subprocess.run(["nvidia-smi"], capture_output=True, **__import__('clipsurge.osx', fromlist=['bg']).bg()).returncode == 0 and (ROOT / "dependencies/requirements-gpu.txt").exists():
+            run("-r", "dependencies/requirements-gpu.txt")
     except Exception: pass
 
 def _apply(sha):

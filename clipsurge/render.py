@@ -1,11 +1,13 @@
 # Copyright (c) 2026 unlimitedera. All Rights Reserved.
 """Stages 4-7: smart crop, captions, audio polish, export."""
+from .video_gpu import run_video
 import os, shutil, subprocess, sys, threading
-from functools import lru_cache
+from .video_gpu import accelerated, open_capture
 from pathlib import Path
 import cv2
 import numpy as np
 from .config import FFMPEG
+from .workload import encode_video, watched_ffmpeg
 from . import settings, censor
 
 W, H = 1080, 1920
@@ -43,7 +45,7 @@ def _detect_webcam_haar(video, duration, fw, fh, n=30, prog=None):
     unions = []
     for i in range(n):
         t = duration * (0.04 + 0.92 * i / max(1, n - 1))
-        r = subprocess.run([FFMPEG, "-v", "error", "-ss", f"{t:.2f}", "-i", str(video), "-frames:v", "1",
+        r = run_video([FFMPEG, "-v", "error", "-ss", f"{t:.2f}", "-i", str(video), "-frames:v", "1",
                             "-vf", f"scale={sw}:{sh}", "-f", "rawvideo", "-pix_fmt", "bgr24", "-"],
                            capture_output=True, env=_ENV, timeout=60)
         if len(r.stdout) == sw * sh * 3:
@@ -81,7 +83,7 @@ def detect_webcam(video, duration, fw, fh, n=30, prog=None):
     Ex = np.zeros((sh, sw), np.float32); Ey = Ex.copy(); faces = []; frames = 0; smalls = []
     for i in range(n):
         tt = duration * (0.04 + 0.92 * i / max(1, n - 1))
-        r = subprocess.run([FFMPEG, "-v", "error", "-ss", f"{tt:.2f}", "-i", str(video), "-frames:v", "1",
+        r = run_video([FFMPEG, "-v", "error", "-ss", f"{tt:.2f}", "-i", str(video), "-frames:v", "1",
                             "-vf", f"scale={sw}:{sh}", "-f", "rawvideo", "-pix_fmt", "bgr24", "-"], capture_output=True, env=_ENV, timeout=60)
         if len(r.stdout) == sw * sh * 3:
             im = np.frombuffer(r.stdout, np.uint8).reshape(sh, sw, 3)
@@ -158,6 +160,7 @@ def detect_webcam(video, duration, fw, fh, n=30, prog=None):
     return (float(min(left + (ins if left > 0 else 0), 0.9)), float(top + (ins if top > 0 else 0)),
             float(right - (ins if right < 1 else 0)), float(bot - (ins if bot < 1 else 0)))
 
+@accelerated
 def track_faces(video, start, end, fw, fh, step=0.4, prog=None):
     """Returns times, x-centers (0-1, nan = none), face_ratio, webcam box or None.
     Webcam box = (x1, y1, x2, y2) as fractions: a static face group anchored to a frame edge.
@@ -166,30 +169,31 @@ def track_faces(video, start, end, fw, fh, step=0.4, prog=None):
     sw = 640
     sh = int(round(fh * sw / fw / 2)) * 2
     ts, xs, unions = [], [], []
-    p = subprocess.Popen([FFMPEG, "-v", "error", "-ss", str(start), "-t", str(end - start),
-                          "-i", str(video), "-vf", f"fps={1 / step},scale={sw}:{sh}",
-                          "-f", "rawvideo", "-pix_fmt", "bgr24", "-"],
-                         stdout=subprocess.PIPE, env=_ENV)
+    command = [FFMPEG, "-v", "error", "-nostdin", "-ss", str(start), "-t", str(end - start),
+               "-i", str(video), "-vf", f"fps={1 / step},scale={sw}:{sh}",
+               "-f", "rawvideo", "-pix_fmt", "bgr24", "-"]
     total = max(1, int((end - start) / step))
     n = 0
-    while True:
-        buf = p.stdout.read(sw * sh * 3)
-        if len(buf) < sw * sh * 3:
-            break
-        sm = np.frombuffer(buf, np.uint8).reshape(sh, sw, 3)
-        f = cas.detectMultiScale(cv2.cvtColor(sm, cv2.COLOR_BGR2GRAY), 1.2, 5, minSize=(30, 30))
-        if len(f):
-            x, y, w, h = max(f, key=lambda r: r[2] * r[3])
-            xs.append((x + w / 2) / sw)
-            unions.append((min(r[0] for r in f) / sw, min(r[1] for r in f) / sh,
-                           max(r[0] + r[2] for r in f) / sw, max(r[1] + r[3] for r in f) / sh))
-        else:
-            xs.append(np.nan)
-        ts.append(n * step)
-        n += 1
-        if prog and n % 5 == 0:
-            prog(min(1.0, n / total))
-    p.stdout.close(); p.wait()
+    with watched_ffmpeg(command, "Face tracking", env=_ENV) as (process, advance):
+        while buf := process.stdout.read(sw * sh * 3):
+            if len(buf) != sw * sh * 3:
+                raise RuntimeError("Incomplete face tracking frame")
+            advance()
+            sm = np.frombuffer(buf, np.uint8).reshape(sh, sw, 3)
+            f = cas.detectMultiScale(cv2.cvtColor(sm, cv2.COLOR_BGR2GRAY), 1.2, 5, minSize=(30, 30))
+            if len(f):
+                x, y, w, h = max(f, key=lambda r: r[2] * r[3])
+                xs.append((x + w / 2) / sw)
+                unions.append((min(r[0] for r in f) / sw, min(r[1] for r in f) / sh,
+                               max(r[0] + r[2] for r in f) / sw, max(r[1] + r[3] for r in f) / sh))
+            else:
+                xs.append(np.nan)
+            ts.append(n * step)
+            n += 1
+            if prog and n % 5 == 0:
+                prog(min(1.0, n / total))
+    if process.returncode:
+        raise RuntimeError("FFmpeg failed during face tracking")
     xs = np.array(xs, dtype=float)
     ratio = float(np.mean(~np.isnan(xs))) if len(xs) else 0.0
     cam = _cam_from_unions(unions, min_frames=4)
@@ -323,22 +327,15 @@ def write_ass(path, words, start, end, style="pop", opts=None):
     return len(lines)
 
 # ---------- encode ----------
-@lru_cache(maxsize=1)
-def _nvenc_ok():
-    r = subprocess.run([FFMPEG, "-v", "error", "-f", "lavfi", "-i", "color=c=black:s=256x256:d=0.2",
-                        "-c:v", "h264_nvenc", "-f", "null", "-"], capture_output=True, env=_ENV)
-    return r.returncode == 0
+DRAFT = threading.local()
 
-DRAFT = threading.local()      # set while rendering an editor preview: fastest encode, same look
 
 def _enc():
-    choice = settings.get()["video"]["encoder"]
+    # The shared FFmpeg runner upgrades this software recipe when VRAM permits.
     if getattr(DRAFT, "on", False):
-        if choice == "nvenc" or (choice == "auto" and _nvenc_ok()): return ["-c:v", "h264_nvenc", "-preset", "p1", "-cq", "28", "-b:v", "0"]
         return ["-c:v", "libx264", "-preset", "ultrafast", "-crf", "28"]
-    if choice == "nvenc" or (choice == "auto" and _nvenc_ok()):
-        return ["-c:v", "h264_nvenc", "-preset", "p5", "-cq", "21", "-b:v", "0"]
     return ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20"]
+
 
 def _normalize(raw, final):
     cfg = settings.get()
@@ -420,9 +417,7 @@ def _post(src, dst, ed, dur, log):
         if v: cmd += ["-vf", ",".join(v)]
         if a: cmd += ["-af", ",".join(a)]
     cmd += (_enc() if v else ["-c:v", "copy"]) + ["-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(dst)]
-    r = subprocess.run(cmd, capture_output=True, text=True, env=_ENV)
-    if r.returncode:
-        raise RuntimeError("effects failed: " + r.stderr[-300:])
+    encode_video(cmd, env=_ENV, stage="Video effects")
     return True
 
 # ---------- title narration ----------
@@ -450,7 +445,7 @@ def _tts(text, voice, lang, work, cid, log):
             except edge_tts.exceptions.NoAudioReceived:
                 if attempt == 2: raise
                 import time; time.sleep(1.5)
-        r = subprocess.run([FFMPEG, "-i", str(mp3), "-f", "null", "-"], capture_output=True, text=True, env=_ENV)
+        r = subprocess.run([FFMPEG, "-i", str(mp3), "-f", "null", "-"], capture_output=True, text=True, env=_ENV, timeout=30)
         m = (re.findall(r"time=(\d+):(\d+):([\d.]+)", r.stderr) or [None])[-1]
         secs = int(m[0]) * 3600 + int(m[1]) * 60 + float(m[2]) if m else 3.0
         return mp3, secs, voice
@@ -480,11 +475,9 @@ def _mix_narration(raw, mp3, secs, vol, work, cid, log, secs_total=3600.0):
         fc = (f"[1:a]adelay=300|300,volume={vol},apad[n];[n]asplit[n1][n2];"
               f"[0:a][n2]sidechaincompress=threshold=0.015:ratio=14:attack=10:release=350:makeup=1[d];"
               f"[d][n1]amix=inputs=2:normalize=0:duration=first,atrim=duration={secs_total:.3f}[a]")
-        r = subprocess.run([FFMPEG, "-y", "-v", "error", "-i", str(raw), "-i", str(mp3), "-filter_complex", fc,
+        encode_video([FFMPEG, "-y", "-v", "error", "-i", str(raw), "-i", str(mp3), "-filter_complex", fc,
                             "-map", "0:v", "-map", "[a]", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
-                            "-movflags", "+faststart", str(mixed)], capture_output=True, text=True, env=_ENV)
-        if r.returncode:
-            raise RuntimeError(r.stderr[-200:])
+                            "-movflags", "+faststart", str(mixed)], env=_ENV, stage="Narration mix")
         mixed.replace(raw)
         return True
     except Exception as e:
@@ -496,22 +489,12 @@ def _mix_narration(raw, mp3, secs, vol, work, cid, log, secs_total=3600.0):
 # ---------- render ----------
 def _run_ffmpeg(cmd, cwd, dur, prog, lo=0.0, hi=0.9):
     """Run ffmpeg with live progress (0-1 mapped into lo..hi)."""
-    cmd = cmd[:1] + ["-progress", "pipe:1", "-nostats"] + cmd[1:]
-    p = subprocess.Popen(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                         text=True, env=_ENV)
-    tail = []
-    for line in p.stdout:
-        if line.startswith("out_time_us="):
-            try:
-                if prog:
-                    prog(lo + (hi - lo) * min(1.0, int(line.split("=")[1]) / 1e6 / dur))
-            except ValueError:
-                pass
-        elif "=" not in line[:20]:
-            tail.append(line)
-    p.wait()
-    if p.returncode:
-        raise RuntimeError("ffmpeg failed: " + "".join(tail)[-400:])
+    def report(seconds):
+        if prog:
+            prog(lo + (hi - lo) * min(1.0, seconds / dur))
+
+    encode_video(cmd, cwd=cwd, env=_ENV, on_time=report)
+
 
 def _plan_speaker(video, start, end, fw, fh, tr, prog, log, clip):
     try:
@@ -529,7 +512,7 @@ def _game_crop_x(video, start, end, fw, fh, cw):
     if cw >= fw:
         return 0
     try:
-        cap = cv2.VideoCapture(str(video))
+        cap = open_capture(video)
         if not cap.isOpened():
             return center_x
         samples = []
@@ -676,7 +659,7 @@ def render_clip(video, info, tr, clip, out_path, layout="auto", cap_style="pop",
     if prog: prog(0.08, "Encoding video")
 
     if used == "follow":       # one ffmpeg pass: the crop position is sent to ffmpeg as timed commands (was a Python frame loop)
-        cap = cv2.VideoCapture(str(video)); fps = cap.get(cv2.CAP_PROP_FPS) or 30; cap.release()
+        cap = open_capture(video); fps = cap.get(cv2.CAP_PROP_FPS) or 30; cap.release()
         cw = min(fw, int(fh * W / H)) // 2 * 2
         n = max(1, int(dur * fps))
         path = smooth_path(ts, xs, fps, n)

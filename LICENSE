@@ -34,4 +34,4 @@ ANY CLAIM, DAMAGES OR OTHER LIABILITY ARISING FROM THE USE OF THE SOFTWARE.
 
 Third-party tools and libraries used by Clipsurge (yt-dlp, FFmpeg, OpenCV,
 faster-whisper and others) remain under their own licenses and are not covered by this
-notice. See CREDITS.md.
+notice. See docs/CREDITS.md.

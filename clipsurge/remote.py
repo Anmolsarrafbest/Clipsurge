@@ -6,6 +6,7 @@ seconds of picture each clip needs.
 - The picture is read straight from the site's stream address: single frames for the editor and covers, and one short
   piece per clip (a few seconds of padding on each side) that is rendered like a normal source.
 - Stream addresses run out after a few hours, so they are fetched again when needed."""
+from .video_gpu import run_video
 import json, re, shutil, subprocess, time
 from pathlib import Path
 from .config import FFMPEG, JOBS
@@ -127,11 +128,11 @@ def frame(jid, t, w=960):
     if j.get("light") and not (j.get("video") and (JOBS / jid / j["video"]).exists()):
         for fresh in (False, True):
             s = stream(jid, fresh)
-            r = subprocess.run([FFMPEG, "-v", "error", *_inputs(s, t, False), "-frames:v", "1", "-vf", f"scale={min(1920, w)}:-2",
+            r = run_video([FFMPEG, "-v", "error", *_inputs(s, t, False), "-frames:v", "1", "-vf", f"scale={min(1920, w)}:-2",
                                 "-q:v", "4", "-f", "image2pipe", "-vcodec", "mjpeg", "-"], capture_output=True, env=_ENV, timeout=90)
             if r.stdout: return r.stdout
         return b""
-    r = subprocess.run([FFMPEG, "-v", "error", "-ss", f"{max(0, t):.2f}", "-i", picture(jid), "-frames:v", "1",
+    r = run_video([FFMPEG, "-v", "error", "-ss", f"{max(0, t):.2f}", "-i", picture(jid), "-frames:v", "1",
                         "-vf", f"scale={min(1920, w)}:-2", "-q:v", "4", "-f", "image2pipe", "-vcodec", "mjpeg", "-"], capture_output=True, env=_ENV)
     return r.stdout
 
@@ -162,7 +163,7 @@ def piece(jid, start, end, log=print, prog=None):
         # re-encoded (not copied) so the piece starts exactly at `a`; high quality, it is only a working file
         cmd = [FFMPEG, "-y", "-v", "error", *ins, "-t", f"{b - a:.3f}", *maps,
                "-c:v", "libx264", "-preset", "veryfast", "-crf", "15", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", str(tmp)]
-        r = subprocess.run(cmd, capture_output=True, text=True, env=_ENV, timeout=max(300, (b - a) * 20))
+        r = run_video(cmd, capture_output=True, text=True, env=_ENV, timeout=max(300, (b - a) * 20))
         if r.returncode == 0 and tmp.exists() and tmp.stat().st_size > 10000 and _complete(tmp, b - a):
             tmp.replace(out)
             # Measure, don't assume: seeks into a site's stream can land on the wrong frame
@@ -185,7 +186,7 @@ def piece(jid, start, end, log=print, prog=None):
 
 def _gray_frames(cmd, w, h):
     from .render import _ENV
-    r = subprocess.run(cmd, capture_output=True, env=_ENV, timeout=120)
+    r = run_video(cmd, capture_output=True, env=_ENV, timeout=120)
     n = len(r.stdout) // (w * h)
     import numpy as np
     return np.frombuffer(r.stdout[:n * w * h], np.uint8).reshape(n, h, w).astype(np.float32) if n else None

@@ -5,6 +5,7 @@
   creator is credited. Other videos can be shown too, with a clear warning (credit alone is not permission).
 - Resharing makes the whole short one clip in a project, writes "Credit: @channel" on screen, and puts a credit line
   with the original link into every upload description (manual, scheduled, YouTube and TikTok)."""
+from .video_gpu import run_video
 import json, re, subprocess, time, urllib.parse
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -135,7 +136,7 @@ def burn(path, text, work, log=print):
     x, y = int(cw * 0.04), int(ch * 0.045)
     cmd = [FFMPEG, "-y", "-v", "error", "-i", str(path), "-i", str(png), "-filter_complex", f"[0:v][1:v]overlay={x}:{y}:format=auto,format=yuv420p[v]",
            "-map", "[v]", "-map", "0:a?", *_enc(), "-c:a", "copy", "-movflags", "+faststart", str(tmp)]
-    r = subprocess.run(cmd, capture_output=True, text=True, env=_ENV); png.unlink(missing_ok=True)
+    r = run_video(cmd, capture_output=True, text=True, env=_ENV); png.unlink(missing_ok=True)
     if r.returncode or not tmp.exists() or tmp.stat().st_size < 1000:
         tmp.unlink(missing_ok=True); log("credit text skipped: " + (r.stderr or "")[-160:].replace("\n", " ")); return False
     tmp.replace(path); return True

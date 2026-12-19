@@ -1,6 +1,7 @@
 # Copyright (c) 2026 unlimitedera. All Rights Reserved.
 """Long-form outputs for a whole video: YouTube chapters (from the talking points) and a best-of video made from the
 kept clips, in the original wide frame, joined with short fades."""
+from .video_gpu import run_video
 import json, re, subprocess, threading, time
 from . import jobs, outline
 from .config import FFMPEG, FFPROBE
@@ -75,7 +76,7 @@ def _run_bestof(jid, order, max_secs, ids):
             if not has_a: cmd += ["-f", "lavfi", "-t", f"{d:.3f}", "-i", "anullsrc=r=48000:cl=stereo"]
             cmd += ["-vf", vf, "-af" if has_a else "-filter:a", f"aresample=48000,afade=t=in:d={fade},afade=t=out:st={d - fade:.3f}:d={fade}",
                     "-map", "0:v", "-map", "0:a" if has_a else "1:a"] + _enc() + ["-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2", str(f)]
-            r = subprocess.run(cmd, capture_output=True, text=True)
+            r = run_video(cmd, capture_output=True, text=True)
             if r.returncode: raise RuntimeError("ffmpeg: " + r.stderr.strip()[-200:])
             files.append(f); chap.append((t, c.get("title") or f"Clip {c['ids'][0]}")); t += d
         st.update(pct=0.93, note="Joining the parts")

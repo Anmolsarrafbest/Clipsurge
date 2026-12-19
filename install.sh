@@ -80,14 +80,14 @@ step "Setting up Python packages (a few minutes)"
 VPY="$DIR/.venv/bin/python"
 "$VPY" -m pip install --upgrade pip --quiet --disable-pip-version-check
 info "Installing the main packages"
-"$VPY" -m pip install -r "$DIR/requirements.txt" -c "$DIR/constraints.txt" --quiet --disable-pip-version-check || fail "Package install failed. Run it again, or see docs/INSTALL.md."
+"$VPY" -m pip install -r "$DIR/dependencies/requirements.txt" -c "$DIR/dependencies/constraints.txt" --quiet --disable-pip-version-check || fail "Package install failed. Run it again, or see docs/INSTALL.md."
 info "Installing the on-screen text reader"
-"$VPY" -m pip install -r "$DIR/requirements-ocr.txt" -c "$DIR/constraints.txt" --no-deps --quiet --disable-pip-version-check || info "The on-screen text reader could not be installed. Gaming mode still works without it."
+"$VPY" -m pip install -r "$DIR/dependencies/requirements-ocr.txt" -c "$DIR/dependencies/constraints.txt" --no-deps --quiet --disable-pip-version-check || info "The on-screen text reader could not be installed. Gaming mode still works without it."
 info "Installing lip reading (for cut to the speaker)"
-"$VPY" -m pip install -r "$DIR/requirements-lips.txt" -c "$DIR/constraints.txt" --no-deps --quiet --disable-pip-version-check || info "Lip reading could not be installed. Cut to the speaker will use voices and movement."
+"$VPY" -m pip install -r "$DIR/dependencies/requirements-lips.txt" -c "$DIR/dependencies/constraints.txt" --no-deps --quiet --disable-pip-version-check || info "Lip reading could not be installed. Cut to the speaker will use voices and movement."
 if [ "$OS" = "Linux" ] && [ -z "${CLIPSURGE_CPU:-}" ] && have nvidia-smi; then
   info "NVIDIA graphics card found. Installing GPU speech libraries (large download)"
-  "$VPY" -m pip install -r "$DIR/requirements-gpu.txt" -c "$DIR/constraints.txt" --quiet --disable-pip-version-check || info "GPU libraries failed. Speech to text will use the processor."
+  "$VPY" -m pip install -r "$DIR/dependencies/requirements-gpu.txt" -c "$DIR/dependencies/constraints.txt" --quiet --disable-pip-version-check || info "GPU libraries failed. Speech to text will use the processor."
 else info "Speech to text will run on the processor."; fi
 
 # ---------- 5. Check it starts ----------

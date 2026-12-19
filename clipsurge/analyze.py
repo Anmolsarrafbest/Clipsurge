@@ -6,19 +6,20 @@ import numpy as np
 from .config import FFMPEG, FFPROBE, WHISPER_MODEL
 from . import llm, settings, learn, semantic
 from .progress import fmt_time
+from .workload import encode_video, watched_ffmpeg
 
 # ---------- 1. ingest ----------
 def probe(path):
     out = subprocess.run([FFPROBE, "-v", "error", "-print_format", "json",
                           "-show_format", "-show_streams", str(path)],
-                         capture_output=True, text=True).stdout
+                         capture_output=True, text=True, timeout=30).stdout
     j = json.loads(out)
     v = next(s for s in j["streams"] if s["codec_type"] == "video")
     return {"duration": float(j["format"]["duration"]),
             "width": int(v["width"]), "height": int(v["height"])}
 
 def probe_sound(path):
-    out = subprocess.run([FFPROBE, "-v", "error", "-print_format", "json", "-show_format", str(path)], capture_output=True, text=True).stdout
+    out = subprocess.run([FFPROBE, "-v", "error", "-print_format", "json", "-show_format", str(path)], capture_output=True, text=True, timeout=30).stdout
     return float(json.loads(out)["format"]["duration"])
 
 def source_meta(info, src=""):
@@ -56,6 +57,27 @@ def _ingest_light(src, jobdir, log, T, y, info, hook):
         for n in ("Download video", "Download audio", "Merge"): T.done(n, "sound only (Save space)" if n == "Download audio" else "skipped (Save space)")
     return files[0], info.get("title"), li
 
+def _source_version(path):
+    stat = path.stat()
+    return [stat.st_size, stat.st_mtime_ns, stat.st_ino]
+
+
+def checked_source(jobdir, video=None):
+    """Bind a local job's cached analysis and edits to one source version."""
+    ref = Path(jobdir) / "source_ref.json"
+    if not ref.is_file():
+        return video
+    data = json.loads(ref.read_text("utf-8"))
+    original = Path(data["path"]).resolve()
+    current = _source_version(original)
+    expected = data.get("version")
+    # Older links recorded only a path. A later write makes their caches suspect.
+    changed = current != expected if expected is not None else current[1] > ref.stat().st_mtime_ns
+    if changed or (video is not None and Path(video).resolve() != original):
+        raise RuntimeError("The linked video changed. Create a new job for this recording before selecting clips.")
+    return original
+
+
 def ingest(src, jobdir, log, T=None):
     jobdir = Path(jobdir)
     title = None
@@ -67,16 +89,12 @@ def ingest(src, jobdir, log, T=None):
         return snd[0], None, li
     ref_file = jobdir / "source_ref.json"
     if ref_file.exists():
-        try:
-            ref_p = Path(json.loads(ref_file.read_text("utf-8"))["path"])
-            if ref_p.exists():
-                info = probe(ref_p)
-                if T:
-                    for n in ("Read video info", "Download video", "Download audio", "Merge", "Read file", "Copy file"):
-                        T.done(n, "already done")
-                return ref_p, None, info
-        except Exception:
-            pass
+        ref_p = checked_source(jobdir)
+        info = probe(ref_p)
+        if T:
+            for n in ("Read video info", "Download video", "Download audio", "Merge", "Read file", "Copy file"):
+                T.done(n, "already done")
+        return ref_p, None, info
     have = [p for p in jobdir.glob("source.*") if p.suffix not in (".part", ".json", ".ytdl", ".tmp")]
     if have and not list(jobdir.glob("*.part")):          # resume: download already finished
         try:
@@ -151,7 +169,10 @@ def ingest(src, jobdir, log, T=None):
             raise FileNotFoundError(src)
         T and T.set("Read file", 0.5, p.name)
         path = p.resolve()
-        (jobdir / "source_ref.json").write_text(json.dumps({"path": str(path)}, indent=1), "utf-8")
+        reference = {"path": str(path), "version": _source_version(path)}
+        temporary = ref_file.with_suffix(".tmp")
+        temporary.write_text(json.dumps(reference, indent=1), "utf-8")
+        temporary.replace(ref_file)
         T and T.done("Read file")
         T and T.done("Copy file", "Linked original file (no copy)")
         title = p.stem
@@ -184,19 +205,15 @@ def load_transcript(path):
     return clean_transcript(json.loads(Path(path).read_text("utf-8")))
 
 def extract_audio(video, wav, duration=None, T=None):
-    p = subprocess.Popen([FFMPEG, "-y", "-v", "error", "-progress", "pipe:1", "-nostats", "-i", str(video),
-                          "-vn", "-af", "highpass=f=80,dynaudnorm=f=150:g=15", "-ac", "1", "-ar", "16000", str(wav)],
-                         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
-    for line in p.stdout:
-        if T and duration and line.startswith("out_time_us="):
-            try:
-                f = int(line.split("=")[1]) / 1e6 / duration
-                T.set("Extract audio", f, f"{int(min(f, 1) * 100)}% of the soundtrack")
-            except ValueError:
-                pass
-    p.wait()
-    if p.returncode:
-        raise RuntimeError("could not extract audio")
+    def report(seconds):
+        if T and duration:
+            fraction = min(1.0, seconds / duration)
+            T.set("Extract audio", fraction, f"{int(fraction * 100)}% of the soundtrack")
+
+    encode_video([FFMPEG, "-y", "-v", "error", "-nostdin", "-i", str(video),
+                  "-vn", "-af", "highpass=f=80,dynaudnorm=f=150:g=15", "-ac", "1", "-ar", "16000", str(wav)],
+                 stage="Audio extraction", on_time=report)
+
 
 def _collect(it, T, duration):
     out = []
@@ -287,6 +304,7 @@ ACTIVE = {}          # what is loaded right now (read by the "Loaded models" pag
 
 def transcribe(video, jobdir, log, T=None, duration=None, lang_req=None, model_req=None):
     jobdir = Path(jobdir)
+    checked_source(jobdir, video)
     cache = jobdir / "transcript.json"
     cached = json.loads(cache.read_text("utf-8")) if cache.exists() else None
     if cached and ((model_req and cached.get("model") != model_req) or (lang_req and cached.get("lang_req") != lang_req)):
@@ -364,6 +382,7 @@ def transcribe(video, jobdir, log, T=None, duration=None, lang_req=None, model_r
     if dropped:
         log(f"Skipped {dropped} unclear phrases (noise, music or overlapping voices)")
     out = {"language": info.language, "segments": segs, "words": words, "model": name, "lang_req": req}
+    checked_source(jobdir, video)
     cache.write_text(json.dumps(out), "utf-8")
     return clean_transcript(out)
 
@@ -389,19 +408,18 @@ def looping(text):
 # ---------- 3. find moments ----------
 def audio_energy(video):
     """RMS loudness per second. Read a minute at a time, so a 24 hour stream needs a few MB, not gigabytes."""
-    p = subprocess.Popen([FFMPEG, "-v", "error", "-i", str(video), "-vn", "-ac", "1",
-                          "-ar", "8000", "-f", "s16le", "-"], stdout=subprocess.PIPE)
+    command = [FFMPEG, "-v", "error", "-nostdin", "-i", str(video), "-vn", "-ac", "1",
+               "-ar", "8000", "-f", "s16le", "-"]
     out, sec = [], 8000 * 2
-    try:
-        while True:
-            buf = p.stdout.read(sec * 60)
+    with watched_ffmpeg(command, "Audio analysis") as (process, advance):
+        while buf := process.stdout.read(sec * 60):
+            advance()
             n = len(buf) // sec
             if n:
                 a = np.frombuffer(buf[:n * sec], dtype=np.int16).astype(np.float32) / 32768
                 out.append(np.sqrt((a.reshape(n, 8000) ** 2).mean(axis=1)))
-            if len(buf) < sec * 60: break
-    finally:
-        p.stdout.close(); p.wait()
+    if process.returncode:
+        raise RuntimeError("FFmpeg failed during audio analysis")
     return np.concatenate(out) if out else np.zeros(1)
 
 HYPE = re.compile(r"\b(no way|oh my god|omg|insane|crazy|unbelievable|what the|holy|wow|"

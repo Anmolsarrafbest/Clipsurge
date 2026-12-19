@@ -2,6 +2,10 @@
 """Tests must give the same answer whatever is running on this PC: no connected AI model, no personal learning, no web, no saved
 competitor data. They also must never touch the real learning folder, so it is pointed at a temporary one before anything is imported."""
 import os, tempfile
+from pathlib import Path
+_scratch = Path(__file__).resolve().parents[1] / "data" / "test-artifacts"
+_scratch.mkdir(parents=True, exist_ok=True)
+tempfile.tempdir = str(_scratch)
 os.environ["CLIPSURGE_LEARN_DIR"] = tempfile.mkdtemp(prefix="clipsurge_test_learn_")
 import pytest
 from clipsurge import analyze, learn, llm, competitors, comptext

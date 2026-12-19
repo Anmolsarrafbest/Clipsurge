@@ -17,7 +17,7 @@
   <a href="#screenshots"><b>Screenshots</b></a> &nbsp;·&nbsp;
   <a href="docs/USAGE.md"><b>Guide</b></a> &nbsp;·&nbsp;
   <a href="docs/INSTALL.md"><b>Install guide</b></a> &nbsp;·&nbsp;
-  <a href="CONTRIBUTING.md"><b>Contributing</b></a>
+  <a href="docs/CONTRIBUTING.md"><b>Contributing</b></a>
 </p>
 
 <p align="center">
@@ -171,7 +171,7 @@ Clipsurge works without one. With an AI model it rates moments, writes titles an
 
 ## Privacy
 
-Videos, transcripts, clips and settings stay on your computer, and nothing is uploaded unless you press upload. The optional community model shares only anonymous numbers, after you turn it on and preview exactly what would be sent. [Where your data and secrets live](docs/USAGE.md#23-where-your-data-and-secrets-live) lists every file that holds keys or sign-ins. Full details: [Privacy Policy](PRIVACY.md) · [Terms of use](TERMS.md) · contact [unlimitederaa@proton.me](mailto:unlimitederaa@proton.me)
+Videos, transcripts, clips and settings stay on your computer, and nothing is uploaded unless you press upload. The optional community model shares only anonymous numbers, after you turn it on and preview exactly what would be sent. [Where your data and secrets live](docs/USAGE.md#23-where-your-data-and-secrets-live) lists every file that holds keys or sign-ins. Full details: [Privacy Policy](docs/PRIVACY.md) · [Terms of use](docs/TERMS.md) · contact [unlimitederaa@proton.me](mailto:unlimitederaa@proton.me)
 
 ## Updates
 
@@ -179,14 +179,14 @@ Clipsurge tells you when an update is ready and installs it with one click. Ever
 
 ## Contributing
 
-Bug reports and ideas are welcome as [issues](https://github.com/unlimitedera/Clipsurge/issues). To send code, read [CONTRIBUTING.md](CONTRIBUTING.md) first.
+Bug reports and ideas are welcome as [issues](https://github.com/unlimitedera/Clipsurge/issues). To send code, read [CONTRIBUTING.md](docs/CONTRIBUTING.md) first.
 
 ## Credits
 
-Clipsurge is built on open source projects including yt-dlp, FFmpeg, faster-whisper, OpenCV, YuNet, RapidOCR, FastAPI and llama.cpp. The full list with licenses is in [CREDITS.md](CREDITS.md) and in the app under **Settings > About**.
+Clipsurge is built on open source projects including yt-dlp, FFmpeg, faster-whisper, OpenCV, YuNet, RapidOCR, FastAPI and llama.cpp. The full list with licenses is in [CREDITS.md](docs/CREDITS.md) and in the app under **Settings > About**.
 
 ## License
 
 Copyright (c) 2026 unlimitedera. All Rights Reserved.
 
-Clipsurge is free to download and use, for personal or commercial work, and the clips you make are yours. Copying, reselling, hosting or modifying the app needs written permission. See [LICENSE](LICENSE) and [TERMS.md](TERMS.md). Created by **unlimitedera**.
+Clipsurge is free to download and use, for personal or commercial work, and the clips you make are yours. Copying, reselling, hosting or modifying the app needs written permission. See [LICENSE](LICENSE) and [TERMS.md](docs/TERMS.md). Created by **unlimitedera**.

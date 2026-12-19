@@ -6,7 +6,7 @@ Thanks for wanting to help. Bug reports and ideas are welcome as GitHub issues a
 
 ## Permission to send changes
 
-Clipsurge's [LICENSE](LICENSE) does not normally allow modifying the code. As an exception, you may modify Clipsurge **only to prepare pull requests to this repository** (https://github.com/unlimitedera/Clipsurge). This does not allow publishing or distributing a modified version anywhere else.
+Clipsurge's [LICENSE](../LICENSE) does not normally allow modifying the code. As an exception, you may modify Clipsurge **only to prepare pull requests to this repository** (https://github.com/unlimitedera/Clipsurge). This does not allow publishing or distributing a modified version anywhere else.
 
 By opening a pull request, you agree that:
 

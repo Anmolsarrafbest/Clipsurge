@@ -1,7 +1,9 @@
 # Copyright (c) 2026 unlimitedera. All Rights Reserved.
 """Extra signals (chat replay, on-screen text), exports (SRT, OTIO), OBS, search, scheduler."""
+from .video_gpu import run_video
 import json, re, threading, time
 from pathlib import Path
+from .video_gpu import accelerated
 import numpy as np
 from .config import DATA, FFMPEG
 from .game_signals import MENU_TEXT as OCR_MENU, PLAYER_DEFEAT
@@ -367,7 +369,7 @@ def _grab(video, t, w=640):
     """One frame at time t via a fast keyframe seek (OpenCV seeks are ~2.7 s/frame on AV1)."""
     import subprocess
     from .render import _ENV
-    r = subprocess.run([FFMPEG, "-v", "error", "-ss", f"{t:.2f}", "-i", str(video), "-frames:v", "1",
+    r = run_video([FFMPEG, "-v", "error", "-ss", f"{t:.2f}", "-i", str(video), "-frames:v", "1",
                         "-vf", f"scale={w}:-2", "-f", "image2pipe", "-vcodec", "bmp", "-"],
                        capture_output=True, env=_ENV)
     return r.stdout
@@ -381,6 +383,7 @@ def _should_ocr_frame(t, last_ocr_t, active_mask, menu_mask, base_step=5.0, dens
     need_step = dense_step if is_active else base_step
     return (t - last_ocr_t) >= need_step - 0.05
 
+@accelerated
 def ocr_events(video, duration, log, energy=None, step=1.5, prog=None, workers=4, sig=None):
     """Stream the full video in one FFmpeg pipe (no loudness gate) with adaptive sampling:
     skips static/menu frames, samples densely (~1.5s) around flashes/cutscenes/sound/energy peaks,
@@ -426,22 +429,22 @@ def ocr_events(video, duration, log, energy=None, step=1.5, prog=None, workers=4
     menu_s = np.zeros(n, dtype=np.float32)
     tags_by_sec = {}
 
-    p = subprocess.Popen([FFMPEG, "-v", "error", "-i", str(video), "-an",
-                          "-vf", f"fps={fps:.4f},scale={w}:{h}:flags=bilinear,format=bgr24",
-                          "-f", "rawvideo", "-"],
-                         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=_ENV,
-                         **__import__('clipsurge.osx', fromlist=['bg']).bg())
+    from .workload import watched_ffmpeg
+    command = [FFMPEG, "-v", "error", "-nostdin", "-i", str(video), "-an",
+               "-vf", f"fps={fps:.4f},scale={w}:{h}:flags=bilinear,format=bgr24",
+               "-f", "rawvideo", "-"]
     fs = w * h * 3
     prev_small = None
     last_menu = False
     last_ocr_t = -99.0
     hits = done = 0
     idx = 0
-    try:
-        while True:
-            buf = p.stdout.read(fs)
-            if len(buf) < fs:
-                break
+    with watched_ffmpeg(command, "On-screen text scan", stderr=subprocess.DEVNULL, env=_ENV,
+                        **__import__('clipsurge.osx', fromlist=['bg']).bg()) as (process, advance):
+        while buf := process.stdout.read(fs):
+            if len(buf) != fs:
+                raise RuntimeError("Incomplete OCR frame")
+            advance()
             t = idx * dense_step
             idx += 1
             sec = min(n - 1, int(t))
@@ -472,13 +475,7 @@ def ocr_events(video, duration, log, energy=None, step=1.5, prog=None, workers=4
             done += 1
             if prog:
                 prog(min(1.0, idx / est_frames), f"{done} frames read, {hits} action hits")
-    except BaseException:
-        p.kill()
-        p.wait()
-        raise
-    finally:
-        p.stdout.close()
-    if p.wait():
+    if process.returncode:
         log("On-screen text scan failed during video decoding")
         return None
     if not done:

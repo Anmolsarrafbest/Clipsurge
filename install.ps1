@@ -127,18 +127,18 @@ if (-not (Test-Path (Join-Path $venv "Scripts\python.exe"))) { & $py -m venv $ve
 $vpy = Join-Path $venv "Scripts\python.exe"
 & $vpy -m pip install --upgrade pip --quiet --disable-pip-version-check
 Info "Installing the main packages"
-& $vpy -m pip install -r (Join-Path $Dir "requirements.txt") -c (Join-Path $Dir "constraints.txt") --quiet --disable-pip-version-check
+& $vpy -m pip install -r (Join-Path $Dir "dependencies/requirements.txt") -c (Join-Path $Dir "dependencies/constraints.txt") --quiet --disable-pip-version-check
 if ($LASTEXITCODE) { Fail "Package install failed. Run it again, or see docs/INSTALL.md (Troubleshooting)." }
 Info "Installing the on-screen text reader"
-& $vpy -m pip install -r (Join-Path $Dir "requirements-ocr.txt") -c (Join-Path $Dir "constraints.txt") --no-deps --quiet --disable-pip-version-check
+& $vpy -m pip install -r (Join-Path $Dir "dependencies/requirements-ocr.txt") -c (Join-Path $Dir "dependencies/constraints.txt") --no-deps --quiet --disable-pip-version-check
 if ($LASTEXITCODE) { Info "The on-screen text reader could not be installed. Gaming mode still works without it." }
 Info "Installing lip reading (for cut to the speaker)"
-& $vpy -m pip install -r (Join-Path $Dir "requirements-lips.txt") -c (Join-Path $Dir "constraints.txt") --no-deps --quiet --disable-pip-version-check
+& $vpy -m pip install -r (Join-Path $Dir "dependencies/requirements-lips.txt") -c (Join-Path $Dir "dependencies/constraints.txt") --no-deps --quiet --disable-pip-version-check
 if ($LASTEXITCODE) { Info "Lip reading could not be installed. Cut to the speaker will use voices and movement." }
 $gpu = (-not $Cpu) -and (Have "nvidia-smi")
 if ($gpu) {
   Info "NVIDIA graphics card found. Installing GPU speech libraries (large download)"
-  & $vpy -m pip install -r (Join-Path $Dir "requirements-gpu.txt") -c (Join-Path $Dir "constraints.txt") --quiet --disable-pip-version-check
+  & $vpy -m pip install -r (Join-Path $Dir "dependencies/requirements-gpu.txt") -c (Join-Path $Dir "dependencies/constraints.txt") --quiet --disable-pip-version-check
   if ($LASTEXITCODE) { Info "GPU libraries failed. Clipsurge will use the CPU for speech." }
 } else { Info "No NVIDIA GPU (or -Cpu used). Speech to text will run on the CPU." }
 

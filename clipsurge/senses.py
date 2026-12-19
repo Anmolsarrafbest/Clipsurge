@@ -4,8 +4,10 @@
   motion(): how much the picture changes each second, and where scene cuts happen."""
 import csv, os, shutil, subprocess, threading
 from pathlib import Path
+from .video_gpu import accelerated
 import numpy as np
 from .config import DATA, FFMPEG
+from .workload import watched_ffmpeg
 
 DIR = Path(os.environ.get("CLIPSURGE_SOUND_DIR") or (DATA / "models" / "sound")); _S = {}; _lock = threading.Lock()
 GROUPS = {"laugh": ["Laughter", "Giggle", "Snicker", "Belly laugh", "Chuckle, chortle"],
@@ -42,19 +44,26 @@ def sounds(wav_path, duration=None):
                 np.maximum.at(out[g], t, sc[:, ix].max(axis=1))
     return out
 
+@accelerated
 def motion(video, duration, fps=2):
     """(change per second 0..1, scene-cut seconds). Reads the picture at 64x36 grey, so it is cheap even for 4K."""
-    p = subprocess.Popen([FFMPEG, "-v", "error", "-i", str(video), "-an", "-vf", f"fps={fps},scale=64:36:flags=area,format=gray", "-f", "rawvideo", "-"],
-                         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, **__import__('clipsurge.osx', fromlist=['bg']).bg())
+    command = [FFMPEG, "-v", "error", "-nostdin", "-i", str(video), "-an",
+               "-vf", f"fps={fps},scale=64:36:flags=area,format=gray", "-f", "rawvideo", "-"]
     prev, diffs = None, []
     fs = 64 * 36
-    while True:
-        b = p.stdout.read(fs)
-        if len(b) < fs: break
-        f = np.frombuffer(b, dtype=np.uint8).astype(np.float32)
-        if prev is not None: diffs.append(float(np.abs(f - prev).mean()) / 255)
-        prev = f
-    p.wait(); d = np.array(diffs) if diffs else np.zeros(1)
+    with watched_ffmpeg(command, "Motion analysis", stderr=subprocess.DEVNULL,
+                        **__import__('clipsurge.osx', fromlist=['bg']).bg()) as (process, advance):
+        while data := process.stdout.read(fs):
+            if len(data) != fs:
+                raise RuntimeError("Incomplete motion frame")
+            advance()
+            frame = np.frombuffer(data, dtype=np.uint8).astype(np.float32)
+            if prev is not None:
+                diffs.append(float(np.abs(frame - prev).mean()) / 255)
+            prev = frame
+    if process.returncode or prev is None:
+        raise RuntimeError("FFmpeg failed during motion analysis")
+    d = np.array(diffs) if diffs else np.zeros(1)
     n = int(duration) + 1; per = np.zeros(n); cnt = np.zeros(n)
     for i, v in enumerate(d):
         k = min(n - 1, int((i + 1) / fps)); per[k] = max(per[k], v); cnt[k] += 1
@@ -160,6 +169,7 @@ def analyze_frames(frames, duration=None, fps=1):
     return _visual_summary(merged, duration, fps)
 
 
+@accelerated
 def visual_states(video, duration, fps=1):
     """Decode one low-resolution stream and discard frames after each batch."""
     width, height = 160, 90
@@ -169,10 +179,11 @@ def visual_states(video, duration, fps=1):
         "-vf", f"fps={fps},scale={width}:{height}:flags=area,format=rgb24",
         "-threads", "1", "-f", "rawvideo", "-",
     ]
-    with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                          **__import__('clipsurge.osx', fromlist=['bg']).bg()) as process:
+    with watched_ffmpeg(command, "Visual analysis", stderr=subprocess.DEVNULL,
+                        **__import__('clipsurge.osx', fromlist=['bg']).bg()) as (process, advance):
         def frames():
             while data := process.stdout.read(frame_bytes):
+                advance()
                 if len(data) != frame_bytes:
                     raise RuntimeError("Incomplete frame during visual analysis")
                 yield np.frombuffer(data, dtype=np.uint8).reshape(height, width, 3)

@@ -3,6 +3,8 @@
 and makes clips with that project's settings. Nothing is ever posted for you: the clips wait for your review.
 New videos are found through each channel's public RSS feed, so it costs no YouTube quota."""
 import json, re, threading, time, urllib.request, xml.etree.ElementTree as ET
+from uuid import uuid4
+
 from . import jobs, projects, netssl
 from .config import DATA
 
@@ -16,11 +18,16 @@ def _load():
     except Exception: return {"items": [], "log": []}
 
 def _save(d):
-    with _lock:
-        tmp = DB.with_suffix(".tmp"); tmp.write_text(json.dumps(d, ensure_ascii=False, indent=1), "utf-8")
-        for _ in range(30):
-            try: tmp.replace(DB); return
-            except PermissionError: time.sleep(0.05)
+    tmp = DB.with_suffix(".tmp")
+    tmp.write_text(json.dumps(d, ensure_ascii=False, indent=1), "utf-8")
+    for attempt in range(30):
+        try:
+            tmp.replace(DB)
+            return
+        except PermissionError:
+            if attempt == 29:
+                raise
+            time.sleep(0.05)
 
 def _note(d, msg): d["log"] = ([{"t": int(time.time()), "msg": msg}] + d.get("log", []))[:40]
 
@@ -62,62 +69,97 @@ def _info(vid):
     return {"dur": int(i.get("duration") or 0), "live": i.get("live_status") in ("is_live", "is_upcoming", "post_live"), "shorts": "/shorts/" in (i.get("webpage_url") or "")}
 
 def add(q, project, min_minutes=5, max_hours=4, count=None):
-    cid, name = resolve(q); d = _load()
-    if any(i["channel"] == cid for i in d["items"]): raise ValueError("You already follow this channel")
+    cid, name = resolve(q)
     try: projects.get(project)
     except Exception: raise ValueError("Pick a project first")
     try: vids, t = feed(cid)
     except Exception: raise ValueError("Could not read this channel's feed")
-    it = {"id": cid[-8:] + str(int(time.time()) % 10000), "channel": cid, "name": name or t, "project": project, "min_min": float(min_minutes), "max_h": float(max_hours),
+    it = {"id": uuid4().hex, "channel": cid, "name": name or t, "project": project, "min_min": float(min_minutes), "max_h": float(max_hours),
           "since": time.time(), "seen": [v[0] for v in vids], "paused": False, "queued": 0, "last_check": None, "last_video": None, "error": ""}
-    d["items"].append(it); _note(d, f"Now following {it['name']}. Only videos posted from now on are clipped."); _save(d); return it
+    with _lock:
+        d = _load()
+        if any(i["channel"] == cid for i in d["items"]):
+            raise ValueError("You already follow this channel")
+        d["items"].append(it)
+        _note(d, f"Now following {it['name']}. Only videos posted from now on are clipped.")
+        _save(d)
+    return it
 
-def check_one(d, it):
+def check_one(d, it, *, check_subscription=False):
     """Look for new videos of one channel. Returns the list of jobs started."""
     started = []
     try: vids, _ = feed(it["channel"])
     except Exception as e: it["error"] = "Could not read the feed (" + type(e).__name__ + ")"; it["last_check"] = int(time.time()); return started
-    it["error"] = ""; it["last_check"] = int(time.time()); seen = set(it["seen"])
+    it["error"] = ""; it["last_check"] = int(time.time()); seen = dict.fromkeys(it["seen"])
     for vid, title, ts in sorted(vids, key=lambda v: v[2]):
         if vid in seen: continue
         if len(started) >= MAX_QUEUE: break                       # the rest stay unseen and are picked up on the next check
         if ts and ts < it["since"] - 3600:
-            seen.add(vid)
+            seen[vid] = None
             continue
         try: inf = _info(vid)
         except Exception: continue  # Replay metadata may not be ready yet.
         if inf["live"]:
+            _note(d, f'Waiting for live replay "{title[:50]}" ({it["name"]})')
             continue
         why = ("shorts are not clipped again" if inf["shorts"] or 0 < inf["dur"] <= 180 else
                f"shorter than {it['min_min']:g} minutes" if inf["dur"] < it["min_min"] * 60 else f"longer than {it['max_h']:g} hours" if inf["dur"] > it["max_h"] * 3600 else "")
-        if why: seen.add(vid); _note(d, f"Skipped \"{title[:50]}\" ({it['name']}): {why}"); continue
+        if why: seen[vid] = None; _note(d, f"Skipped \"{title[:50]}\" ({it['name']}): {why}"); continue
         try:
-            j = jobs.create("https://www.youtube.com/watch?v=" + vid, {}, it["project"])
-            seen.add(vid)
+            with _lock:
+                if check_subscription:
+                    current = next((item for item in _load()["items"] if item["id"] == it["id"]), None)
+                    if current is None or current.get("paused") != it.get("paused"):
+                        break
+                j = jobs.create("https://www.youtube.com/watch?v=" + vid, {}, it["project"])
+            seen[vid] = None
             started.append(j["id"]); it["queued"] += 1; it["last_video"] = title[:80]; _note(d, f"Queued \"{title[:50]}\" from {it['name']}")
         except Exception as e: _note(d, f"Could not queue \"{title[:40]}\": {str(e)[:80]}")
     it["seen"] = list(seen)[-300:]
     return started
 
 def check_all(force=False):
-    if STATE["busy"]: return 0
-    STATE["busy"] = True; n = 0
+    with _lock:
+        if STATE["busy"]:
+            return 0
+        STATE["busy"] = True
+    n = 0
     try:
-        d = _load()
-        for it in d["items"]:
-            if it.get("paused") and not force: continue
-            n += len(check_one(d, it)); _save(d)
-        STATE["last"] = int(time.time()); _save(d)
-    finally: STATE["busy"] = False
+        for it in _load()["items"]:
+            if it.get("paused") and not force:
+                continue
+            updates = {"log": []}
+            n += len(check_one(updates, it, check_subscription=True))
+            with _lock:
+                latest = _load()
+                current = next((item for item in latest["items"] if item["id"] == it["id"]), None)
+                if current is not None:
+                    for field in ("seen", "queued", "last_check", "last_video", "error"):
+                        current[field] = it[field]
+                    latest["log"] = (updates["log"] + latest.get("log", []))[:40]
+                    _save(latest)
+        STATE["last"] = int(time.time())
+    finally:
+        with _lock:
+            STATE["busy"] = False
     return n
 
-def remove(wid): d = _load(); d["items"] = [i for i in d["items"] if i["id"] != wid]; _save(d)
+
+def remove(wid):
+    with _lock:
+        d = _load()
+        d["items"] = [i for i in d["items"] if i["id"] != wid]
+        _save(d)
+
 
 def pause(wid, on):
-    d = _load()
-    for i in d["items"]:
-        if i["id"] == wid: i["paused"] = bool(on)
-    _save(d)
+    with _lock:
+        d = _load()
+        for i in d["items"]:
+            if i["id"] == wid:
+                i["paused"] = bool(on)
+        _save(d)
+
 
 def view():
     d = _load(); names = {p["id"]: p.get("name") or p["id"] for p in projects.all_projects()}

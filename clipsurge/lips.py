@@ -5,6 +5,8 @@ MediaPipe's face landmark model (Apache-2.0, 3.7 MB, downloaded on first use and
 inner lips of every face. Talking makes the gap between the lips open and close several times a second, in time with
 the sound. Drinking, lip biting, a hand on the mouth or a nod do not, so they score low. Optional: when MediaPipe is not
 installed, cut-to-speaker falls back to the older movement method."""
+from .video_gpu import accelerated
+from .workload import watched_ffmpeg
 import subprocess, time
 import numpy as np
 from .config import DATA, FFMPEG
@@ -48,31 +50,34 @@ def _landmarker():
                                        min_tracking_confidence=0.4)
     return vision.FaceLandmarker.create_from_options(opt)
 
+@accelerated
 def measure(video, start, end, fw, fh, prog=None):
     """-> (frames, rate): frames[k] = list of (cx, cy, w, gap) per face in source pixels; gap = inner-lip opening / face height."""
     import mediapipe as mp
     w2 = min(DET_W, fw) // 2 * 2; h2 = int(fh * w2 / fw) // 2 * 2; sc = fw / w2
-    p = subprocess.Popen([FFMPEG, "-v", "error", "-ss", f"{start:.3f}", "-t", f"{end - start:.3f}", "-i", str(video),
-                          "-vf", f"fps={RATE},scale={w2}:{h2}", "-an", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], stdout=subprocess.PIPE)
+    command = [FFMPEG, "-v", "error", "-ss", f"{start:.3f}", "-t", f"{end - start:.3f}", "-i", str(video),
+                          "-vf", f"fps={RATE},scale={w2}:{h2}", "-an", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]
     lm = _landmarker(); out = []; total = max(1, int((end - start) * RATE)); k = 0
-    try:
-        while True:
-            buf = p.stdout.read(w2 * h2 * 3)
-            if len(buf) < w2 * h2 * 3: break
-            r = lm.detect_for_video(mp.Image(image_format=mp.ImageFormat.SRGB, data=np.frombuffer(buf, np.uint8).reshape(h2, w2, 3)),
-                                    int(k * 1000 / RATE))
-            row = []
-            for f in r.face_landmarks:
-                xs = [q.x for q in f]; ys = [q.y for q in f]
-                fh_ = abs(f[152].y - f[10].y) + 1e-6
-                row.append(((min(xs) + max(xs)) / 2 * w2 * sc, (min(ys) + max(ys)) / 2 * h2 * sc, (max(xs) - min(xs)) * w2 * sc,
-                            abs(f[14].y - f[13].y) / fh_))
-            out.append(row); k += 1
-            if prog and k % 30 == 0: prog(min(1.0, k / total))
-    finally:
-        try: lm.close()
-        except Exception: pass
-        p.stdout.close(); p.wait()
+    with watched_ffmpeg(command, "Speaker detection") as (p, advance):
+        try:
+            while True:
+                buf = p.stdout.read(w2 * h2 * 3)
+                advance()
+                if len(buf) < w2 * h2 * 3: break
+                r = lm.detect_for_video(mp.Image(image_format=mp.ImageFormat.SRGB, data=np.frombuffer(buf, np.uint8).reshape(h2, w2, 3)),
+                                        int(k * 1000 / RATE))
+                row = []
+                for f in r.face_landmarks:
+                    xs = [q.x for q in f]; ys = [q.y for q in f]
+                    fh_ = abs(f[152].y - f[10].y) + 1e-6
+                    row.append(((min(xs) + max(xs)) / 2 * w2 * sc, (min(ys) + max(ys)) / 2 * h2 * sc, (max(xs) - min(xs)) * w2 * sc,
+                                abs(f[14].y - f[13].y) / fh_))
+                out.append(row); k += 1
+                if prog and k % 30 == 0: prog(min(1.0, k / total))
+        finally:
+            try: lm.close()
+            except Exception: pass
+            p.stdout.close(); p.wait()
     return out, RATE
 
 def _hp(v, k):

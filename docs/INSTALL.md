@@ -135,9 +135,9 @@ cd Clipsurge
 
 # 2. a Python 3.11 environment (3.12 and newer are not supported yet)
 py -3.11 -m venv .venv
-.venv\Scripts\python.exe -m pip install -r requirements.txt
-.venv\Scripts\python.exe -m pip install -r requirements-ocr.txt --no-deps
-.venv\Scripts\python.exe -m pip install -r requirements-gpu.txt   # only with an NVIDIA card
+.venv\Scripts\python.exe -m pip install -r dependencies/requirements.txt
+.venv\Scripts\python.exe -m pip install -r dependencies/requirements-ocr.txt --no-deps
+.venv\Scripts\python.exe -m pip install -r dependencies/requirements-gpu.txt   # only with an NVIDIA card
 
 # 3. ffmpeg must be on your PATH
 winget install -e --id Gyan.FFmpeg

@@ -1,4 +1,12 @@
 {
   "youtube_privacy": "private",
-  "preview_only": []
+  "upload_edited_highlights": false,
+  "shorts_experiment": null,
+  "delta_pair_highlights": true,
+  "delta_weekly_highlights": true,
+  "delta_saved_footage": false,
+  "genshin_challenge_playlist": "Genshin Impact",
+  "auto_apply_analytics": false,
+  "preview_only": [],
+  "max_recordings_per_run": 2
 }

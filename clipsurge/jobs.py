@@ -140,7 +140,7 @@ def redo(jid, step, through_end=False):
             _drop_auto_webcam(j)
         j["state"] = "queued"; j["error"] = None
     if step <= 0:
-        for p in list(jd.glob("source.*")) + list(jd.glob("sound.*")) + [jd / "light.json", jd / "stream.json", jd / "source_ref.json"]:
+        for p in list(jd.glob("source.*")) + list(jd.glob("sound.*")) + [jd / "light.json", jd / "stream.json"]:
             try: p.unlink()
             except Exception: pass
     elif step == 1:
@@ -207,7 +207,70 @@ def run_job(jid, start=0, stop=4):
 def _run_job(jid, start=0, stop=4):
     T = PROG.setdefault(jid, Tracker(jid))
     log = _logger(jid)
-    _tm = {…1102 tokens truncated…["Chat replay"] if use_chat else []) + (["Viewer comments"] if use_cmt else []) + (["Read on-screen text"] if use_ocr else [])
+    _tm = {"i": None, "t": time.time()}
+    def _lap(final=False):
+        """Add the time spent in the stage that just ended to the job's record (kept across resumes)."""
+        now = time.time()
+        if _tm["i"] is not None and _tm["i"] < len(STAGES):
+            name = STAGES[_tm["i"]]
+            def f(j): d = j.setdefault("timings", {}); d[name] = round(d.get(name, 0) + now - _tm["t"], 1)
+            update(jid, f)
+        _tm["t"] = now
+    def stage(i, names):
+        _lap(); _tm["i"] = i
+        update(jid, lambda j: j.update(stage=i, state="running")); T.plan(names)
+    try:
+        job = load(jid); st = job["settings"]; jd = JOBS / jid
+        feat = settings.get()["features"]
+        is_url = job["source"].startswith(("http://", "https://"))
+        around = settings.get()["video"].get("chat_scope") == "around"
+        if is_url and start <= 2 and feat["chat_replay"] and not around and not (st.get("range") and extras.chat_site(job["source"]) in ("twitch", "kick")):   # chat downloads alongside the sound and transcript
+            try: extras.prefetch_chat(job["source"], jd, (job.get("info") or {}).get("duration"))
+            except Exception: pass
+        def _finish():
+            _lap(); _tm["i"] = None
+            tm = (load(jid).get("timings") or {})
+            if tm: log("Time spent: " + " · ".join(f"{k} {int(v // 60)}m {int(v % 60):02d}s" for k, v in tm.items()))
+            T.finish_all(); update(jid, lambda j: j.update(state="done"))
+
+        if start <= 0:
+            stage(0, ["Read video info", "Download video", "Download audio", "Merge"] if is_url else ["Read file", "Copy file"])
+            video, title, info = analyze.ingest(job["source"], jd, log, T)
+            light = bool(info.pop("light", False)); info.pop("full_size", None)
+            meta = None
+            try: meta = json.loads((jd / "meta.json").read_text("utf-8")) if (jd / "meta.json").exists() else None
+            except Exception: meta = None
+            vid_val = video.name if video.parent.resolve() == jd.resolve() else str(video)
+            update(jid, lambda j: j.update(title=title or j["title"], info=info, **({"meta": meta} if meta else {}),
+                                           **({"light": True, "sound": video.name, "video": None} if light else {"video": vid_val})))
+            try: from . import library; library.sync_async()      # the folder is named after the real title
+            except Exception: pass
+        else:
+            video = _ensure_source(jid, T, log); info = load(jid)["info"]
+        if stop <= 0: return _finish()
+
+        if start <= 1:
+            stage(1, ["Extract audio", "Load speech model", "Transcribe speech"])
+            lg = st.get("language"); lg = lg if lg not in (None, "", "auto") else None
+            tr = analyze.transcribe(video, jd, log, T, info["duration"], lg, st.get("whisper_model") or None)
+            log(f"Transcript: {len(tr['words'])} words, language {tr['language']}")
+            if tr['language'] in analyze.NON_LATIN and tr.get('model') in ('tiny', 'base', 'small', 'distil-large-v3') and not st.get('whisper_model'):
+                log(f"Detected {tr['language']}: redoing the transcript with the large-v3 speech model for accuracy")
+                stage(1, ["Extract audio", "Load speech model", "Transcribe speech"])
+                tr = analyze.transcribe(video, jd, log, T, info["duration"], lg, "large-v3")
+        else:
+            tr = analyze.load_transcript(jd / "transcript.json")
+        if stop <= 1: return _finish()
+
+        if start <= 2:
+            yt = "youtube.com" in job["source"] or "youtu.be" in job["source"]
+            use_chat = feat["chat_replay"] and extras.chat_site(job["source"]) is not None
+            use_cmt = feat.get("comment_times", True) and yt
+            light = bool(load(jid).get("light"))
+            use_ocr = st["mode"] == "gaming" and feat["ocr"] and not light
+            if light and st["mode"] == "gaming" and feat["ocr"]: log("Save space: on-screen text is skipped (only the sound was downloaded)")
+            use_ai = feat["llm_rating"] and bool(llm.model_id("rating"))
+            names = (["Loudness map"] + (["Chat replay"] if use_chat else []) + (["Viewer comments"] if use_cmt else []) + (["Read on-screen text"] if use_ocr else [])
                      + (["Sound events"] if feat.get("sounds", True) else []) + (["Picture motion"] if feat.get("motion") else [])
                      + ["Score moments"] + (["AI rating"] if use_ai else []) + ["Pick best"])
             stage(2, names)
@@ -337,17 +400,10 @@ def _run_job(jid, start=0, stop=4):
 def _ensure_source(jid, T, log):
     """The source video (or, for Save space jobs, the sound), fetched again first if it was deleted to free disk space."""
     job = load(jid); jd = JOBS / jid
-    if job.get("video"):
-        vp = Path(job["video"])
-        if vp.is_absolute() and vp.exists(): return vp
-        if (jd / vp).exists(): return jd / vp
-    ref = jd / "source_ref.json"
-    if ref.exists():
-        try:
-            rp = Path(json.loads(ref.read_text("utf-8"))["path"])
-            if rp.exists(): return rp
-        except Exception:
-            pass
+    video = jd / job["video"] if job.get("video") else None
+    source = analyze.checked_source(jd, video)
+    if source is not None and source.exists():
+        return source
     if job.get("light") and job.get("sound") and (jd / job["sound"]).exists(): return jd / job["sound"]
     log("The source video was deleted to save space: getting it again")
     video, title, info = analyze.ingest(job["source"], jd, log, T)
@@ -436,7 +492,8 @@ def preview(jid, cid, changes):
                 if note: P["note"] = note
             log = lambda m: None
             src, tr_c, clip_c, off = None, tr, clip, 0.0
-            if job.get("video") and (jd / job["video"]).exists(): src = jd / job["video"]
+            if job.get("video") and (jd / job["video"]).exists():
+                src = analyze.checked_source(jd, jd / job["video"])
             elif job.get("light"):
                 from . import remote
                 prog(0.01, "Fetching this part of the video")
