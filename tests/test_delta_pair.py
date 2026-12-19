@@ -134,7 +134,7 @@ class PairTests(unittest.TestCase):
     def test_parent_failure(self):
         self.workflow(fail=True)
 
-    def test_weekly_top10_natural_length_and_saturday_close(self):
+    def test_weekly_duration_and_saturday_close(self):
         import game_presets
         dbl_events = [dict(time=60 + i * 80 + j, confidence=0.92) for i in range(12) for j in (0, 1)]
         sessions = [
@@ -148,10 +148,12 @@ class PairTests(unittest.TestCase):
             }
             for idx, (_, dur, hs) in enumerate(sessions)
         }
+        self.assertIsNone(dp.plan(sessions, weekly=True, extended=True, bounds=bounds))
+        sessions *= 2
+        bounds.update({2: bounds[0], 3: bounds[1]})
         full, teaser = dp.plan(sessions, weekly=True, extended=True, bounds=bounds)
-        self.assertEqual(len(full), 10)
-        # Natural length: 10 double-kill fights (~5s base + 15s lead + 10s tail = ~30s each -> ~300s, not forced to 600s).
-        self.assertTrue(250 <= dp.length(full) <= 320)
+        self.assertGreater(len(full), 10)
+        self.assertTrue(600 <= dp.length(full) <= 720)
         self.assertTrue(10 <= dp.length(teaser) <= 69)
         for cut in full:
             lo, hi = bounds[cut["source"]][cut["rank"]]
@@ -162,13 +164,10 @@ class PairTests(unittest.TestCase):
                 if a["source"] == b["source"]:
                     self.assertLessEqual(min(a["end"], b["end"]), max(a["start"], b["start"]))
 
-        # Verify short week (only 2 fights) still produces a valid weekly video without forced padding.
+        # Sparse weeks cannot publish an undersized long video.
         short_s = [("s1", 300.0, [dict(time=50, confidence=0.92), dict(time=51, confidence=0.92),
                                   dict(time=180, confidence=0.92), dict(time=181, confidence=0.92)])]
-        s_full, s_teaser = dp.plan(short_s, weekly=True, extended=True)
-        self.assertEqual(len(s_full), 2)
-        self.assertTrue(30 <= dp.length(s_full) <= 70)
-        self.assertTrue(10 <= dp.length(s_teaser) <= 69)
+        self.assertIsNone(dp.plan(short_s, weekly=True, extended=True))
 
         # Verify Saturday close boundary (Sat Dec 12 - Fri Dec 18 closes on Sat Dec 19).
         with tempfile.TemporaryDirectory() as tmp:

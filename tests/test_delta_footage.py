@@ -201,7 +201,14 @@ def test_cleanup_after_scan_holds_on_safety_guards(tmp_path, monkeypatch):
     assert "pass1 archive check failed" in state2["_meta"]["delta_footage"][fp2]["verify_hold"]
     saved_clip.write_bytes(orig_bytes)
 
-    # Both passes succeed -> raw deleted, widened clips kept, weekly planner sees virtual session!
+    # Nightly verification never deletes before publication.
+    df.cleanup_after_scan(app, tmp2 / "in", root2, state2, sf2, set(), set(), set(),
+                          lambda p, f: True, detect_fn=lambda c: [{"time": 9.0}],
+                          decode_fn=lambda p, a: True, verify_only=True)
+    record = state2["_meta"]["delta_footage"][fp2]
+    assert recording2.exists() and record["verified_manifest"] == record["manifest_hash"]
+    assert "verify_hold" not in record
+    # The explicit standalone cleanup path still supports previously archived sessions.
     res = df.cleanup_after_scan(app, tmp2 / "in", root2, state2, sf2, set(), set(), set(),
                                 lambda p, f: True, detect_fn=lambda c: [{"time": 9.0}], decode_fn=lambda p, a: True)
     assert res["deleted"] == [str(recording2)]

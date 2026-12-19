@@ -20,8 +20,8 @@ from clipsurge.workload import check_render_space, encode_video, media_worker, w
 
 
 @accelerated
-def detect(source, template):
-    width, height, fps = 450, 210, 4
+def detect(source, template, *, fps=4):
+    width, height = 450, 210
     command = [
         "ffmpeg", "-v", "error", "-nostdin", "-threads", "4", "-i", str(source),
         "-an", "-vf", f"fps={fps}:start_time=0,scale=1920:1080,crop={width}:{height}:1450:70,format=gray",

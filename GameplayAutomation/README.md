@@ -60,20 +60,22 @@ to produce Shorts without automatically publishing their recordings.
 ## Delta Force weekly highlights
 
 With `delta_weekly_highlights` enabled, daily scans create Shorts and save
-the detection results. The first run after Sunday in India time ranks
+the detection results. The first run on or after `delta_weekly_close_day` in India time ranks
 the completed week's fights and queues a 16:9 recap plus a linked teaser.
 By default the weekly edit reads the original recordings. Capture dates in
 filenames take precedence over last modified dates. Each run handles at
-most one completed week, starting at `delta_weekly_start` (a Monday in
+most one completed week, starting at `delta_weekly_start` (a boundary date in
 YYYY-MM-DD format), or the previous week if omitted. Weeks with too little
-strong footage are skipped. The weekly setting takes precedence over pairs.
+strong footage are skipped. The planner adds distinct fights beyond the first
+ten until it can make a 10–12 minute edit. All long uploads must pass the
+10–15 minute duration check. Weekly-only mode also allows previously prepared
+session edits with a recorded digest. The weekly setting takes precedence over pairs.
 
 ### Delta Force storage
 
 Enable `delta_saved_footage` alongside weekly highlights and full uploads to
-build individual session edits too. The scanner saves ranked fights with one
-second of extra context at each end, preserving original video and audio
-tracks under `exports/Delta-Force/Saved Footage/<week Monday>/<session>/`.
+archive ranked fights with extra context, preserving original video and audio
+tracks under `exports/Delta-Force/Saved Footage/<week start>/<session>/`.
 The weekly editor reads these clips on their original timeline.
 
 Live runs remove a recording only after its Shorts have rendered, its saved

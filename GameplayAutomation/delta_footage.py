@@ -289,10 +289,13 @@ def release_clips(root, record, entry):
 
 def decode_ok(path, has_audio):
     """Decode video (and audio when present) end-to-end to catch hidden corruption."""
-    cmd = ["ffmpeg", "-v", "error", "-nostdin", "-i", str(path), "-map", "0:v:0"]
+    cmd = ["ffmpeg", "-v", "error", "-xerror", "-nostdin", "-threads", "4", "-i", str(path), "-map", "0:v:0"]
     if has_audio:
-        cmd.extend(["-map", "0:a?"])
-    cmd.extend(["-f", "null", "-"])
+        # AAC preroll on stream-copy cuts can overlap the first output packet.
+        # Timestamp decoded PCM by sample count for the null muxer only.
+        cmd.extend(["-map", "0:a?", "-af", "asetpts=N/SR/TB"])
+    # Keep the demuxer's precision so adjacent VFR frames don't round to one tick.
+    cmd.extend(["-enc_time_base:v", "demux", "-f", "null", "-"])
     proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
     return proc.returncode == 0 and not proc.stderr.strip()
 
@@ -414,8 +417,8 @@ def cleanup_after_scan(app, input_root, root, state, state_file, needed, exclude
                        top_k=DEFAULT_TOP_K_ARCHIVE, top_lead_pad=DEFAULT_TOP_LEAD_PAD,
                        top_tail_pad=DEFAULT_TOP_TAIL_PAD,
                        min_fights=1, long_session_seconds=1200, min_long_session_fights=2,
-                       detect_fn=None, decode_fn=decode_ok):
-    """Delete raw Delta Force recordings only after widened archiving and two-pass verification."""
+                       detect_fn=None, decode_fn=decode_ok, verify_only=False):
+    """Verify backups. Scheduled runs leave deletion to publication-confirmed cleanup."""
     if needed is None:
         return {"deleted": [], "held": []}
     archives = state["_meta"].get("delta_footage", {})
@@ -425,6 +428,8 @@ def cleanup_after_scan(app, input_root, root, state, state_file, needed, exclude
     input_resolved = input_root.resolve()
     for fp, record in archives.items():
         if fp in needed or record.get("removed") or record.get("released"):
+            continue
+        if verify_only and record.get("verified_manifest") and record["verified_manifest"] == record["manifest_hash"]:
             continue
         if fp in blocked_fps or fp in never_upload_fps:
             continue
@@ -463,6 +468,11 @@ def cleanup_after_scan(app, input_root, root, state, state_file, needed, exclude
             print(f"Holding raw Delta Force recording {path.name}: {reason}", flush=True)
             continue
         record.pop("verify_hold", None)
+        if verify_only:
+            record["verified_manifest"] = record["manifest_hash"]
+            record["verified_at"] = _time.strftime("%Y-%m-%dT%H:%M:%S")
+            app.save_state(state_file, state)
+            continue
         record["removing"] = "scan-verified"
         record["verified_at"] = _time.strftime("%Y-%m-%dT%H:%M:%S")
         app.save_state(state_file, state)
@@ -481,7 +491,8 @@ def cleanup_after_scan(app, input_root, root, state, state_file, needed, exclude
     return {"deleted": deleted, "held": held}
 
 
-def cleanup(app, input_root, root, state, state_file, confirmed, needed, exclude, allow_original):
+def cleanup(app, input_root, root, state, state_file, confirmed, needed, exclude, allow_original,
+            *, require_verified=False):
     if needed is None:
         return
     archives = state["_meta"].get("delta_footage", {})
@@ -504,7 +515,10 @@ def cleanup(app, input_root, root, state, state_file, confirmed, needed, exclude
                 for fp in row.get("saved_sessions", []):
                     recaps[fp] = row
     for fp, record in archives.items():
-        if fp in needed or (record.get("released") and record.get("removed")):
+        if fp in needed or record.get("verify_hold") or (record.get("released") and record.get("removed")):
+            continue
+        if require_verified and not record.get("removed") and (
+                not record.get("verified_manifest") or record["verified_manifest"] != record["manifest_hash"]):
             continue
         path = Path(record["source"])
         if not path.is_relative_to(input_root.resolve()) or path.resolve() != path:

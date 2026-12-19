@@ -184,15 +184,17 @@ def plan(sessions, read=None, *, weekly=False, extended=False, bounds=None,
     if not weekly and (len(sessions) != 2 or {c["source"] for c in pool} != {0, 1}):
         return None
     if weekly and extended:
-        # Pick up to Top-N distinct moments from this single week; length follows the footage (no forced floor).
+        # Start with the best moments, then add distinct fights until the edit is long enough.
         chosen = []
         best = {}
         for c in pool:
             best.setdefault(c["source"], c)
 
-        def pick(candidates, min_spacing):
+        def pick(candidates, min_spacing, limit):
             for c in candidates:
-                if len(chosen) >= int(top_n) or c in chosen:
+                if len(chosen) >= limit:
+                    break
+                if c in chosen:
                     continue
                 if any(
                     x["source"] == c["source"]
@@ -205,12 +207,21 @@ def plan(sessions, read=None, *, weekly=False, extended=False, bounds=None,
                     continue
                 chosen.append(c)
 
-        pick(list(best.values()) + pool, 30.0)
+        pick(list(best.values()) + pool, 30.0, int(top_n))
         if len(chosen) < int(top_n):
-            pick(pool, 0.0)
+            pick(pool, 0.0, int(top_n))
         chosen.sort(key=lambda c: -c["weight"])
         expanded = _expand_weekly_top_n(chosen, sessions, bounds=bounds)
-        if not expanded or length(expanded) < 30.0:
+        target = min(720, max(601, target_seconds))
+        for spacing in (30.0, 0.0):
+            while length(expanded) < target:
+                before = len(chosen)
+                pick(pool, spacing, before + 1)
+                if len(chosen) == before:
+                    break
+                chosen.sort(key=lambda c: -c["weight"])
+                expanded = _expand_weekly_top_n(chosen, sessions, bounds=bounds)
+        if not 600 <= length(expanded) <= 900:
             return None
         finale = expanded[0]
         hook = next((c for c in expanded if c["source"] != finale["source"]), expanded[1] if len(expanded) > 1 else finale)
@@ -439,7 +450,7 @@ def build(sources, folder, info, scan, fingerprint, today, allow_upload, *, week
         stream = next(s for s in data["streams"] if s["codec_type"] == "video")
         seconds = float(data["format"]["duration"])
         if (abs(seconds - length(cuts)) > (.35 if vertical else 2) or
-                (not vertical and (seconds < 30 if week else not 600 <= seconds <= 900)) or
+                (not vertical and not 600 <= seconds <= 900) or
                 (stream["width"], stream["height"]) != ((1080, 1920) if vertical else (1920, 1080))):
             raise RuntimeError("Delta pair export validation failed")
         meta = dict(game="Delta Force", sources=list(map(str, sources)), cuts=cuts,

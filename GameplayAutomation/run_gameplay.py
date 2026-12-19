@@ -411,10 +411,10 @@ def shorts_only(config, source, fingerprint):
     )
 
 
-def valid_edit(path, *, allow_any_length=False):
+def valid_edit(path):
     info = media_info(path)
     duration = float(info["format"]["duration"])
-    ok_len = duration >= 30 if allow_any_length else 600 <= duration <= 900
+    ok_len = 600 <= duration <= 900
     return ok_len and any(s.get("width", 0) > s.get("height", 0) for s in info["streams"])
 
 
@@ -651,7 +651,8 @@ def _run_nightly(input_root, output_root, state_file, state, minimum_age, allow_
             return False
         if item.get("video_type") == "long_form_highlight":
             return True
-        if config.get("delta_weekly_only_long_form") is True:
+        if config.get("delta_weekly_only_long_form") is True and not (
+                item.get("edit_digest") and (item.get("full_gameplay_export") or {}).get("session_edit")):
             return False
         if item.get("full_session") and not (item.get("edit_digest") and
                 (item.get("full_gameplay_export") or {}).get("session_edit")):
@@ -662,7 +663,6 @@ def _run_nightly(input_root, output_root, state_file, state, minimum_age, allow_
     weekly_close_name = str(config.get("delta_weekly_close_day", "monday")).strip().lower()
     weekly_start_day = WEEKDAYS.get(weekly_close_name, 0)
     save_delta = weekly and config.get("delta_saved_footage") is True
-    delete_after_scan = save_delta and config.get("delta_delete_after_scan") is True
     delta_lead_pad = float(config.get("delta_saved_lead_pad", delta_footage.DEFAULT_LEAD_PAD))
     delta_tail_pad = float(config.get("delta_saved_tail_pad", delta_footage.DEFAULT_TAIL_PAD))
     delta_top_k_archive = max(0, int(config.get("delta_weekly_top_k_archive", delta_footage.DEFAULT_TOP_K_ARCHIVE)))
@@ -772,7 +772,7 @@ def _run_nightly(input_root, output_root, state_file, state, minimum_age, allow_
             (key, row) for key, row in state.items()
             if key != "_meta" and isinstance(row, dict) and row.get("youtube_id")
             and (not row.get("full_youtube_id") or row.get("linked_full_id") != row["full_youtube_id"])
-            and row.get("description_link") != "review"
+            and row.get("description_link") not in {"review", "unavailable"}
         ]
         # A permanently unavailable Short must not starve the rest of the queue.
         pending.sort(key=lambda entry: entry[1].get("link_last_attempt", 0))
@@ -805,15 +805,20 @@ def _run_nightly(input_root, output_root, state_file, state, minimum_age, allow_
                     return
             else:
                 if linked:
+                    short.pop("link_misses", None)
                     short["linked_full_id"] = full_id
                     short["description_link"] = "linked"
                     short.pop("link_error", None)
                     short.pop("link_last_attempt", None)
                 else:
                     short["link_error"] = "Short unavailable"
+                    short["link_misses"] = short.get("link_misses", 0) + 1
+                    if short["link_misses"] >= 3:
+                        short["description_link"] = "unavailable"
             save_state(state_file, state)
             if short["description_link"] != "linked":
-                upload_failed = True
+                if short.get("link_error") != "Short unavailable":
+                    upload_failed = True
                 print(f"Short {pair[0]} description {short['description_link']}: {short['link_error']}",
                       file=sys.stderr, flush=True)
             else:
@@ -863,9 +868,19 @@ def _run_nightly(input_root, output_root, state_file, state, minimum_age, allow_
                 continue
             if item.get("video_type") == "long_form_highlight" or item.get("youtube_id"):
                 continue
-            reel = item.get("reel")
-            if not reel or not Path(reel).is_file():
+            if item.get("not_before_date", "") > today_key:
                 continue
+            reel = item.get("reel")
+            if not reel:
+                continue
+            if not Path(reel).is_file():
+                if item.get("status") == "awaiting-upload":
+                    item["status"] = "missing-render"
+                    save_state(state_file, state)
+                continue
+            if item.get("status") == "missing-render" and item.get("reel_fingerprint"):
+                item["status"] = "awaiting-upload"
+                save_state(state_file, state)
             if (Path(reel).resolve().is_relative_to(footage_root)
                     or item.get("source_path") and Path(reel).resolve() == Path(item["source_path"]).resolve()
                     or Path(reel).resolve().is_relative_to(input_root.resolve())):
@@ -977,8 +992,8 @@ def _run_nightly(input_root, output_root, state_file, state, minimum_age, allow_
             ]
             # Prioritize manual priority paths first, then recordings with derived Shorts, then standalone highlights.
             pending_long.sort(key=lambda kv: (
-                _is_priority(kv[0], kv[1], priority_paths),
                 0 if (kv[1].get("full_gameplay_export") or {}).get("session_edit") else 1,
+                _is_priority(kv[0], kv[1], priority_paths),
                 kv[1].get("date") or "",
             ))
             for key, item in pending_long:
@@ -1040,7 +1055,7 @@ def _run_nightly(input_root, output_root, state_file, state, minimum_age, allow_
                             item["full_gameplay_export"] = dict(session_edit=True, path=str(upload_source),
                                 version=archive["version"], fingerprint=file_fingerprint(upload_source))
                     if (upload_source.is_relative_to(input_root.resolve())
-                            or not valid_edit(upload_source, allow_any_length=bool(item.get("delta_week")))
+                            or not valid_edit(upload_source)
                             or not is_highlight and upload_source.samefile(src_path)):
                         print(f"Holding ineligible long edit: {upload_source.name}", flush=True)
                         continue
@@ -1522,11 +1537,19 @@ def _run_nightly(input_root, output_root, state_file, state, minimum_age, allow_
     if processed or relocated:
         publish_with_teasers()
 
-    if save_delta and delete_after_scan and allow_upload:
+    if save_delta and allow_upload:
         try:
             needed = delta_footage.pending_edits(sys.modules[__name__], state, state_file.parent, trial_enabled)
             if needed is not None:
-                templates = load_feed_templates(ROOT.parent / "AutoHighlights")
+                templates = None
+
+                def verify_feed(clip):
+                    nonlocal templates
+                    if templates is None:
+                        templates = load_feed_templates(ROOT.parent / "AutoHighlights")
+                    # Trimming can shift the sampling grid past a fast-moving feed row.
+                    return detect(clip, templates) or detect(clip, templates, fps=8)
+
                 with media_worker():
                     delta_footage.cleanup_after_scan(
                         sys.modules[__name__], input_root, footage_root, state, state_file,
@@ -1536,7 +1559,8 @@ def _run_nightly(input_root, output_root, state_file, state, minimum_age, allow_
                         top_k=delta_top_k_archive, top_lead_pad=delta_top_lead_pad,
                         top_tail_pad=delta_top_tail_pad,
                         min_fights=delta_min_fights,
-                        detect_fn=lambda clip: detect(clip, templates),
+                        verify_only=True,
+                        detect_fn=verify_feed,
                     )
             else:
                 print("Delta Force post-scan cleanup deferred: retention plan missing.", flush=True)
@@ -1553,7 +1577,8 @@ def _run_nightly(input_root, output_root, state_file, state, minimum_age, allow_
                     confirmed = delta_footage.confirmed_uploads(api, ids)
                 needed = delta_footage.pending_edits(sys.modules[__name__], state, state_file.parent, trial_enabled)
                 delta_footage.cleanup(sys.modules[__name__], input_root, footage_root, state, state_file,
-                    confirmed, needed, excluded, lambda path, fp: not shorts_only(config, path, fp))
+                    confirmed, needed, excluded, lambda path, fp: not shorts_only(config, path, fp),
+                    require_verified=True)
         except Exception as exc:
             print(f"Delta Force cleanup deferred: {type(exc).__name__}", file=sys.stderr, flush=True)
             upload_failed = True

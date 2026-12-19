@@ -748,6 +748,26 @@ class TestNightlyRegressions(unittest.TestCase):
             for key in rows:
                 self.assertEqual(run_gameplay.load_state(self.state)[key]["linked_full_id"], "GAME")
 
+    def test_repeated_empty_lookups_stop_without_failing_uploads(self):
+        run_gameplay.save_state(self.state, {"old": dict(youtube_id="OLD", full_youtube_id="FULL")})
+        with mock.patch.object(youtube_upload, "link_full_video_in_short", return_value=False) as link:
+            for _ in range(4):
+                self.assertEqual(self.run_nightly(), 0)
+            self.assertEqual(link.call_count, 3)
+            self.assertEqual(run_gameplay.load_state(self.state)["old"]["description_link"], "unavailable")
+            self.upload.assert_not_called()
+
+    def test_missing_render_resumes_only_with_expected_digest(self):
+        reel = self.root / "restored.mp4"
+        run_gameplay.save_state(self.state, {"lost": dict(status="awaiting-upload",
+            reel=str(reel), reel_fingerprint=run_gameplay.reel_digest(self.root / "clip.mp4"))})
+        self.assertEqual(self.run_nightly(), 0)
+        self.assertEqual(run_gameplay.load_state(self.state)["lost"]["status"], "missing-render")
+        self.upload.assert_not_called()
+        reel.write_bytes(b"clip")
+        self.assertEqual(self.run_nightly(), 0)
+        self.upload.assert_called_once()
+
     def test_recover_interrupted_legacy_links_and_skip_excluded(self):
         run_gameplay.save_state(self.state, {
             "rec": {"full_youtube_id": "GAME", "version": [1, 2]},
@@ -756,7 +776,8 @@ class TestNightlyRegressions(unittest.TestCase):
             "excluded": {"youtube_id": "ZZ", "full_youtube_id": "GAME", "never_upload": True},
         })
         with mock.patch.object(youtube_upload, "link_full_video_in_short", side_effect=[False, True]) as link:
-            self.assertEqual(self.run_nightly(), 1)
+            self.assertEqual(self.run_nightly(), 0)
+            self.assertEqual(run_gameplay.load_state(self.state)["old"]["description_link"], "pending")
             self.assertEqual(self.run_nightly(), 0)
             self.assertEqual(self.run_nightly(), 0)
             self.assertEqual(link.call_args_list, [mock.call("S", "GAME")] * 2)

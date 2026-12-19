@@ -70,6 +70,8 @@ try {
     # A separate, hidden console keeps the worker alive if the viewer is closed.
     $worker = Start-Process -FilePath $shell -ArgumentList $workerArgs -WindowStyle Hidden `
         -RedirectStandardError $startupErrorLog -PassThru
+    # Keep the process handle open so PowerShell can retrieve ExitCode after exit.
+    $null = $worker.Handle
     Write-Host "Live gameplay log: $runLog"
     Write-Host 'Waiting for the background worker to start.'
 
@@ -126,7 +128,12 @@ try {
             Add-Content -LiteralPath $runLog -Value $_ -Encoding UTF8
         }
     }
+    $worker.WaitForExit()
     $exitCode = $worker.ExitCode
+    if ($null -eq $exitCode) {
+        $lastLine = Get-Content -LiteralPath $runLog -Tail 1
+        $exitCode = if ($lastLine -match 'Nightly run finished \(exit code (-?\d+)\)') { [int]$Matches[1] } else { 1 }
+    }
     if ($exitCode -ne 0) {
         Write-Host "Run finished with items needing attention (exit code $exitCode). See $runLog"
     }
