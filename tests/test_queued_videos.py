@@ -1,5 +1,5 @@
 from datetime import date
-from GameplayAutomation import queued_videos as queue
+from GameplayAutomation.tools import queued_videos as queue
 
 
 def test_queue_forecast(tmp_path):

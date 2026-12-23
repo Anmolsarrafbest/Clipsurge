@@ -8,6 +8,11 @@ import subprocess
 import sys
 from pathlib import Path
 
+if __package__:
+    from .short_titles import public_title
+else:
+    from short_titles import public_title
+
 from google.oauth2.credentials import Credentials
 from google_auth_oauthlib.flow import InstalledAppFlow
 from googleapiclient.discovery import build
@@ -17,7 +22,7 @@ from googleapiclient.errors import HttpError
 from httplib2 import Http, ServerNotFoundError
 from google_auth_httplib2 import AuthorizedHttp
 
-ROOT = Path(__file__).resolve().parent
+ROOT = Path(__file__).resolve().parent.parent
 SECRETS = ROOT / "youtube-secrets"
 TOKEN = SECRETS / "token.json"
 CLIENT = SECRETS / "desktop-client.json"
@@ -284,6 +289,8 @@ def reel_metadata(reel):
         "mode": data.get("mode") if isinstance(data.get("mode"), str) else None,
         "start": start if type(start) in (int, float) and 0 <= start < float("inf") else None,
     }
+    if data.get("exact_full_title") is True:
+        metadata["exact_full_title"] = True
     for field in ("length", "lead_seconds", "first_hit_offset", "payoff_offset"):
         number = data.get(field)
         if type(number) in (int, float) and 0 <= number < float("inf"):
@@ -328,12 +335,18 @@ def set_video_title(video_id, title):
         videos.update(part="snippet", body={"id": video_id, "snippet": updated}).execute()
 
 
+def _full_title(source, title, game):
+    if title and reel_metadata(source).get("exact_full_title"):
+        return title[:100]
+    return _clean_title(title or Path(source).stem, game)
+
+
 def set_full_thumbnail(video_id, source, game, title, timestamp, work_dir):
     source = Path(source)
     directory = Path(work_dir) if work_dir else source.parent
     thumb_path = directory / f"youtube-{video_id}.jpg"
     if not thumb_path.is_file():
-        build_thumbnail(source, game, thumb_path, title=_clean_title(title, game), timestamp=timestamp)
+        build_thumbnail(source, game, thumb_path, title=_full_title(source, title, game), timestamp=timestamp)
     with _client() as youtube:
         youtube.thumbnails().set(
             videoId=video_id,
@@ -367,6 +380,16 @@ def gameplay_playlist(game, fallback):
     return {"delta force": "Delta Force", "genshin impact": "Genshin Impact"}.get(normalized, fallback)
 
 
+def full_video_status(privacy, publish_at=None):
+    status = {"privacyStatus": privacy, "selfDeclaredMadeForKids": False}
+    if publish_at is not None:
+        when = datetime.fromisoformat(publish_at)
+        if when.tzinfo is None or when <= datetime.now(timezone.utc):
+            raise ValueError("A future release time with timezone is required")
+        status.update(privacyStatus="private", publishAt=when.astimezone(timezone.utc).isoformat().replace("+00:00", "Z"))
+    return status
+
+
 def upload_full_video(
     source_path,
     game,
@@ -381,12 +404,13 @@ def upload_full_video(
     session_uri=None,
     save_session=None,
     defer_metadata=False,
+    publish_at=None,
 ):
     """Upload a full recording via resumable API upload, set a generated thumbnail, and add to `playlist_name`."""
     source_path = Path(source_path)
     if playlist_name == "Recording":
         playlist_name = gameplay_playlist(game, playlist_name)
-    full_title = _clean_title(title or source_path.stem, game)
+    full_title = _full_title(source_path, title, game)
     game_tag = "".join(ch for ch in game.title() if ch.isalnum())
     full_desc = description or (
         f"Full {game} gameplay recording.\n\n"
@@ -402,7 +426,7 @@ def upload_full_video(
                     "title": full_title[:100], "description": full_desc[:5000], "categoryId": "20",
                     **({"tags": tags} if tags else {}),
                 },
-                "status": {"privacyStatus": privacy, "selfDeclaredMadeForKids": False},
+                "status": full_video_status(privacy, publish_at),
             },
             media_body=media,
         )
@@ -436,7 +460,7 @@ def upload_full_video(
 def upload(reel, game, privacy, full_video_id=None, *, session_uri=None, save_session=None):
     metadata = reel_metadata(reel)
     game_tag = "".join(character for character in game.title() if character.isalnum())
-    title = metadata.get("title") or f"{game} highlights"
+    title = public_title(reel, game, metadata)
     desc = f"#{game_tag} #GamingHighlights #Shorts"
     if metadata.get("manual_description"):
         desc = metadata["manual_description"] + "\n\n" + desc

@@ -1,5 +1,6 @@
 """Offline, two-session Delta Force edits. Feed cues are evidence, not exact kill totals."""
 import json
+import random
 import re
 from tempfile import TemporaryDirectory
 from pathlib import Path
@@ -376,7 +377,29 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text"
                          "-b:a", "192k", "-movflags", "+faststart", str(dest.resolve())],
                  cwd=dest.parent, stage="Delta Force highlights")
 
-def build(sources, folder, info, scan, fingerprint, today, allow_upload, *, week=None, saved=None):
+def moment_title(cuts, used_titles=()):
+    templates = json.loads(Path(__file__).with_name("moment_titles.json").read_text(encoding="utf-8"))
+    hook = cuts[0]["label"].title()
+    titles = [template.format(count=len(cuts), hook=hook) for template in templates]
+    used = [title.casefold() for title in used_titles]
+    seen = set(used)
+
+    def opening(title):
+        return re.sub(r"\d+", "#", title.partition("|")[0].casefold())
+
+    recent = {opening(title) for title in used[-8:]}
+    unused = [title for title in titles if title.casefold() not in seen]
+    fresh = [title for title in unused if opening(title) not in recent]
+    return random.choice(fresh or unused or [t for t in titles if opening(t) not in recent] or titles)
+
+
+def previous_titles(state):
+    return [row["full_title"] for row in state.values()
+            if isinstance(row, dict) and row.get("pair_priority") and row.get("full_title")]
+
+
+def build(sources, folder, info, scan, fingerprint, today, allow_upload, *, week=None, saved=None,
+          used_titles=()):
     """Return ledger rows only after both exports pass validation."""
     sessions = []
     versions = []
@@ -418,10 +441,7 @@ def build(sources, folder, info, scan, fingerprint, today, allow_upload, *, week
     if not edits:
         return {}
     check_render_space(folder, sum(map(length, edits)), copies=2)
-    hook = edits[0][0]["label"].title()
-    title = f"Down to the Wire | {hook} and the Final Push | Delta Force {today}"
-    if week:
-        title = f"Top {len(edits[0])} Moments | {hook} | Delta Force Weekly Highlights | Week of {week}"
+    title = moment_title(edits[0], used_titles)
     tags = ["Delta Force", "Delta Force gameplay", "Warfare"]
     full = folder / "full" / "Down-to-the-Wire.mp4"
     game_root = folder.parent.parent.parent if folder.parent.parent.name == "Long Videos" else None
@@ -466,9 +486,8 @@ def build(sources, folder, info, scan, fingerprint, today, allow_upload, *, week
                 if not chapters or (t - chapters[-1][0] >= 15 and seconds-t >= 10):
                     chapters.append((t, c["label"].title()))
             times = "\n".join(f"{t//60}:{t%60:02} {label}" for t, label in chapters)
-            intro = f"Delta Force week of {week}" if week else "Two Delta Force sessions"
-            meta.update(title=title, full_description=f"{intro}, {len(cuts)} fights. "
-                        f"Watch for the final push.\n\n{times}\n\n#DeltaForce #Gaming",
+            meta.update(title=title, exact_full_title=True, full_description=f"{len(cuts)} fights in Delta Force. "
+                        f"Which play would you replay?\n\n{times}\n\n#DeltaForce #Gaming",
                         full_thumbnail_timestamp=length(cuts[:-1])+cuts[-1]["first_cue"]-cuts[-1]["start"])
         (path.parent / "source.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
     base = dict(game="Delta Force", date=today, never_upload=not allow_upload)

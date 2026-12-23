@@ -1,3 +1,3 @@
 @echo off
-"%~dp0..\.venv\Scripts\python.exe" "%~dp0youtube_upload.py"
+"%~dp0..\.venv\Scripts\python.exe" "%~dp0tools\youtube_upload.py"
 pause

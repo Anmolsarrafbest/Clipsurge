@@ -5,7 +5,7 @@ __pycache__/
 client_secret.json
 token*.json
 secrets/
-tools/
+/tools/
 _demo/
 *.tmp
 data/

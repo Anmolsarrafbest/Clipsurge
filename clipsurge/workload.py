@@ -50,12 +50,13 @@ def media_worker(cancelled=None, timeout=3600):
         yield
 
 
-def check_render_space(destination, duration=0, copies=1):
-    """Check estimated workspace requirements before an encode."""
+def check_render_space(destination, duration=0, copies=1, *, bytes_per_second=4_500_000, faststart=False):
+    """Check estimated workspace requirements before an encode (36 Mbps default; doubles peak for +faststart)."""
     destination = Path(destination).absolute()
     while not destination.exists():
         destination = destination.parent
-    required = 64 * 1024 * 1024 + int(duration * copies * 3_000_000)
+    factor = copies * (2 if faststart else 1)
+    required = 64 * 1024 * 1024 + int(duration * factor * bytes_per_second)
     if shutil.disk_usage(destination).free < required:
         raise OSError(errno.ENOSPC, f"Rendering needs an estimated {required // 2**20} MiB free",
                       str(destination))

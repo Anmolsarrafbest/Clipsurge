@@ -17,6 +17,18 @@ def hits():
 
 
 class PairTests(unittest.TestCase):
+    def test_moment_titles(self):
+        templates = json.loads(Path(dp.__file__).with_name("moment_titles.json").read_text(encoding="utf-8"))
+        titles = [t.format(count=16, hook="Long Shot") for t in templates]
+        self.assertEqual(len(titles), 1000)
+        self.assertEqual(len(set(titles)), 1000)
+        for title in titles:
+            self.assertLessEqual(len(title), 100)
+            self.assertNotRegex(title.lower(), r"delta force|weekly|week of|\d{4}|top 10")
+        cuts = [{"label": "LONG SHOT"}] * 16
+        self.assertEqual(dp.moment_title(cuts, titles[1:]), titles[0])
+        self.assertIn("Top 16 Moments | Long Shot", titles[0])
+
     def test_session_uses_distinct_ranges_and_skips_sparse_footage(self):
         self.assertEqual(dp.session_cuts(hits(), 200), [])
         events = [dict(time=t, confidence=.95) for t in range(10, 1500, 22)]
@@ -93,6 +105,9 @@ class PairTests(unittest.TestCase):
             state = {}
             calls = []
             def full(*args, **kw):
+                self.assertEqual(yt._full_title(args[0], kw["title"], args[1]), kw["title"])
+                self.assertNotRegex(kw["title"], r"Delta Force|2026|Weekly")
+                self.assertNotIn("2026", kw["description"])
                 calls.append("full")
                 if fail:
                     raise ConnectionError()

@@ -7,8 +7,9 @@ from pathlib import Path
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / "GameplayAutomation"))
-sys.path.insert(0, str(ROOT))
+GA = ROOT / "GameplayAutomation"
+for _p in (ROOT, GA, GA / "analytics", GA / "tools"):
+    sys.path.insert(0, str(_p))
 
 import analytics_feedback as feedback
 import game_presets

@@ -8,6 +8,11 @@ from pathlib import Path
 import re
 from urllib.parse import quote
 
+if __package__:
+    from .short_titles import public_title
+else:
+    from short_titles import public_title
+
 
 def plan(state, config, output, first_day, excluded, priority, shorts_only):
     meta = state.get("_meta", {})
@@ -95,6 +100,8 @@ def display_title(src):
     except (OSError, ValueError):
         return ""
     field = "full_title" if "Long Videos" in src.parts else "title"
+    if field == "title" and isinstance(data, dict) and data.get("game"):
+        return public_title(src, data["game"], data)
     title = data.get(field) if isinstance(data, dict) else None
     return title.strip() if isinstance(title, str) else ""
 

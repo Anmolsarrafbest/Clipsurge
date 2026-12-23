@@ -110,3 +110,30 @@ def save_state(path, state):
     with _connect(path) as db, db:
         db.execute("BEGIN IMMEDIATE")
         _write_snapshot(db, state)
+
+
+def upsert_record(path, key, record):
+    """Atomically insert or update one ledger row without deleting unrelated concurrent rows."""
+    payload = json.dumps(record, separators=(",", ":"))
+    with _connect(path) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        next_pos = db.execute("SELECT COALESCE(MAX(position), -1) + 1 FROM upload_records").fetchone()[0]
+        db.execute(
+            """INSERT INTO upload_records (record_key, position, payload) VALUES (?, ?, ?)
+               ON CONFLICT(record_key) DO UPDATE SET payload = excluded.payload
+               WHERE upload_records.payload <> excluded.payload""",
+            (key, next_pos, payload),
+        )
+
+
+def update_meta(path, name, value):
+    """Atomically update one metadata key without overwriting unrelated counters."""
+    encoded = json.dumps(value, separators=(",", ":"))
+    with _connect(path) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        db.execute(
+            """INSERT INTO ledger_metadata (name, value) VALUES (?, ?)
+               ON CONFLICT(name) DO UPDATE SET value = excluded.value
+               WHERE ledger_metadata.value <> excluded.value""",
+            (name, encoded),
+        )

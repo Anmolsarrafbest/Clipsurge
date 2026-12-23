@@ -155,7 +155,7 @@ class TestFullUploadPlan(unittest.TestCase):
             inputs = root / "input"
             inputs.mkdir()
             records = {}
-            for name, metadata in (("bad", "{broken"), ("good", '{"title": "My title", "start": 12}')):
+            for name, metadata in (("bad", "{broken"), ("good", '{"title": "Bhai kya hua?", "start": 12}')):
                 folder = root / name
                 folder.mkdir()
                 source, reel = folder / "original.mp4", folder / "reel.mp4"
@@ -179,8 +179,10 @@ class TestFullUploadPlan(unittest.TestCase):
             ):
                 self.assertEqual(run_gameplay.run_nightly(inputs, root / "out", root, 0, True), 0)
             self.assertEqual(len(fake.inserted_videos), 2)
-            self.assertEqual([video["snippet"]["title"] for video in fake.inserted_videos[:2]],
-                             ["bad highlights", "My title"])
+            titles = [video["snippet"]["title"] for video in fake.inserted_videos]
+            self.assertTrue(titles[0].endswith(" #Shorts"))
+            self.assertNotIn("bad highlights", titles[0])
+            self.assertEqual(titles[1], "Bhai kya hua? #HindiGaming #DesiMasti #Shorts")
 
     def test_thumbnail_and_playlist_retry_without_reuploading_video(self):
         with tempfile.TemporaryDirectory() as directory:

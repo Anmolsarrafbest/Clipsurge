@@ -1,6 +1,6 @@
 from unittest.mock import MagicMock
 import pytest
-from GameplayAutomation import channel_uploads as uploads
+from GameplayAutomation.tools import channel_uploads as uploads
 
 
 def remote(title, vertical=True, size=100):

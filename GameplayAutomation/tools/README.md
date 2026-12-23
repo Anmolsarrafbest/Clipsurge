@@ -6,6 +6,28 @@ date. Older scratch output lives under `data/export-artifacts`, and analytics
 CSV reports live under `reports`. Run `organize_exports.py` to file new legacy
 exports while updating upload ledger references.
 
+## Hindi co-op Shorts
+
+The daily task runs `away_out_queue.py` for A Way Out and Far Cry 5. It shares
+two upload slots per local day. Far Cry 5 edits fill open dates from tomorrow
+onward without moving existing episodes. Open `exports/Queued Videos/Shorts calendar.html`
+to play a queued Short and see its exact public title.
+
+Only put finished, checked edits directly in
+`exports/Far-Cry-5/Shorts/YYYY-MM-DD/` or `exports/A-Way-Out/Shorts/YYYY-MM-DD/`.
+Use a unique numbered filename such as `01-Bhai-Gaadi-Kaun-Chalayega.mp4`.
+The number and hyphens are removed from the headline. Use Hindi written in
+English letters and leave hashtags out of filenames. A finished file here
+is eligible for automatic publication. Keep unreviewed footage, raw recordings
+and alternative cuts outside these dated folders.
+
+The task checks channel uploads, saves the public title with the queue entry,
+moves the original edit to its scheduled date and checks for duplicates again
+before posting. Run `python GameplayAutomation/tools/away_out_queue.py --prepare-only`
+to refresh the queue and calendar without publishing. The general gameplay
+uploader also applies Roman Hindi titles and hashtags to new Shorts. Long
+videos keep their own titles.
+
 ## Existing footage experiment
 
 Set `shorts_experiment` to `"retention-v1"` for the scheduled run. Set it to

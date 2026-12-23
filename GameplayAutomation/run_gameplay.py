@@ -18,8 +18,9 @@ import cv2
 import numpy as np
 
 ROOT = Path(__file__).resolve().parent
-sys.path.insert(0, str(ROOT.parent))
-sys.path.insert(0, str(ROOT.parent / "AutoHighlights"))
+for _path in (ROOT.parent, ROOT.parent / "AutoHighlights", ROOT / "delta", ROOT / "analytics", ROOT / "tools"):
+    if str(_path) not in sys.path:
+        sys.path.insert(0, str(_path))
 from clipsurge.video_gpu import accelerated
 from clipsurge.workload import MediaWorkerBusy, check_render_space, media_worker, watched_ffmpeg
 from auto_highlights import detect, load_feed_templates
@@ -419,10 +420,10 @@ def shorts_only(config, source, fingerprint):
     )
 
 
-def valid_edit(path):
+def valid_edit(path, *, allow_any_length=False):
     info = media_info(path)
     duration = float(info["format"]["duration"])
-    ok_len = 600 <= duration <= 900
+    ok_len = duration >= 30 if allow_any_length else 600 <= duration <= 900
     return ok_len and any(s.get("width", 0) > s.get("height", 0) for s in info["streams"])
 
 
@@ -490,6 +491,9 @@ def upload_priority_now(priority_paths, state_dir):
                 print(f"Skipping low-damage clip: {vid_path.name}", flush=True)
                 continue
             match = channel_uploads.match(videos, vid_path, title, media_info)
+            if parts[2] == "Shorts":
+                title = youtube_upload.public_title(vid_path, game, meta_j)
+                match = match or channel_uploads.match(videos, vid_path, title, media_info)
             if match or fp in sent:
                 print(f"Skipping existing or possible duplicate: {vid_path.name}", flush=True)
                 continue
@@ -1005,7 +1009,8 @@ def _run_nightly(input_root, output_root, state_file, state, minimum_age, allow_
                 save_state(state_file, state)
 
             try:
-                title = youtube_upload.reel_metadata(reel).get("title") or f"{item.get('game') or 'Gaming'} highlights"
+                title = youtube_upload.public_title(reel, item.get("game") or "Gaming",
+                                                    youtube_upload.reel_metadata(reel))
                 print(f"Uploading Short: {title}", flush=True)
                 video_id = youtube_upload.upload(
                     Path(reel), item.get("game") or "Gaming", privacy,
@@ -1073,6 +1078,7 @@ def _run_nightly(input_root, output_root, state_file, state, minimum_age, allow_
             ]
             # Prioritize manual priority paths first, then recordings with derived Shorts, then standalone highlights.
             pending_long.sort(key=lambda kv: (
+                kv[1].get("publish_at") or "9999",
                 0 if (kv[1].get("full_gameplay_export") or {}).get("session_edit") else 1,
                 _is_priority(kv[0], kv[1], priority_paths),
                 kv[1].get("date") or "",
@@ -1094,6 +1100,15 @@ def _run_nightly(input_root, output_root, state_file, state, minimum_age, allow_
                     print(f"Original recording changed; holding full upload: {src_path.name}", flush=True)
                     continue
                 is_highlight = item.get("video_type") == "long_form_highlight"
+                release = item.get("publish_at")
+                if "publish_at" in item:
+                    try:
+                        if not release or not is_highlight or full_privacy != "public":
+                            raise ValueError("Invalid schedule or privacy")
+                        youtube_upload.full_video_status(full_privacy, release)
+                    except (ValueError, TypeError) as exc:
+                        print(f"Holding scheduled upload {src_path.name}: {exc}", flush=True)
+                        continue
                 game = item.get("game") or src_path.parent.name
                 attempted_full.add(key)
                 try:
@@ -1136,7 +1151,7 @@ def _run_nightly(input_root, output_root, state_file, state, minimum_age, allow_
                             item["full_gameplay_export"] = dict(session_edit=True, path=str(upload_source),
                                 version=archive["version"], fingerprint=file_fingerprint(upload_source))
                     if (upload_source.is_relative_to(input_root.resolve())
-                            or not valid_edit(upload_source)
+                            or not valid_edit(upload_source, allow_any_length=bool(item.get("delta_week") or release))
                             or not is_highlight and upload_source.samefile(src_path)):
                         print(f"Holding ineligible long edit: {upload_source.name}", flush=True)
                         continue
@@ -1151,6 +1166,12 @@ def _run_nightly(input_root, output_root, state_file, state, minimum_age, allow_
                     continue
                 pl_name = youtube_upload.gameplay_playlist(game, long_form_playlist)
                 meta_json = youtube_upload.reel_metadata(upload_source)
+                if release:
+                    schedule = json.loads((upload_source.parent / "source.json").read_text("utf-8"))
+                    if schedule.get("publish_at") != release:
+                        print(f"Holding inconsistent release date: {upload_source.name}", flush=True)
+                        continue
+                    pl_name = item.get("scheduled_playlist") or pl_name
                 full_title = meta_json.get("full_title") or upload_source.stem
                 # A session edit may have been rendered after the initial queue check.
                 try:
@@ -1216,6 +1237,7 @@ def _run_nightly(input_root, output_root, state_file, state, minimum_age, allow_
                         upload_source,
                         game,
                         privacy=full_privacy,
+                        publish_at=release,
                         playlist_name=pl_name,
                         title=full_title,
                         description=meta_json.get("full_description"),
@@ -1230,7 +1252,8 @@ def _run_nightly(input_root, output_root, state_file, state, minimum_age, allow_
                     if not item.get("full_youtube_id"):
                         record_full_id(full_id)
                     full_uploaded += 1
-                    print(f"Uploaded long-form ({full_privacy}, playlist '{pl_name}'): https://www.youtube.com/watch?v={full_id}", flush=True)
+                    visibility = f"scheduled for {release}" if release else full_privacy
+                    print(f"Uploaded long-form ({visibility}, playlist '{pl_name}'): https://www.youtube.com/watch?v={full_id}", flush=True)
                 except Exception as exc:
                     upload_failed = True
                     if not item.get("full_youtube_id"):
@@ -1414,7 +1437,8 @@ def _run_nightly(input_root, output_root, state_file, state, minimum_age, allow_
                     return cached_hits[path]
                 with media_worker():
                     records = delta_pair.build(sources, target, media_info, scan_week,
-                                               file_fingerprint, today_key, allow_upload, week=week, saved=saved)
+                                               file_fingerprint, today_key, allow_upload, week=week, saved=saved,
+                                               used_titles=delta_pair.previous_titles(state))
                 state.update(records)
                 done[week] = "queued" if records and allow_upload else "preview" if records else "insufficient"
                 save_state(state_file, state)
@@ -1457,7 +1481,8 @@ def _run_nightly(input_root, output_root, state_file, state, minimum_age, allow_
             try:
                 with media_worker():
                     records = delta_pair.build(pair, target, media_info, scan_pair,
-                                               file_fingerprint, today_key, allow_upload)
+                                               file_fingerprint, today_key, allow_upload,
+                                               used_titles=delta_pair.previous_titles(state))
             except MediaWorkerBusy:
                 raise
             except Exception as exc:

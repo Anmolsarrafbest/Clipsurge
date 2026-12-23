@@ -2,6 +2,11 @@
 from pathlib import Path
 import re
 
+if __package__:
+    from .short_titles import public_title
+else:
+    from short_titles import public_title
+
 
 def fetch(api):
     channel, = api.channels().list(mine=True, part="contentDetails").execute()["items"]
@@ -100,8 +105,11 @@ def reconcile(videos, state, metadata, probe, excluded):
             if not path.is_file():
                 continue
             short = kind == "short"
-            title = metadata(path).get("title" if short else "full_title") or row.get("title", "")
+            data = metadata(path)
+            title = data.get("title" if short else "full_title") or row.get("title", "")
             result = match(videos, path, title, probe, row.get("restored_from") if short else None)
+            if short and not result:
+                result = match(videos, path, public_title(path, row.get("game") or "Gaming", data), probe)
             if result:
                 record(row, kind, path, result)
                 changed = True

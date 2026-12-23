@@ -2,12 +2,15 @@
 import argparse
 import json
 import shutil
+import sys
 from datetime import datetime
 from pathlib import Path
 
+ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT / "tools") not in sys.path:
+    sys.path.insert(0, str(ROOT / "tools"))
 from upload_ledger import LEDGER_FILENAME, load_state, save_state
 
-ROOT = Path(__file__).resolve().parent
 GAMES = {"Delta Force": "Delta-Force", "Genshin Impact": "Genshin-Impact",
          "World War Z": "World-War-Z", "Fortnite": "Fortnite"}
 

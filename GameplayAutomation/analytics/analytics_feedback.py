@@ -15,6 +15,11 @@ from google.auth.exceptions import GoogleAuthError
 from googleapiclient.errors import HttpError
 from httplib2 import HttpLib2Error
 
+_ROOT = Path(__file__).resolve().parent.parent
+for _path in (_ROOT / "analytics", _ROOT / "tools"):
+    if str(_path) not in sys.path:
+        sys.path.insert(0, str(_path))
+
 import youtube_upload
 from upload_ledger import LEDGER_FILENAME, load_state
 
@@ -428,6 +433,6 @@ def refresh(state, state_dir, *, now=None):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--state", type=Path, default=Path(__file__).resolve().parent / "state")
+    parser.add_argument("--state", type=Path, default=_ROOT / "state")
     args = parser.parse_args()
     refresh(load_state(args.state / LEDGER_FILENAME), args.state)
