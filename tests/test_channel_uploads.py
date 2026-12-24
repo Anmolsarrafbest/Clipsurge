@@ -13,6 +13,16 @@ def probe(path):
     return dict(format=dict(duration="176.7"), streams=[dict(codec_type="video", width=720, height=1280)])
 
 
+def test_match_before_intro(tmp_path):
+    path = tmp_path / "changed.mp4"
+    path.write_bytes(b"edited")
+    old = remote("other title")
+    old["contentDetails"]["duration"] = "PT35S"
+    assert not uploads.match({"old": old}, path, "changed", probe)
+    assert uploads.match({"old": old}, path, "changed", probe,
+                         original={"size": 100, "duration": 35})[2]
+
+
 def test_pagination_and_partial_results():
     api = MagicMock()
     api.channels().list().execute.return_value = {"items": [

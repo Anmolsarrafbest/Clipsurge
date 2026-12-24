@@ -21,6 +21,21 @@ English letters and leave hashtags out of filenames. A finished file here
 is eligible for automatic publication. Keep unreviewed footage, raw recordings
 and alternative cuts outside these dated folders.
 
+### Funny openings
+
+The co-op queue uses the local half-second transition in
+`GameplayAutomation/state/rainbow-beep.mkv`. Set `rainbow_intros` to true in
+`GameplayAutomation/state/coop-settings.json` to hold uploads if the transition
+is missing. Submit each finished story from the beginning, without a teaser.
+For a deliberate punchline, set `hook_starts` in the same JSON file to a map
+of exact filenames to start times in seconds, for example
+`{"01-Bhai-Gaadi-Kaun-Chalayega.mp4": 12.5}`. Choose cues before the first queue scan.
+Without a cue the queue looks for lively audio with quiet cut points.
+It plays 7.5 seconds, inserts the approved rainbow beep, then plays the full edit.
+The queue preserves the filename, scheduled date and original duplicate checks.
+It marks completed openings in the MP4 so repeat scans skip them. If rendering
+fails the original stays in place and the queue retries on the next run.
+
 The task checks channel uploads, saves the public title with the queue entry,
 moves the original edit to its scheduled date and checks for duplicates again
 before posting. Run `python GameplayAutomation/tools/away_out_queue.py --prepare-only`

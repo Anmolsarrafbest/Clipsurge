@@ -45,13 +45,14 @@ def seconds(value):
         return h * 3600 + m * 60 + s
 
 
-def match(videos, path, title, probe, restored_from=None):
+def match(videos, path, title, probe, restored_from=None, *, original=None):
     """Return (ID, evidence, confirmed). Titles alone never confirm a duplicate."""
     path = Path(path)
-    size = path.stat().st_size
+    size = original["size"] if original else path.stat().st_size
+    original_duration = original["duration"] if original else None
     scene = normalized(re.sub(r"^\d+[-_ ]+", "", path.stem))
-    original = videos.get(restored_from, {}).get("snippet", {}).get("title", "")
-    paired = len(scene.split()) >= 2 and normalized(original.split("|")[0]) == scene + " full scene"
+    parent_title = videos.get(restored_from, {}).get("snippet", {}).get("title", "")
+    paired = len(scene.split()) >= 2 and normalized(parent_title.split("|")[0]) == scene + " full scene"
     info = None
     uncertain = None
     for vid, video in videos.items():
@@ -66,7 +67,7 @@ def match(videos, path, title, probe, restored_from=None):
             info = probe(path)
         stream = next(s for s in info["streams"] if s["codec_type"] == "video")
         duration = seconds(video["contentDetails"]["duration"])
-        if duration and abs(duration - float(info["format"]["duration"])) > 1.1:
+        if duration and abs(duration - (original_duration or float(info["format"]["duration"]))) > 1.1:
             continue
         streams = file.get("videoStreams") or []
         if streams:

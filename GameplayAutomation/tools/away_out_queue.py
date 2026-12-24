@@ -11,7 +11,7 @@ from urllib.parse import quote
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "GameplayAutomation"))
-from tools import channel_uploads, short_titles, youtube_upload
+from tools import channel_uploads, funny_intro, short_titles, youtube_upload
 
 # Keep channel IDs, review exclusions and release preferences local.
 SETTINGS = ROOT / "GameplayAutomation/state/coop-settings.json"
@@ -179,6 +179,11 @@ def prepare():
             continue
         row["title"] = title(file, row)
         match = channel_uploads.match(videos, file, row["title"], probe)
+        version = file.stat()
+        known_intro = row.get("intro_version") == [version.st_size, version.st_mtime_ns]
+        if not match and known_intro and row.get("intro_original"):
+            match = channel_uploads.match(videos, file, row["title"], probe,
+                                          original=row["intro_original"])
         if match:
             row.update(status="uploaded" if match[2] else "possible-duplicate",
                        youtube_id=match[0], evidence=match[1])
@@ -186,6 +191,20 @@ def prepare():
             row["status"] = "needs-review"
         else:
             row["status"] = "queued"
+            try:
+                prepare_opening(file, row)
+            except (OSError, ValueError, TypeError, KeyError, StopIteration, subprocess.SubprocessError) as exc:
+                row["intro_error"] = type(exc).__name__
+                print(f"Holding {file.name} for opening review: {exc}", file=sys.stderr)
+            else:
+                row.pop("intro_error", None)
+                # A previously styled export may have been queued for the first time.
+                if not known_intro and row.get("intro_original"):
+                    prior = channel_uploads.match(videos, file, row["title"], probe,
+                                                  original=row["intro_original"])
+                    if prior:
+                        row.update(status="uploaded" if prior[2] else "possible-duplicate",
+                                   youtube_id=prior[0], evidence=prior[1])
         if row["status"] != "queued":
             save(rows)
             archive(name, row)
@@ -193,11 +212,28 @@ def prepare():
     return rows
 
 
+def prepare_opening(file, row):
+    if not funny_intro.EFFECT.exists() and not _local.get("rainbow_intros"):
+        return
+    stat = file.stat()
+    if row.get("intro_version") == [stat.st_size, stat.st_mtime_ns]:
+        return
+    cue = row.get("hook_start", _local.get("hook_starts", {}).get(file.name))
+    funny_intro.style(file, cue)
+    comment = probe(file)["format"]["tags"]["comment"]
+    mark, _, duration, size = comment.split()
+    if mark != funny_intro.MARK:
+        raise ValueError("Missing intro marker")
+    row["intro_original"] = {"duration": float(duration), "size": int(size)}
+    stat = file.stat()
+    row["intro_version"] = [stat.st_size, stat.st_mtime_ns]
+
+
 def run():
     rows = prepare()
     today = date.today().isoformat()
     due = [queued_file(name, row) for name, row in rows.items()
-           if row.get("status") == "queued" and row["date"] <= today]
+           if row.get("status") == "queued" and not row.get("intro_error") and row["date"] <= today]
     due.sort(key=lambda file: (rows[file.name]["date"],
                                STORY_ORDER.get(file.name[:3], int(file.name[:2]))))
     uploaded_today = sum(row.get("status") == "uploaded" and row.get("uploaded_on") == today

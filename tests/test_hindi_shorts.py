@@ -18,6 +18,8 @@ def test_title_keeps_tags_and_uses_roman_hindi():
 
 
 def sandbox_queue(tmp_path, monkeypatch, rows):
+    monkeypatch.setattr(queue.funny_intro, "EFFECT", tmp_path / "rainbow-beep.mkv")
+    monkeypatch.setattr(queue, "_local", {})
     monkeypatch.setattr(queue, "STATE", tmp_path / "queue.json")
     monkeypatch.setattr(queue, "QUEUE", tmp_path / "Queued Videos")
     monkeypatch.setattr(queue, "EXPORT", tmp_path / "A-Way-Out/Shorts/2026-12-20")
@@ -73,3 +75,31 @@ def test_upload_body_uses_saved_title_and_shared_cap(tmp_path, monkeypatch):
         row["title"] for row in list(rows.values())[:2]]
     assert "#FarCry5" in calls[1].kwargs["body"]["snippet"]["description"]
     assert json.loads(queue.STATE.read_text())["02-Final.mp4"]["status"] == "queued"
+
+
+def test_editor_cue_and_repeat_scan(tmp_path, monkeypatch):
+    path = tmp_path / "01-Bhai.mp4"
+    path.write_bytes(b"edited")
+    monkeypatch.setattr(queue, "_local", {"rainbow_intros": True, "hook_starts": {path.name: 14.5}})
+    style = MagicMock()
+    monkeypatch.setattr(queue.funny_intro, "style", style)
+    monkeypatch.setattr(queue, "probe", lambda p: {
+        "format": {"tags": {"comment": "coop-rainbow-v1 14.5 41.0 999"}}})
+    row = {}
+    queue.prepare_opening(path, row)
+    queue.prepare_opening(path, row)
+    style.assert_called_once_with(path, 14.5)
+    assert row["intro_original"] == {"duration": 41, "size": 999}
+
+
+def test_hold_failed_opening(tmp_path, monkeypatch):
+    rows = {"01-Bhai.mp4": dict(status="queued", date=date.today().isoformat())}
+    sandbox_queue(tmp_path, monkeypatch, rows)
+    monkeypatch.setattr(queue, "_local", {"rainbow_intros": True})
+    monkeypatch.setattr(queue.channel_uploads, "match", lambda *args, **kwargs: None)
+    monkeypatch.setattr(queue.funny_intro, "style", MagicMock(side_effect=ValueError()))
+    send = MagicMock()
+    monkeypatch.setattr(queue.youtube_upload, "send_video", send)
+    queue.run()
+    send.assert_not_called()
+    assert json.loads(queue.STATE.read_text())["01-Bhai.mp4"]["intro_error"] == "ValueError"
