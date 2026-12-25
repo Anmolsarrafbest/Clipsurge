@@ -6,60 +6,63 @@ date. Older scratch output lives under `data/export-artifacts`, and analytics
 CSV reports live under `reports`. Run `organize_exports.py` to file new legacy
 exports while updating upload ledger references.
 
-## Hindi co-op Shorts
+## Hinglish Shorts
 
-The daily task runs `away_out_queue.py` for A Way Out and Far Cry 5. It shares
-two upload slots per local day. Far Cry 5 edits fill open dates from tomorrow
-onward without moving existing episodes. Open `exports/Queued Videos/Shorts calendar.html`
-to play a queued Short and see its exact public title.
+The two Windows tasks, desktop uploader and priority uploads share one Short
+per India calendar day. The co-op calendar reserves its dates ahead of the
+nightly job. Long-form uploads keep their separate limits. Unknown upload
+outcomes retain the reservation to avoid accidental repeats. Check the
+channel before resolving any upload marked for review.
 
-Only put finished, checked edits directly in
-`exports/Far-Cry-5/Shorts/YYYY-MM-DD/` or `exports/A-Way-Out/Shorts/YYYY-MM-DD/`.
-Use a unique numbered filename such as `01-Bhai-Gaadi-Kaun-Chalayega.mp4`.
-The number and hyphens are removed from the headline. Use Hindi written in
-English letters and leave hashtags out of filenames. A finished file here
-is eligible for automatic publication. Keep unreviewed footage, raw recordings
-and alternative cuts outside these dated folders.
+Use `exports/Queued Videos/Shorts calendar.html` for the live schedule.
+Only reviewed co-op edits with a matching digest are eligible. Old numbered
+files and historical experiment slots stay out of the automatic queue.
+`python GameplayAutomation/tools/away_out_queue.py --prepare-only` checks
+the channel and rebuilds the calendar without publishing.
 
-### Funny openings
+Run `python GameplayAutomation/tools/audit_shorts.py --limit 10` to compare
+legacy edits and available editorial scripts against channel uploads. The
+audit folder holds private numbered story JSON, a queue snapshot if supplied,
+and HTML and JSON results. Scores help select candidates for review. Missing
+source mappings, prior uploads and explicit editorial holds exclude a clip.
 
-The co-op queue uses the local half-second transition in
-`GameplayAutomation/state/rainbow-beep.mkv`. Set `rainbow_intros` to true in
-`GameplayAutomation/state/coop-settings.json` to hold uploads if the transition
-is missing. Submit each finished story from the beginning, without a teaser.
-For a deliberate punchline, set `hook_starts` in the same JSON file to a map
-of exact filenames to start times in seconds, for example
-`{"01-Bhai-Gaadi-Kaun-Chalayega.mp4": 12.5}`. Choose cues before the first queue scan.
-Without a cue the queue looks for lively audio with quiet cut points.
-It plays 7.5 seconds, inserts the approved rainbow beep, then plays the full edit.
-The queue preserves the filename, scheduled date and original duplicate checks.
-It marks completed openings in the MP4 so repeat scans skip them. If rendering
-fails the original stays in place and the queue retries on the next run.
+### Co-op workflow
 
-The task checks channel uploads, saves the public title with the queue entry,
-moves the original edit to its scheduled date and checks for duplicates again
-before posting. Run `python GameplayAutomation/tools/away_out_queue.py --prepare-only`
-to refresh the queue and calendar without publishing. The general gameplay
-uploader also applies Roman Hindi titles and hashtags to new Shorts. Long
-videos keep their own titles.
+Configure `coop_voice_tracks` by game only when both mics have distinct
+isolated audio streams. For example, `{"A Way Out":{"mic":1,"friend":2}}`
+assumes stream zero is gameplay. With two streams containing a local mic and
+a combined game/chat track, use reviewed dialogue timing instead. Never
+declare mixed chat as an isolated player. The nightly worker stages
+candidates in `state/coop-review` for scene safety, punchline, caption and
+POV review. The local Faster Whisper Medium model supplies word timings.
 
-## Existing footage experiment
+Run commands from the project root. A co-op story JSON contains `file`,
+`game`, `source`, `title`, `header`, `windows`, `captions`, `mutes`,
+`impacts` and either `isolated` stream mapping or `reviewed_dialogue` set
+to true. Give each window as [start, end, x, y, width] in seconds and
+1920 by 1080 source pixels. For a joint POV add a sixth object
+`{"stack":true}` to one 2–4 second window. Captions use [start, end,
+speaker index, Roman Hindi line]. Supply mute and impact ranges in source
+seconds. Verify safety and timing before setting `reviewed` to true.
 
-Set `shorts_experiment` to `"retention-v1"` for the scheduled run. Set it to
-`null` to pause experimental publishing. The first live scan freezes the list
-of available sources under `state/retention-v1`. The scanner reads originals
-and local derivatives, checks source ranges and sampled visual fingerprints,
-and caches each scan. Keep these files and the original recordings available.
-An archive can supply footage only when its original is missing and its
-metadata identifies one continuous, eligible source. Manual uploads without
-local footage or timestamps cannot be fully checked for overlap.
+```powershell
+python GameplayAutomation/tools/coop_render.py story.json 01-Bhai.mp4
+python GameplayAutomation/tools/away_out_queue.py --schedule-reviewed 01-Bhai.mp4 --story story.json
+```
 
-The plan reserves up to ten pairs of distinct moments from the same game
-and category. Controls use 60–130 seconds and action-first edits use 18–25
-seconds. Existing queued Shorts take priority. The nightly uploader schedules
-up to two experimental Shorts per day within the channel limit. It stops
-enrolling clips after the frozen plan runs out. Future recordings use the
-ordinary presets. Local-only runs do not enroll experimental clips.
+Review the local render between commands. The first command targets 18–28s
+with a 32s cap. Chronological edits are the default. An explicit
+`--cold-open` needs `cue`, `punchline` and `cue_focus` [x,y,width].
+Keep 0.5–1.5 seconds before the trigger and 0.5–1 second after the payoff.
+The renderer uses 1080 by 1920, 60 fps and a local instrumental bed when
+present. Use only cleared audio at `state/coop_hindi.wav` and optionally
+`state/solo_silent.wav`. The loudness targets are −27 and −21 LUFS before
+speech ducking. Titles stay below 55 characters and the description ends
+with the game tag, #HindiGaming and #Shorts.
+
+## Historical analytics
+
+The retention-v1 publishing experiment is retired. Existing data remains available.
 
 Open `state/shorts-experiment.html` for the queue, retention curves, milestones,
 daily traffic and recommendation. The JSON and CSV beside it provide the
@@ -73,15 +76,14 @@ recommendation is advisory. The existing opening test uses separate samples.
 
 ## Reviewed Delta Force Shorts
 
-Run `python GameplayAutomation/delta_picks.py RECORDING PLAN.json` from the project
-root to render local 18–25 second edits under `exports/Delta-Force/Shorts/YYYY-MM-DD`.
+Run `python GameplayAutomation/delta/delta_picks.py RECORDING PLAN.json` from the project
+root to render local 10–16 second edits under `exports/Delta-Force/Shorts/YYYY-MM-DD`.
 These edits use distinct source ranges and put the first action cue within
 one second. They stay outside the scheduled upload queue and the frozen trial.
 The plan needs the recording's `fingerprint` from the ledger or `fp` from
 `fights.json` and a `shorts` list. Each Short has a unique lowercase
 hyphenated `name`, a `title`, and ordered `cuts`. Set `start`, `cue` and
-`end` in recording seconds. Add a short `label` for on-screen text and
-`show_health: true` for the standard infantry HUD or `wide: true` for vehicle fights. The renderer
+`end` in recording seconds. The renderer
 uses the first audio track and writes timing and opening metadata in `source.json`.
 
 ## Edited long videos
@@ -131,7 +133,7 @@ and full video uploads enabled for live runs. The original per-recording preset
 handles single recordings, sparse sessions and runs with the option disabled.
 
 The pair editor ranks separate fights using the player feed, pace and optional
-local HUD text. It produces a 10–12 minute 16:9 edit and one 60–69 second
+local HUD text. It produces a 10–12 minute 16:9 edit and one 10–16 second
 vertical teaser. Only the two edits enter the upload queue. The teaser waits
 for its parent ID, then includes the URL in its description. YouTube Studio
 handles the separate clickable Related Video setting.
@@ -171,7 +173,7 @@ The scheduler stores upload state in `state/processed.sqlite` using SQLite WAL m
 Reels queued before authorization can publish after you connect YouTube. A run with
 `--local-only` keeps newly processed recordings and their reels outside the automatic
 upload queue. `preview_only` and `never_upload` exclusions persist by recording fingerprint
-once observed. The default publishing limits are one full video and three Shorts per day.
+once observed. The default publishing limits are one full video and one Short per day.
 Set `max_full_uploads_per_day` and `max_shorts_per_day` to choose other limits.
 
 Ordinary DNS failures retry on a later run. When YouTube has issued a resumable
@@ -192,8 +194,14 @@ Enable **YouTube Analytics API** in the same Google Cloud project as YouTube Dat
 The nightly run reads per-Short analytics and writes `state/analytics-insights.json`. To refresh the report without scanning recordings or publishing, run this from the repository root.
 
 ```powershell
-.\.venv\Scripts\python.exe .\GameplayAutomation\analytics_feedback.py
+.\.venv\Scripts\python.exe .\GameplayAutomation\analytics\analytics_feedback.py
 ```
+
+The Head Shorts Editor LLM system prompt and strict JSON validator live in
+`GameplayAutomation/tools/head_shorts_editor.py` (opt-in for co-op staging via
+`"head_shorts_editor_llm": true` in `config.json`, or standalone with
+`--dry-run` / `--transcript`). Invalid or unconfigured LLM responses fail
+closed and never mark candidates as reviewed.
 
 The 24-hour, 48-hour, and 7-day checkpoints use the closest Pacific calendar-day cutoff. The report records the actual hours covered, and comparisons match clips within six hours of coverage and with similar lengths. YouTube data can take up to several days to appear. Older public Shorts can use their publication timestamp as a fallback. The engagement share is calculated from API views and engaged views. Studio reports its own swipe rate.
 
@@ -201,11 +209,11 @@ Eligible Spiral Abyss Shorts alternate between the standard opening and a one-se
 
 ## Automatic game presets
 
-Delta Force groups nearby matches in masterDARK's attacker-side kill feed into fights. It keeps the fights in one Short through 130 seconds and splits longer montages at fight boundaries. Each part must have at least 60 seconds of fight footage. Each montage ends with its strongest fight. The source must be 16:9.
-
-Automatic Shorts must run from 60 to 130 seconds, with 120 seconds as the preferred upper length. Fortnite and Genshin Impact export continuous clips and can rotate to a different preset from the previous reel. Genshin Impact looks for big damage, story or event text, and combat bursts. Public upload follows the existing youtube_privacy setting. See source.json alongside the export for the preset and source timestamps.
-
-
+Use Delta Force Warfare recordings only. The 16:9 feed detector groups
+confirmed kills. Silent Shorts use a center crop, enlarged kill feed and
+Hinglish headline. Other solo games use motion, OCR and visual events.
+The target is 10–16 seconds with an 18-second maximum. Genshin single-hit
+claims still require verified damage above 400,000.
 
 ## Transitions and long-form exports
 

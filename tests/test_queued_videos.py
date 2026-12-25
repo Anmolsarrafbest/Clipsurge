@@ -10,7 +10,7 @@ def test_queue_forecast(tmp_path):
         return path
 
     def short(name, **kw):
-        return dict(status="awaiting-upload", reel=str(video("Shorts", name)), **kw)
+        return dict(short_profile="path-b-v1",status="awaiting-upload", reel=str(video("Shorts", name)), **kw)
 
     full = video("Long Videos", "edit.mp4")
     state = {
@@ -28,7 +28,7 @@ def test_queue_forecast(tmp_path):
                          lambda k, r: 1, lambda *args: False)
     assert {p.name: d for d, p in entries} == {
         "edit.mp4": "2026-01-01", "later.mp4": "2026-01-04",
-        "0.mp4": "2026-01-02", "1.mp4": "2026-01-02", "2.mp4": "2026-01-03"}
+        "0.mp4": "2026-01-02", "1.mp4": "2026-01-03", "2.mp4": "2026-01-05"}
 
 
 def test_same_name_and_safe_refresh(tmp_path):

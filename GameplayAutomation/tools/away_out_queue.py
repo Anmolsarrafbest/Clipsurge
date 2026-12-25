@@ -1,4 +1,4 @@
-"""Publish finished Hindi co-op Shorts, at most two per local day across both games."""
+"""Publish finished Hindi co-op Shorts, only reviewed Path B renders, one per channel day."""
 import argparse
 from datetime import date, timedelta
 from html import escape
@@ -11,7 +11,7 @@ from urllib.parse import quote
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "GameplayAutomation"))
-from tools import channel_uploads, funny_intro, short_titles, youtube_upload
+from tools import channel_uploads, short_titles, youtube_upload, publication_gate, content_modes
 
 # Keep channel IDs, review exclusions and release preferences local.
 SETTINGS = ROOT / "GameplayAutomation/state/coop-settings.json"
@@ -31,12 +31,18 @@ FAR_CRY = "Far Cry 5"
 def title(path, row=None):
     if row is None:
         row = json.loads(STATE.read_text("utf-8")).get(path.name, {}) if STATE.exists() else {}
-    return row.get("title") or short_titles.public_title(path, row.get("game", AWO))
+    game = row.get("game", AWO)
+    if row.get("title"):
+        return short_titles.format_title(game, row["title"]) if row.get("status") == "queued" else row["title"]
+    return short_titles.public_title(path, game)
 
 
 def export_folder(row):
     game = row.get("game", AWO)
-    base = {AWO: EXPORT.parent, FAR_CRY: EXPORT.parents[2] / "Far-Cry-5" / "Shorts"}[game]
+    slug = re.sub(r"[^A-Za-z0-9]+","-",game).strip("-")
+    if not slug:
+        raise ValueError("Game required")
+    base = EXPORT.parents[2]/slug/"Shorts"
     return base / date.fromisoformat(row.get("export_date", EXPORT.name)).isoformat()
 
 
@@ -50,18 +56,21 @@ def write_calendar(rows):
             continue
         path = queued_file(name, row)
         url = quote(path.relative_to(QUEUE).as_posix())
-        links.append(f'<li><time>{row["date"]}</time><a href="{url}">{escape(title(path, row))}</a></li>')
+        game = escape(row.get("game",AWO))
+        length = f'{row["length"]:.1f}s' if "length" in row else ""
+        links.append(f'<li><time>{row["date"]}</time><a href="{url}">{escape(title(path,row))}</a>'
+                     f'<small>{game} · {length}</small></li>')
     page = QUEUE / "Shorts calendar.html"
     temp = page.with_suffix(".html.tmp")
     temp.write_text("""<!doctype html><html lang="en"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Hindi co-op Shorts</title><style>
 body{font:17px/1.5 "Segoe UI",sans-serif;background:#10131e;color:white;margin:5vh auto;padding:0 5%;max-width:1020px}
-h1{font-size:2rem}ul{list-style:none;padding:0}li{padding:14px 0;border-top:1px solid #343e50}
+small{display:block;color:#9dacc8;padding:5px 0 0 139px}h1{font-size:2rem}ul{list-style:none;padding:0}li{padding:14px 0;border-top:1px solid #343e50}
 time{display:inline-block;color:#65ecff;width:135px;font-variant-numeric:tabular-nums}
 a{color:#fffaf2;text-decoration:none}a:hover,a:focus{color:#ceff46;text-decoration:underline}
 @media(max-width:760px){time{display:block}}</style><h1>Hindi co-op Shorts</h1>"""
-                    + f"<p>{len(links)} queued &middot; Select a YouTube title to play the Short.</p><ul>"
+                    + f"<p>{len(links)} queued &middot; 7 PM IST &middot; Select a YouTube title to play the Short.</p><ul>"
                     + "".join(links) + "</ul></html>", encoding="utf-8")
     temp.replace(page)
 
@@ -110,136 +119,130 @@ def archive(name, row):
 
 def next_day(rows, game, today):
     day = max(START, today + timedelta(days=1))
-    dates = [r["date"] for r in rows.values() if r.get("date") and r["status"] in ("queued", "uploading")]
-    # Preserve the existing series order. New Far Cry episodes can share open days.
-    if game == AWO and dates:
-        day = max(day, date.fromisoformat(max(dates)))
-    while dates.count(day.isoformat()) >= 2:
-        day += timedelta(days=1)
+    used = {r["date"] for r in rows.values() if r.get("date") and r["status"] in ("queued","uploading")}
+    if used:
+        day = max(day, date.fromisoformat(max(used))+timedelta(days=1))
     return day.isoformat()
 
 
-def finished_shorts(game):
-    # Only numbered final exports directly inside a generation date folder.
-    # Analysis, review renders, raw recordings and alternate cuts stay out.
-    base = export_folder({"game": game}).parent
-    for file in sorted(base.glob("????-??-??/[0-9][0-9]*-*.mp4")):
-        if not re.fullmatch(r"\d{2,}-[A-Za-z0-9][A-Za-z0-9-]*", file.stem):
+def park_legacy(rows):
+    """Move old edits once, retaining review files and original fingerprints."""
+    for name,row in rows.items():
+        if row.get("status")!="held-legacy":
             continue
-        if re.search(r"\b(preview|draft|test|review|raw|rejected|backup|alt)\b", file.stem, re.I):
-            continue
-        try:
-            date.fromisoformat(file.parent.name)
-        except ValueError:
-            continue
-        if file.is_file() and file.resolve() == file:
-            yield file
+        file = queued_file(name,row)
+        dest = export_folder(row)/"Held"/name
+        if dest.resolve()!=dest or file.resolve()!=file:
+            raise ValueError("Unexpected redirect")
+        if file.exists():
+            stat = file.stat()
+            if row.get("intro_version")!=[stat.st_size,stat.st_mtime_ns]:
+                raise ValueError(f"File changed since review: {name}")
+            move_once(file,dest)
+        elif not dest.is_file():
+            raise FileNotFoundError(name)
+    save(rows)
 
 
-def eligible(file):
+def schedule(file, game, hook, description, day, videos):
+    """Admit only an explicitly reviewed render. Keep every previous identity."""
+    rows = json.loads(STATE.read_text("utf8"))
+    name = file.name
+    if not short_titles.HINDI.search(hook):
+        raise ValueError("Supply a scene-specific Hinglish hook")
+    old = rows.get(name,{})
+    if (name in EXCLUDED or name in UPLOADED or old.get("status") not in (None,"held-legacy")
+            or not re.fullmatch(r"\d{2,}-[a-zA-Z0-9-]+\.mp4",name) or file.resolve()!=file.absolute()):
+        raise ValueError(f"Not eligible: {name}")
+    if day<publication_gate.today() or day in publication_gate.reserved(STATE.parent):
+        raise ValueError(f"Day unavailable: {day}")
+    if any(r.get("uploaded_on")==day for r in rows.values()):
+        raise ValueError("Already uploaded")
+    prior = []
+    if old:
+        held = export_folder(old)/"Held"/name
+        prior.append(dict(title=old["title"],size=held.stat().st_size,duration=float(probe(held)["format"]["duration"])))
+        if old.get("intro_original"):
+            prior.append(dict(old["intro_original"],title=old["title"]))
+    length = content_modes.validate(probe(file),content_modes.COOP)
+    row = dict(status="queued",game=game,date=day,export_date=publication_gate.today(),
+               title=short_titles.format_title(game,hook),length=length,
+               description=short_titles.short_description(file,game,{"description":description}),
+               prior_edits=prior,approved_sha256=publication_gate.digest(file))
+    if any(r.get("approved_sha256")==row["approved_sha256"] for r in rows.values()):
+        raise ValueError("Duplicate fingerprint")
+    if (channel_uploads.match(videos,file,row["title"],probe) or
+            any(channel_uploads.match(videos,file,r["title"],probe,original=r) for r in prior)):
+        raise ValueError("Existing or possible channel upload")
+    dest = queued_file(name,row)
+    if dest.resolve()!=dest:
+        raise ValueError("Unexpected redirect")
+    move_once(file,dest)
+    rows[name]=row
     try:
-        info = probe(file)
-        video = next(s for s in info["streams"] if s["codec_type"] == "video")
-        return (video["height"] > video["width"] and 0 < float(info["format"]["duration"]) <= 180
-                and any(s["codec_type"] == "audio" for s in info["streams"]))
-    except (subprocess.CalledProcessError, KeyError, StopIteration, ValueError):
+        save(rows)
+    except Exception:
+        if json.loads(STATE.read_text("utf8")).get(name)!=row:
+            move_once(dest,file)
+        raise
+
+
+def approved(file,row):
+    if not row.get("approved_sha256") or not file.is_file() or file.resolve()!=file:
+        return False
+    try:
+        content_modes.validate(probe(file),content_modes.COOP)
+        return publication_gate.digest(file)==row["approved_sha256"]
+    except (OSError,KeyError,ValueError,StopIteration,subprocess.SubprocessError):
         return False
 
 
 def prepare():
-    rows = json.loads(STATE.read_text(encoding="utf-8"))
-
+    rows = json.loads(STATE.read_text("utf8"))
     with youtube_upload._client() as api:
         videos = channel_uploads.fetch(api)
-    for game in (AWO, FAR_CRY):
-        for file in finished_shorts(game):
-            if file.name in rows or file.name in EXCLUDED or file.name in UPLOADED or not eligible(file):
-                continue
-            row = {"game": game, "export_date": file.parent.name, "status": "queued"}
-            row["title"] = title(file, row)
-            match = channel_uploads.match(videos, file, row["title"], probe)
-            if match:
-                row.update(status="uploaded" if match[2] else "possible-duplicate",
-                           youtube_id=match[0], evidence=match[1])
-            else:
-                row["date"] = next_day(rows, game, date.today())
-            rows[file.name] = row
-            save(rows)
-    for name, row in rows.items():
-        if not row.get("date") or name in EXCLUDED or name in UPLOADED:
+    # Never auto-discover unreviewed numbered MP4s. Only explicit approvals
+    # bind a reviewed edit to its exact content hash.
+    for name,row in rows.items():
+        if row["status"] == "uploading":
+            row["status"] = "needs-review"
+        if row["status"] != "queued":
             continue
-        if row["status"] not in ("queued", "uploading", "missing"):
+        file = queued_file(name,row)
+        if name in EXCLUDED or name in UPLOADED or not approved(file,row):
+            row["status"]="needs-review"
             continue
-        file = queued_file(name, row)
-        original = export_folder(row) / name
-        if not file.exists() and original.is_file() and original.resolve() == original:
-            move_once(original, file)
-        if not file.is_file() or file.resolve() != file:
-            row["status"] = "missing" if row["status"] != "uploading" else "needs-review"
-            continue
-        row["title"] = title(file, row)
-        match = channel_uploads.match(videos, file, row["title"], probe)
-        version = file.stat()
-        known_intro = row.get("intro_version") == [version.st_size, version.st_mtime_ns]
-        if not match and known_intro and row.get("intro_original"):
-            match = channel_uploads.match(videos, file, row["title"], probe,
-                                          original=row["intro_original"])
+        row["title"] = title(file,row)
+        row["description"] = short_titles.short_description(file,row.get("game",AWO),row,coop=True)
+        match = channel_uploads.match(videos,file,row["title"],probe)
+        for version in row.get("prior_edits",[]):
+            if not match:
+                match = channel_uploads.match(videos,file,version["title"],probe,original=version)
         if match:
             row.update(status="uploaded" if match[2] else "possible-duplicate",
-                       youtube_id=match[0], evidence=match[1])
-        elif row["status"] == "uploading":
-            row["status"] = "needs-review"
-        else:
-            row["status"] = "queued"
-            try:
-                prepare_opening(file, row)
-            except (OSError, ValueError, TypeError, KeyError, StopIteration, subprocess.SubprocessError) as exc:
-                row["intro_error"] = type(exc).__name__
-                print(f"Holding {file.name} for opening review: {exc}", file=sys.stderr)
-            else:
-                row.pop("intro_error", None)
-                # A previously styled export may have been queued for the first time.
-                if not known_intro and row.get("intro_original"):
-                    prior = channel_uploads.match(videos, file, row["title"], probe,
-                                                  original=row["intro_original"])
-                    if prior:
-                        row.update(status="uploaded" if prior[2] else "possible-duplicate",
-                                   youtube_id=prior[0], evidence=prior[1])
-        if row["status"] != "queued":
+                       youtube_id=match[0],evidence=match[1])
             save(rows)
-            archive(name, row)
+            archive(name,row)
     save(rows)
     return rows
 
 
-def prepare_opening(file, row):
-    if not funny_intro.EFFECT.exists() and not _local.get("rainbow_intros"):
-        return
-    stat = file.stat()
-    if row.get("intro_version") == [stat.st_size, stat.st_mtime_ns]:
-        return
-    cue = row.get("hook_start", _local.get("hook_starts", {}).get(file.name))
-    funny_intro.style(file, cue)
-    comment = probe(file)["format"]["tags"]["comment"]
-    mark, _, duration, size = comment.split()
-    if mark != funny_intro.MARK:
-        raise ValueError("Missing intro marker")
-    row["intro_original"] = {"duration": float(duration), "size": int(size)}
-    stat = file.stat()
-    row["intro_version"] = [stat.st_size, stat.st_mtime_ns]
-
-
 def run():
     rows = prepare()
-    today = date.today().isoformat()
+    today = publication_gate.today()
     due = [queued_file(name, row) for name, row in rows.items()
            if row.get("status") == "queued" and not row.get("intro_error") and row["date"] <= today]
     due.sort(key=lambda file: (rows[file.name]["date"],
                                STORY_ORDER.get(file.name[:3], int(file.name[:2]))))
     uploaded_today = sum(row.get("status") == "uploaded" and row.get("uploaded_on") == today
                          for row in rows.values())
-    for file in due[:max(0, 2 - uploaded_today)]:
+    for file in due[:max(0, 1 - uploaded_today)]:
         row = rows[file.name]
+        try:
+            publication_gate.claim(file,"coop",STATE.parent)
+        except publication_gate.Held as exc:
+            print(exc)
+            return
         row["status"] = "uploading"
         save(rows)
         try:
@@ -249,8 +252,7 @@ def run():
                 request = api.videos().insert(
                     part="snippet,status",
                     body={"snippet": {"title": title(file, row),
-                                      "description": f"{row.get('game', AWO)} mein doston ke saath masti! "
-                                                     f"#{short_titles.game_tag(row.get('game', AWO))} #HindiGaming #Shorts",
+                                      "description": row["description"],
                                       "categoryId": "20"},
                           "status": {"privacyStatus": "public", "selfDeclaredMadeForKids": False}},
                     media_body=media)
@@ -271,8 +273,21 @@ def run():
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--prepare-only", action="store_true")
+    parser.add_argument("--schedule-reviewed",type=Path,metavar="MP4")
+    parser.add_argument("--story",type=Path,metavar="JSON")
     args = parser.parse_args()
-    if args.prepare_only:
+    if args.schedule_reviewed or args.story:
+        if not args.story or not args.schedule_reviewed or args.prepare_only:
+            parser.error("Provide the reviewed MP4 and its story together")
+        story = json.loads(args.story.read_text("utf8"))
+        if story.get("reviewed") is not True or story["file"]!=args.schedule_reviewed.name:
+            parser.error("Review and match the story first")
+        rows = json.loads(STATE.read_text("utf8"))
+        day = next_day(rows,story["game"],date.fromisoformat(publication_gate.today()))
+        with youtube_upload._client() as api:
+            videos = channel_uploads.fetch(api)
+        schedule(args.schedule_reviewed.resolve(),story["game"],story["title"],story.get("description",""),day,videos)
+    elif args.prepare_only:
         prepare()
     else:
         run()

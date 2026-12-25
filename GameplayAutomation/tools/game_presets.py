@@ -4,23 +4,21 @@ import re
 import subprocess
 from pathlib import Path
 from math import ceil, sqrt
-from tempfile import TemporaryDirectory
 
 import cv2
 import numpy as np
 
 from clipsurge.video_gpu import open_capture, run_video
-from clipsurge.workload import check_render_space, encode_video
 from clipsurge.game_signals import (
     GENSHIN_CHALLENGES, GENSHIN_CHALLENGE_HUD, PLAYER_DEFEAT,
     classify_genshin_challenge, game_result, is_menu, visible_text,
 )
 
 
-MIN_SECONDS = 60
-MAX_SECONDS = 130
-DELTA_MIN_SECONDS = 20
-DELTA_MAX_SECONDS = 48
+MIN_SECONDS = 10
+MAX_SECONDS = 18
+DELTA_MIN_SECONDS = 10
+DELTA_MAX_SECONDS = 16
 MIN_TITLE_DAMAGE = 400_001
 GENSHIN_SHORT_LIMIT = 119
 DELTA_MAX_REELS = 5
@@ -135,53 +133,41 @@ def delta_force_fights(kills, duration):
 
 
 def delta_force_reels(kills, duration):
-    """Keep the strongest fights tight (<=48s), hook with the #1 fight first, and split at fight boundaries."""
-    available = delta_force_fights(kills, duration)
-    groups = [[]]
-    lengths = [0]
-    for cut in available:
-        length = cut["end"] - cut["start"]
-        if lengths[-1] + length > DELTA_MAX_SECONDS:
-            if len(groups) == DELTA_MAX_REELS:
-                break
-            groups.append([])
-            lengths.append(0)
-        groups[-1].append(cut)
-        lengths[-1] += length
-    if len(groups) > 1 and lengths[-1] < DELTA_MIN_SECONDS:
-        for cut in reversed(groups[-2].copy()):
-            length = cut["end"] - cut["start"]
-            if lengths[-2] - length < DELTA_MIN_SECONDS:
+    """Pack ranked events into chronological, compact Warfare edits."""
+    groups, current = [], []
+    for cut in delta_force_fights(kills,duration):
+        start = max(0,cut["first_cue"]-1.2)
+        end = min(duration,cut["last_cue"]+.8)
+        if sum(c["end"]-c["start"] for c in current)+end-start>DELTA_MAX_SECONDS:
+            if sum(c["end"]-c["start"] for c in current)>=DELTA_MIN_SECONDS:
+                groups.append(current)
+                current = []
+            else:
                 continue
-            groups[-2].remove(cut)
-            groups[-1].insert(0, cut)
-            lengths[-2] -= length
-            lengths[-1] += length
-            if lengths[-1] >= DELTA_MIN_SECONDS:
-                break
-    return [
-        group[:1] + sorted(group[1:], key=lambda cut: cut["start"])
-        for group, length in zip(groups, lengths)
-        if length >= DELTA_MIN_SECONDS and sum(c["kill_cues"] for c in group) >= 2
-    ]
+        current.append(dict(cut,start=start,end=end))
+    if sum(c["end"]-c["start"] for c in current)>=DELTA_MIN_SECONDS:
+        groups.append(current)
+    return [sorted(group,key=lambda c:c["start"]) for group in groups[:DELTA_MAX_REELS]]
 
 
-def render_delta_force(source, destination, cuts):
-    check_render_space(destination, sum(cut["end"] - cut["start"] for cut in cuts), copies=2)
-    with TemporaryDirectory(dir=destination.parent) as directory:
-        work = Path(directory)
-        segments = []
-        for index, cut in enumerate(cuts):
-            filename = f"fight-{index}.mp4"
-            render(source, work / filename, cut["start"], cut["end"] - cut["start"])
-            segments.append(f"file '{filename}'")
-        manifest = work / "fights.ffconcat"
-        manifest.write_text("\n".join(segments) + "\n", encoding="ascii")
-        encode_video([
-            "ffmpeg", "-v", "error", "-nostdin", "-f", "concat", "-safe", "1",
-            "-i", str(manifest), "-t", str(MAX_SECONDS - 0.05),
-            "-c", "copy", "-movflags", "+faststart", str(destination),
-        ], stage="Montage concatenation")
+def render_delta_force(source, destination, cuts, *, editorial=None, sfx_events=(), transition_events=()):
+    if __package__:
+        from . import vertical_renderer
+    else:
+        import vertical_renderer
+    audio = any(t["codec_type"]=="audio" for t in vertical_renderer.probe(source)["streams"])
+    clips = [dict(c,path=source,audio=audio,kill_feed=True) for c in cuts]
+    hooks = ["Bhai, yeh aim dekha?", "Bhai, kitne aur aayenge?", "Ek aur? Sach mein?", "Bhai, yeh kaise kar diya?"]
+    hook = hooks[int(cuts[0]["start"])%len(hooks)]
+    total = sum(c["end"]-c["start"] for c in clips)
+    callout_start = max(0, total-1.6)
+    captions = [(callout_start, total, 1, "Kya nishana tha!")]
+    callouts = [{"relative_start_sec": callout_start, "relative_end_sec": total, "text": "Kya nishana tha!"}]
+    vertical_renderer.render(
+        clips, destination, vertical_renderer.SOLO, hook, captions,
+        sfx_events=sfx_events, transition_events=transition_events,
+        editorial=editorial, callouts=callouts,
+    )
 
 
 def _impact(event, mode, largest):
@@ -216,7 +202,8 @@ def _distinct_events(anchors, mode):
 def choose_window(duration, anchors, length, minimum_hits=1, lead=9, *,
                   mode="", activity=(), details=None):
     """Score a whole clip at each event, retaining the requested lead when possible."""
-    length = min(max(length, MIN_SECONDS), MAX_SECONDS, int(duration))
+    # Rank in the original context window, then trim around the winning event.
+    length = min(max(length, MIN_SECONDS), 130, int(duration))
     if length < MIN_SECONDS:
         return None
     events = [row for row in _distinct_events(anchors, mode) if 0 <= row["time"] < duration]
@@ -259,7 +246,17 @@ def choose_window(duration, anchors, length, minimum_hits=1, lead=9, *,
     start = max(windows, key=lambda t: windows[t]["score"])
     if details is not None:
         details.update(windows[start])
-    return start, length
+    if __package__:
+        from . import shorts_editor
+    else:
+        import shorts_editor
+    cut = shorts_editor.solo_window(duration,windows[start]["peak_seconds"],activity)
+    if cut and details is not None:
+        inside = [r["time"] for r in events if cut[0]<=r["time"]<=sum(cut)]
+        details["first_cue_seconds"] = min(inside,default=windows[start]["peak_seconds"])
+        if details.get("first_hit_seconds") is not None and details["first_hit_seconds"]<cut[0]:
+            details["first_hit_seconds"] = windows[start]["peak_seconds"]
+    return cut
 
 
 def read_sample(source, timestamp):
@@ -498,12 +495,21 @@ def genshin_challenge_highlights(scan, damage, story, action, activity, duration
                 row[1] == "damage", row[2], row[1] == "clear",
             ))
             hit_times = [when for when, cue, _ in nearby if cue == "damage"]
+            if __package__:
+                from . import shorts_editor
+            else:
+                import shorts_editor
+            window = shorts_editor.solo_window(min(duration,right),peak,activity)
+            if not window or window[0]<left:
+                continue
+            start,short_length = window
+            hit_times = [t for t in hit_times if start<=t<=start+short_length]
             ranked.append({
-                "start": start, "length": min(end - start, GENSHIN_SHORT_LIMIT),
+                "start": start, "length": short_length,
                 "stage": stage, "verified_damage": max(hits, default=0),
                 "clear": cleared, "burst_count": burst_count, "score": round(score, 2),
                 "peak_seconds": peak,
-                "first_cue_seconds": next(when for when, cue, _ in nearby if cue != "motion"),
+                "first_cue_seconds": next((when for when, cue, _ in nearby if cue != "motion" and start<=when<=start+short_length),peak),
                 "first_hit_seconds": min(hit_times, default=None),
                 "clean_end": right,
             })
@@ -735,15 +741,14 @@ def plan(source, game, duration, action, previous=None, *, activity=(), details=
     return best
 
 
-def render(source, destination: Path, start, length, *, challenge=False, has_audio=True):
-    if destination.exists():
-        raise FileExistsError(destination)
-    check_render_space(destination, length)
-    scale = "scale=1080:1920:flags=lanczos,setsar=1,fps=60" if challenge else "scale=1080:1920,setsar=1,fps=30"
-    audio_filter = ["-af", "loudnorm=I=-14:TP=-1.5:LRA=11"] if challenge and has_audio else []
-    encode_video(["ffmpeg","-y","-v","error","-nostdin","-threads","4","-ss",str(start),"-i",str(source),
-        "-t",str(length),"-map","0:v:0","-map","0:a:0?",
-        "-vf",f"crop=trunc(ih*9/32)*2:ih:(iw-ow)/2:0,{scale}",
-        "-c:v","libx264","-threads","4","-preset","veryfast","-crf","18" if challenge else "20","-pix_fmt","yuv420p",
-        *audio_filter,
-        "-c:a","aac","-ar","48000","-movflags","+faststart",str(destination)])
+def render(source, destination: Path, start, length, *, challenge=False, has_audio=True,
+           hook="Bhai, yeh kya hua?", editorial=None, sfx_events=(), transition_events=()):
+    if __package__:
+        from . import vertical_renderer
+    else:
+        import vertical_renderer
+    vertical_renderer.render(
+        [dict(path=source,start=start,end=start+length,audio=has_audio)],
+        destination, vertical_renderer.SOLO, hook,
+        sfx_events=sfx_events, transition_events=transition_events, editorial=editorial,
+    )

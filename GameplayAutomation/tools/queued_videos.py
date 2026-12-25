@@ -33,7 +33,7 @@ def plan(state, config, output, first_day, excluded, priority, shorts_only):
         waiting = (status == "awaiting-upload" or status == "upload-started" and row.get("short_session")
                    or status == "missing-render" and row.get("reel_fingerprint"))
         source = Path(row.get("source_path") or key).resolve()
-        if waiting and not highlight and not row.get("youtube_id") and row.get("reel"):
+        if waiting and row.get("short_profile")=="path-b-v1" and not highlight and not row.get("youtube_id") and row.get("reel"):
             reel = Path(row["reel"]).resolve()
             if reel != source and rendered(reel, "Shorts"):
                 shorts.append((key, row, reel))
@@ -61,7 +61,8 @@ def plan(state, config, output, first_day, excluded, priority, shorts_only):
     short_used = Counter(meta.get("shorts_by_date", {}))
     experiments = Counter(meta.get("experiment_shorts_by_date", {}))
     full_limit = int(config.get("max_full_uploads_per_day", 1) or 1)
-    short_limit = int(config.get("max_shorts_per_day", 3))
+    short_limit = 1
+    short_used.update(config.get("reserved_short_days", []))
     longs.sort(key=lambda x: (not (x[1].get("full_gameplay_export") or {}).get("session_edit"),
                               priority(x[0], x[1]), x[1].get("date") or ""))
     for key, row, video in longs:

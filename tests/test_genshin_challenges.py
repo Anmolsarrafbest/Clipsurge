@@ -109,7 +109,7 @@ class TestGenshinChallenges(unittest.TestCase):
                     return f"S{len(order)}"
 
                 def probe(path):
-                    return {"format": {"duration": "140" if path == source else "25"},
+                    return {"format": {"duration": "140" if path == source else "13"},
                             "streams": [{"codec_type": "video", "width": 1920, "height": 1080}]}
 
                 with (
@@ -133,17 +133,17 @@ class TestGenshinChallenges(unittest.TestCase):
                     playlist.assert_not_called()
                     thumbnail.assert_not_called()
                     link.assert_not_called()
-                    self.assertEqual(order, ["short", "short"] if with_shorts else [])
+                    self.assertEqual(order, ["short"] if with_shorts else [])
                     self.assertEqual(source.read_bytes(), b"original source")
                 state = run_gameplay.load_state(root / run_gameplay.LEDGER_FILENAME)
                 self.assertEqual(state[str(source).casefold()]["challenge_type"], challenge)
                 if challenge == "spiral-abyss":
                     shorts = sorted((item for item in state.values() if item.get("youtube_id")),
                                     key=lambda item: item["lead_seconds"])
-                    self.assertEqual([item["opening_variant"] for item in shorts], ["tight", "standard"])
-                    self.assertEqual([item["first_hit_offset"] for item in shorts], [1, 15])
-                    self.assertEqual([item["crop_mode"] for item in shorts], ["centered-9:16"] * 2)
-                    self.assertEqual(state["_meta"]["abyss_openings_assigned"], 2)
+                    self.assertEqual([item["opening_variant"] for item in shorts], ["standard"])
+                    self.assertEqual([item["first_hit_offset"] for item in shorts], [12])
+                    self.assertEqual([item["crop_mode"] for item in shorts], ["centered-9:16"])
+                    self.assertEqual(state["_meta"].get("abyss_openings_assigned",0), 0)
                     for short in shorts:
                         sidecar = json.loads(Path(short["reel"]).with_name("source.json").read_text(encoding="utf-8"))
                         self.assertEqual(short["uploaded_at"], sidecar["uploaded_at"])

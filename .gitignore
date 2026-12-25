@@ -1,5 +1,11 @@
 .venv/
+.env
 data/
+/models/huggingface/
+/models/torch/
+assets/sounds/**/*.wav
+assets/sounds/**/*.mp3
+assets/sounds/**/*.ogg
 __pycache__/
 *.pyc
 client_secret.json

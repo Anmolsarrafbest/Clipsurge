@@ -169,6 +169,19 @@ def _tight_teaser_cut(cut):
     )
 
 
+def with_short(full):
+    """A sparse or clipped teaser must never block the approved long edit."""
+    selected = []
+    for c in full:
+        tight = dict(c,start=max(c["start"],c["first_cue"]-1.2),
+                     end=min(c["end"],c["last_cue"]+.8))
+        if length(selected+[tight])<=16:
+            selected.append(tight)
+        if length(selected)>=10:
+            return full, sorted(selected,key=lambda x:(x["source"],x["start"]))
+    return (full,)
+
+
 def plan(sessions, read=None, *, weekly=False, extended=False, bounds=None,
          top_n=10, target_seconds=600.0):
     pool = []
@@ -229,30 +242,7 @@ def plan(sessions, read=None, *, weekly=False, extended=False, bounds=None,
         rest = [c for c in expanded if c not in (hook, finale)]
         full = ([hook] + sorted(rest, key=lambda c: (c["source"], c["start"])) + [finale]
                 if hook is not finale else [finale])
-        # Build a tight vertical teaser (up to 69s) strictly inside the chosen Top-N windows.
-        tight_hook = _tight_teaser_cut(hook)
-        tight_finale = _tight_teaser_cut(finale)
-        teaser = [tight_hook, tight_finale] if hook is not finale else [tight_finale]
-        for c in rest:
-            if length(teaser) >= 60:
-                break
-            tight = _tight_teaser_cut(c)
-            if length(teaser + [tight]) <= 69:
-                teaser.insert(-1, tight)
-        if length(teaser) < 60:
-            for c in rest:
-                tight = _tight_teaser_cut(c)
-                if any(t["source"] == c["source"] and t["rank"] == c["rank"] for t in teaser):
-                    continue
-                need = 60.5 - length(teaser)
-                extra_end = min(c["end"], tight["end"] + max(0.0, need))
-                grown = dict(tight, end=extra_end)
-                if 60 <= length(teaser + [grown]) <= 69:
-                    teaser.insert(-1, grown)
-                    break
-        if length(teaser) < 10 or length(teaser) > 69:
-            return None
-        return full, teaser
+        return with_short(full)
     # Reserve the best stretch from each recording. Extend context only into free space.
     chosen = []
     best = {}
@@ -282,32 +272,19 @@ def plan(sessions, read=None, *, weekly=False, extended=False, bounds=None,
     hook = next((c for c in expanded if c["source"] != finale["source"]), expanded[1])
     rest = [c for c in expanded if c not in (hook, finale)]
     full = [hook] + sorted(rest, key=lambda c: (c["source"], c["start"])) + [finale]
-    teaser = [hook, finale]
-    for c in rest:
-        if length(teaser) >= 60:
-            break
-        if length(teaser + [c]) <= 69:
-            teaser.insert(-1, c)
-    # If the next whole fight would push past 69s, remove excess lead/tail
-    # from that fight only, keeping every feed cue and its immediate aftermath.
-    if length(teaser) < 60:
-        for c in rest:
-            if c in teaser:
-                continue
-            tight = dict(c, start=max(c["start"], c["first_cue"] - 1.5),
-                         end=min(c["end"], c["last_cue"] + 1.5))
-            if 60 <= length(teaser + [tight]) <= 69:
-                teaser.insert(-1, tight)
-                break
-    if length(teaser) < 60:
-        return None
-    return full, teaser
+    return with_short(full)
 
 
 def render(sessions, cuts, dest, vertical, *, standalone=False):
     """One sequential encode per output, using the project's GPU/CPU fallback."""
+    if vertical:
+        import vertical_renderer
+        clips = [dict(c,path=sessions[c["source"]][0],audio=sessions[c["source"]][3],kill_feed=True) for c in cuts]
+        hooks = ("Bhai, yeh aim dekha?", "Bhai, kaise bache?", "Pura flank khatam kar diya", "Ek second mein scene ho gaya")
+        hook = hooks[int(cuts[0]["start"]) % len(hooks)]
+        return vertical_renderer.render(clips,dest,vertical_renderer.SOLO,hook)
     dest.parent.mkdir(parents=True, exist_ok=True)
-    width, height = (1080, 1920) if vertical else (1920, 1080)
+    width, height = 1920, 1080
     args = ["ffmpeg", "-v", "error", "-nostdin", "-y"]
     filters, labels, pads = [], [], []
     total = 0
@@ -463,7 +440,7 @@ def build(sources, folder, info, scan, fingerprint, today, allow_upload, *, week
                                    end=cut["end"] - clip["start"]))
             inputs.append((clip["path"], clip["end"] - clip["start"], [], bool(saved[original]["audio"])))
         if vertical:
-            render(inputs, local_cuts, path, vertical)
+            render(inputs,local_cuts,path,True)
         else:
             render_long(inputs, local_cuts, path)
         data = info(path)
@@ -512,6 +489,8 @@ def build(sources, folder, info, scan, fingerprint, today, allow_upload, *, week
         rows[key]["delta_week"] = week
         rows[key]["saved_sessions"] = sorted({saved[sources[c["source"]]]["fp"] for c in edits[0]
                                                if sources[c["source"]] in saved})
-    rows[str(short).casefold()] = dict(base, reel=str(short), video_type="short", recording_key=key,
+    if len(edits)<2:
+        return rows
+    rows[str(short).casefold()] = dict(base, short_profile="path-b-v1", reel=str(short), video_type="short", recording_key=key,
         status="awaiting-upload", require_full_link=True, reel_fingerprint=fingerprint(short))
     return rows

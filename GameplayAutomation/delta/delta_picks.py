@@ -34,8 +34,8 @@ def render_picks(source, plan, output):
             if any(start < b and end > a for a, b in used):
                 raise ValueError("Repeated footage in plan")
             used.append((start, end))
-        if not 18 <= app.delta_pair.length(cuts) <= 25 or cuts[0]["cue"] - cuts[0]["start"] > 1:
-            raise ValueError("Aim for 18–25 seconds with action in the first second")
+        if not 10 <= app.delta_pair.length(cuts) <= 18 or not .5 <= cuts[0]["cue"] - cuts[0]["start"] <= 1.5:
+            raise ValueError("Aim for 10–16 seconds with 0.5–1.5 seconds of lead")
         target = output / pick["name"]
         if target.exists():
             raise FileExistsError(target)
@@ -54,10 +54,7 @@ def render_picks(source, plan, output):
             metadata = app.cut_metadata(first["start"], cue=first["cue"], variant="action-first")
             metadata["payoff_offset"] = round(app.delta_pair.length(cuts[:-1]) +
                                               cuts[-1]["cue"] - cuts[-1]["start"], 3)
-            if any(c.get("show_health") for c in cuts):
-                metadata["crop_mode"] = "centered-9:16-with-health"
-            if any(c.get("wide") for c in cuts):
-                metadata["crop_mode"] = "wide-action-in-9:16"
+            metadata["crop_mode"] = "centered-9:16-with-kill-feed"
             app.analytics_feedback.write_json(folder / "source.json", dict(
                 source=str(source), game="Delta Force", title=pick["title"], mode="kill-montage",
                 start=first["start"], cuts=cuts, length=length, **metadata))

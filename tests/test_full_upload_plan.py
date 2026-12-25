@@ -117,7 +117,10 @@ class TestFullUploadPlan(unittest.TestCase):
             reel.write_bytes(b"fake")
             (td / "source.json").write_text(json.dumps({"title": "Epic Clutch"}), encoding="utf-8")
             fake_yt = _FakeYouTube()
-            with mock.patch.object(youtube_upload, "_client", return_value=fake_yt):
+            with (mock.patch.object(youtube_upload, "_client", return_value=fake_yt),
+                  mock.patch.object(youtube_upload.vertical_renderer,"probe"),
+                  mock.patch.object(youtube_upload.content_modes,"validate"),
+                  mock.patch.object(youtube_upload.publication_gate,"claim")):
                 vid = youtube_upload.upload(reel, "World War Z", "public", full_video_id="FULL_123")
             self.assertEqual(vid, "VID_1")
             desc = fake_yt.inserted_videos[0]["snippet"]["description"]
@@ -146,7 +149,7 @@ class TestFullUploadPlan(unittest.TestCase):
 
     def test_final_second_events_are_not_discarded(self):
         choose = run_gameplay.game_presets.choose_window
-        self.assertEqual(choose(100, [{"time": 99.5, "confidence": 1}], 80), (20, 80))
+        self.assertEqual(choose(100, [{"time": 99.5, "confidence": 1}], 80), (87.5, 12.5))
         self.assertIsNone(choose(100, [{"time": 100, "confidence": 1}], 80))
 
     def test_bad_export_metadata_does_not_block_other_uploads(self):
@@ -163,7 +166,7 @@ class TestFullUploadPlan(unittest.TestCase):
                 reel.touch()
                 (folder / "source.json").write_text(metadata, encoding="utf-8")
                 records[str(source)] = {"reel": str(reel), "source_path": str(source),
-                                        "status": "awaiting-upload", "game": name}
+                                        "short_profile":"path-b-v1", "status": "awaiting-upload", "game": name}
             (root / "config.json").write_text(json.dumps({
                 "youtube_privacy": "private", "upload_full_video": True, "max_full_uploads_per_day": 2,
             }))
@@ -173,16 +176,21 @@ class TestFullUploadPlan(unittest.TestCase):
                 mock.patch.object(run_gameplay, "ROOT", root),
                 mock.patch.object(youtube_upload, "ready", return_value=True),
                 mock.patch.object(youtube_upload, "_client", return_value=fake),
+                mock.patch.object(youtube_upload.vertical_renderer,"probe"),
+                mock.patch.object(youtube_upload.content_modes,"validate"),
+                mock.patch.object(youtube_upload.publication_gate,"claim"),
                 mock.patch.object(youtube_upload, "set_full_thumbnail"),
                 mock.patch.object(youtube_upload, "set_full_playlist"),
                 mock.patch.object(youtube_upload, "link_full_video_in_short", return_value=True),
             ):
-                self.assertEqual(run_gameplay.run_nightly(inputs, root / "out", root, 0, True), 0)
+                for day in ("2026-12-13","2026-12-14"):
+                    with mock.patch.object(run_gameplay.publication_gate,"today",return_value=day):
+                        self.assertEqual(run_gameplay.run_nightly(inputs, root / "out", root, 0, True), 0)
             self.assertEqual(len(fake.inserted_videos), 2)
             titles = [video["snippet"]["title"] for video in fake.inserted_videos]
-            self.assertTrue(titles[0].endswith(" #Shorts"))
+            self.assertNotIn("#",titles[0])
             self.assertNotIn("bad highlights", titles[0])
-            self.assertEqual(titles[1], "Bhai kya hua? #HindiGaming #DesiMasti #Shorts")
+            self.assertEqual(titles[1], "Bhai kya hua?")
 
     def test_thumbnail_and_playlist_retry_without_reuploading_video(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -255,7 +263,8 @@ class TestFullUploadPlan(unittest.TestCase):
         ranking = {}
         chosen = rules.choose_window(240, events, 65, lead=15, mode="motion-and-audio",
                                      activity=activity, details=ranking)
-        self.assertEqual(chosen, (145, 65))
+        self.assertEqual(chosen[0],145)
+        self.assertAlmostEqual(chosen[1],15.8)
         self.assertEqual(ranking["peak_seconds"], 160)
         self.assertAlmostEqual(ranking["score"], sum(ranking["points"].values()))
         self.assertLessEqual(ranking["score"], 100)
@@ -269,7 +278,7 @@ class TestFullUploadPlan(unittest.TestCase):
         details = {}
         with mock.patch.object(rules, "world_war_z_results", return_value=events):
             result = rules.plan("unused", "world-war-z", 230, [], activity=activity, details=details)
-        self.assertEqual(result[2], 130)
+        self.assertEqual(result[2], 188)
         self.assertEqual(details["event_count"], 1)
 
     def test_genshin_damage_size_and_completion_compete_deterministically(self):
@@ -293,7 +302,7 @@ class TestFullUploadPlan(unittest.TestCase):
         self.assertLessEqual(total, run_gameplay.game_presets.DELTA_MAX_SECONDS)
         self.assertGreaterEqual(total, run_gameplay.game_presets.DELTA_MIN_SECONDS)
         self.assertEqual(cuts[0]["rank"], 1)
-        self.assertEqual(cuts[0]["start"], 8.0)
+        self.assertEqual(cuts[0]["start"], 8.8)
 
     def test_sparse_action_survives_a_long_quiet_recording(self):
         values = np.zeros(7200)
@@ -323,7 +332,7 @@ class TestFullUploadPlan(unittest.TestCase):
                 {"codec_type": "video", "width": 1920, "height": 1080},
             ]}
             with (
-                mock.patch.object(run_gameplay, "media_info", return_value=media),
+                mock.patch.object(run_gameplay, "media_info", side_effect=[media,{"format":{"duration":"13"}}]),
                 mock.patch.object(run_gameplay, "general_candidates", return_value=[{"time": 25, "confidence": 1.2}]),
                 mock.patch.object(run_gameplay.game_presets, "render"),
             ):
@@ -331,7 +340,7 @@ class TestFullUploadPlan(unittest.TestCase):
             self.assertEqual(status, "highlight-needs-review")
             metadata = json.loads((root / "output" / "source.json").read_text(encoding="utf-8"))
             self.assertTrue(metadata["review_required"])
-            self.assertEqual(metadata["selection_reason"], "Motion and audio only")
+            self.assertEqual(metadata["selection_reason"], "Visual motion only")
             self.assertEqual(metadata["ranking"]["peak_seconds"], 25)
 
     def test_review_only_recording_holds_both_uploads(self):
@@ -372,7 +381,7 @@ class TestFullUploadPlan(unittest.TestCase):
                 config = {"youtube_privacy": "private", "upload_full_video": scenario == "local-only"}
                 item = {
                     "source_path": str(source),
-                    "status": "awaiting-upload",
+                    "short_profile":"path-b-v1", "status": "awaiting-upload",
                     "fingerprint": run_gameplay.file_fingerprint(source),
                     "version": [source.stat().st_size, source.stat().st_mtime_ns],
                     "reel": str(reel),
@@ -518,9 +527,9 @@ class TestFullUploadPlan(unittest.TestCase):
                 mock.patch.object(youtube_upload, "set_full_playlist"),
                 mock.patch.object(youtube_upload, "upload", side_effect=fake_short),
                 mock.patch.object(youtube_upload, "link_full_video_in_short", return_value=True) as link,
-                mock.patch.object(run_gameplay.time, "strftime") as local_day,
+                mock.patch.object(run_gameplay.publication_gate, "today") as local_day,
             ):
-                for day, count in zip(("12", "12", "13", "14"), (1, 2, 2, 2)):
+                for day, count in zip(("12", "12", "13", "14"), (1, 1, 2, 2)):
                     local_day.return_value = f"2026-12-{day}"
                     rc = run_gameplay.run_nightly(td / "input", out, st, minimum_age=0, allow_upload=True)
                     self.assertEqual(rc, 0)
@@ -605,7 +614,7 @@ class TestNightlyRegressions(unittest.TestCase):
         reel = self.root / "clip.mp4"
         reel.write_bytes(b"clip")
         run_gameplay.save_state(self.state, {
-            "clip": {"reel": str(reel), "status": "awaiting-upload", "video_type": "gameplay_recording"}
+            "clip": {"reel": str(reel), "short_profile":"path-b-v1", "status": "awaiting-upload", "video_type": "gameplay_recording"}
         })
 
     def run_nightly(self):
@@ -678,7 +687,7 @@ class TestNightlyRegressions(unittest.TestCase):
             token.write_bytes(b"new credentials")
             self.upload.side_effect = None
             self.assertEqual(self.run_nightly(), 0)
-            self.assertEqual(self.upload.call_count, 3)
+            self.assertEqual(self.upload.call_count, 2)
 
     def test_rate_limit_blocks_following_runs(self):
         from httplib2 import Response
@@ -777,7 +786,7 @@ class TestNightlyRegressions(unittest.TestCase):
 
     def test_missing_render_resumes_only_with_expected_digest(self):
         reel = self.root / "restored.mp4"
-        run_gameplay.save_state(self.state, {"lost": dict(status="awaiting-upload",
+        run_gameplay.save_state(self.state, {"lost": dict(short_profile="path-b-v1",status="awaiting-upload",
             reel=str(reel), reel_fingerprint=run_gameplay.reel_digest(self.root / "clip.mp4"))})
         self.assertEqual(self.run_nightly(), 0)
         self.assertEqual(run_gameplay.load_state(self.state)["lost"]["status"], "missing-render")

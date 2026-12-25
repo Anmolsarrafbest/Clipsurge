@@ -207,6 +207,8 @@ def low_damage(item):
 
 
 def render(app, source, item, folder):
+    if sum(c["end"]-c["start"] for c in item["cuts"])>18:
+        raise ValueError("Legacy retention experiment retired")
     if low_damage(item):
         raise ValueError("Genshin damage Shorts require a verified hit above 400,000")
     path = Path(source["path"])

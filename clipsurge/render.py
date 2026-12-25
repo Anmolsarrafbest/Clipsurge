@@ -550,6 +550,31 @@ def render_clip(video, info, tr, clip, out_path, layout="auto", cap_style="pop",
                 captions=True, log=print, prog=None, mode="auto", webcam=None, narr=None, censor_job=None, out_info=None):
     from . import fx, extras
     ed = clip.get("edit") or {}
+    if ed.get("content_mode") in {"coop_hindi","solo_silent"}:
+        from GameplayAutomation.tools import coop_render, vertical_renderer, short_titles
+        editorial = ed.get("editorial") or clip.get("editorial") or {}
+        if ed["content_mode"]=="coop_hindi":
+            story = dict(ed["story"],source=str(video))
+            if editorial and "editorial" not in story:
+                story["editorial"] = editorial
+            coop_render.render(story,out_path,ed.get("cold_open",False))
+        else:
+            hook = short_titles.public_title(video,ed.get("game","Gameplay"),clip)
+            vertical_renderer.render(
+                [dict(path=video,start=float(clip["start"]),end=float(clip["end"]))],
+                out_path,
+                vertical_renderer.SOLO,
+                hook,
+                sfx_events=editorial.get("sfx_events") or ed.get("sfx_events") or (),
+                transition_events=editorial.get("transition_events") or ed.get("transition_events") or (),
+                editorial=editorial,
+                callouts=editorial.get("silent_callouts") or ed.get("silent_callouts") or (),
+            )
+        if out_info is not None:
+            out_info["shape"]="9:16"
+        if prog:
+            prog(1.0,"Done")
+        return ed["content_mode"]
     layout = ed.get("layout") or layout
     cp = ed.get("captions") or {}
     cap_style = cp.get("style") or cap_style

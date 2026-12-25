@@ -127,11 +127,11 @@ def test_scheduler_respects_queue_and_trial_cap(tmp_path, monkeypatch):
             experiment, "prepare", return_value={"assignments": []}):
         for _ in range(2):
             app._run_nightly(inputs, tmp_path / "out", tmp_path / "db.sqlite", state, 0, True)
-    assert uploaded == ["legacy", "one", "two"]
+    assert uploaded == []  # All four are unapproved legacy edits.
     assert state["three"]["status"] == "awaiting-upload"
 
 
-def test_interrupted_render_reuses_pair_without_resending(tmp_path, monkeypatch):
+def test_retired_experiment_cannot_resume_legacy_plan(tmp_path, monkeypatch):
     monkeypatch.setattr(app, "ROOT", tmp_path)
     (tmp_path / "config.json").write_text(json.dumps(dict(youtube_privacy="private", delta_weekly_highlights=True,
                                                           shorts_experiment=inventory.TRIAL)))
@@ -148,29 +148,12 @@ def test_interrupted_render_reuses_pair_without_resending(tmp_path, monkeypatch)
                   cuts=[dict(start=start, end=start + length, first_cue=start + .5)])
              for group, start, length in [("A", 0, 61), ("B", 100, 22)]]
     (cache / "plan.json").write_text(json.dumps(dict(assignments=slots, detected={fp: 2})))
-    calls = []
-    def render(app, source, item, folder):
-        calls.append(item["group"])
-        if len(calls) == 2:
-            raise RuntimeError("interrupted")
-        folder.mkdir(parents=True)
-        reel = folder / "reel.mp4"
-        reel.write_bytes(item["group"].encode())
-        return reel, dict(mode="arena-action", length=61 if item["group"] == "A" else 22, title="match",
-                          lead_seconds=.5, payoff_offset=.5, crop_mode="centered-9:16")
-    monkeypatch.setattr(experiment, "render", render)
-    monkeypatch.setattr(youtube_upload, "ready", lambda: True)
-    upload = MagicMock(side_effect=["a1234567890", "b1234567890"])
-    monkeypatch.setattr(youtube_upload, "upload", upload)
-    db = tmp_path / "test.sqlite"
-    for attempt in range(3):
-        state = app.load_state(db)
-        status = app._run_nightly(inputs, tmp_path / "out", db, state, 0, True)
-        assert status == int(attempt == 0)
-    assert calls == ["A", "B", "B"]
-    assert upload.call_count == 2
-    assert source.read_bytes() == b"raw"
-    assert app.load_state(db)["trial-B"]["youtube_id"] == "b1234567890"
+    with patch.object(experiment,"render") as render, patch.object(youtube_upload,"upload") as upload, patch.object(
+            app,"run_recording",return_value=("skipped",None)):
+        app._run_nightly(inputs,tmp_path/"out",tmp_path/"test.sqlite",{},0,True)
+        render.assert_not_called()
+        upload.assert_not_called()
+        assert source.read_bytes()==b"raw"
 
 
 def test_shorts_only_blocks_full_uploads_and_priority_after_rename(tmp_path, monkeypatch):
@@ -189,7 +172,7 @@ def test_shorts_only_blocks_full_uploads_and_priority_after_rename(tmp_path, mon
     reel.write_bytes(b"short")
     state = {"parent": dict(source_path=str(renamed), fingerprint=fp, game="Genshin Impact",
                             status="experiment-source", full_upload_attempt="retry"),
-             "child": dict(recording_key="parent", reel=str(reel), status="awaiting-upload",
+             "child": dict(short_profile="path-b-v1", recording_key="parent", reel=str(reel), status="awaiting-upload",
                            game="Genshin Impact")}
     monkeypatch.setattr(youtube_upload, "ready", lambda: True)
     with (patch.object(youtube_upload, "upload", return_value="a1234567890") as upload,

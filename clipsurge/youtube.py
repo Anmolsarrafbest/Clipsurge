@@ -2,6 +2,7 @@
 """YouTube Shorts upload via the official Data API (OAuth, your own Google project).
 Put your OAuth client file at secrets/client_secret.json (Desktop app type)."""
 import json
+import re
 from pathlib import Path
 from .config import ROOT
 
@@ -83,11 +84,48 @@ def connect():
         port=0, timeout_seconds=240, authorization_prompt_message="", success_message="Signed in. You can close this tab and go back to Clipsurge.")
     SECRETS.mkdir(exist_ok=True); TOKEN.write_text(c.to_json())
 
-def upload(path, title, description="", tags=None, privacy="private", prog=None):
+_DELTA_CUE = re.compile(
+    r"\b(?:delta\s*force|warfare|operations?|extraction|extract(?:ing|ed)?|zero\s+dam|layali\s+grove|brakkesh|space\s+city)\b",
+    re.I,
+)
+_COOP_CUE = re.compile(r"\b(?:a\s*way\s*out|awayout|far\s*cry\s*5|farcry5)\b", re.I)
+
+
+def infer_game(title="", description="", tags=None, path=None, explicit_game=None):
+    from GameplayAutomation.tools import short_titles
+    if explicit_game and str(explicit_game).strip():
+        return short_titles.game_tag(str(explicit_game).strip())
+    stem = Path(path).stem if path else ""
+    cue = " ".join([str(title or ""), str(description or ""), *(str(t) for t in (tags or ())), stem])
+    compact = re.sub("[^a-z0-9]", "", cue.lower())
+    for key, tag in short_titles.GAME_TAGS.items():
+        if key in compact:
+            return tag
+    if _DELTA_CUE.search(cue):
+        return "DeltaForce"
+    return "Gameplay"
+
+
+def short_copy(title, description, tags, *, path=None, game=None):
+    from GameplayAutomation.tools import short_titles
+    resolved_game = infer_game(title, description, tags, path=path, explicit_game=game)
+    hook = short_titles.public_title(path or "clip.mp4", resolved_game, {"title": title})
+    return hook, short_titles.short_description("", resolved_game, {"description": description})
+
+
+def upload(path, title, description="", tags=None, privacy="private", prog=None, *, game=None):
     from googleapiclient.discovery import build
     from googleapiclient.http import MediaFileUpload
     yt = build("youtube", "v3", credentials=_creds())
-    body = {"snippet": {"title": (title or "Clip")[:95] + " #Shorts",
+    resolved_game = infer_game(title, description, tags, path=path, explicit_game=game)
+    title, description = short_copy(title, description, tags, path=path, game=resolved_game)
+    from GameplayAutomation.tools import content_modes, publication_gate, vertical_renderer
+    info = vertical_renderer.probe(path)
+    is_coop = resolved_game in {"AWayOut", "FarCry5"} or bool(_COOP_CUE.search(f"{description} {' '.join(tags or ())}"))
+    mode = content_modes.COOP if is_coop else content_modes.SOLO
+    content_modes.validate(info,mode)
+    publication_gate.claim(path,"desktop")
+    body = {"snippet": {"title": title,
                         "description": description, "tags": [t.lstrip("#") for t in (tags or [])],
                         "categoryId": "22"},
             "status": {"privacyStatus": privacy, "selfDeclaredMadeForKids": False}}

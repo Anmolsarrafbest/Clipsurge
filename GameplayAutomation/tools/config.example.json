@@ -8,5 +8,7 @@
   "genshin_challenge_playlist": "Genshin Impact",
   "auto_apply_analytics": false,
   "preview_only": [],
-  "max_recordings_per_run": 2
+  "max_recordings_per_run": 2,
+  "coop_voice_tracks": {},
+  "max_shorts_per_day": 1
 }

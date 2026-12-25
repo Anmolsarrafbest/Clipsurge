@@ -48,10 +48,10 @@ class PairTests(unittest.TestCase):
     def test_selection(self):
         full, short = dp.plan([("a", 200, hits()), ("b", 200, hits())])
         self.assertEqual({c["source"] for c in short}, {0, 1})
-        self.assertTrue(60 <= dp.length(short) <= 69)
+        self.assertTrue(10 <= dp.length(short) <= 16)
         self.assertTrue(90 <= dp.length(full) <= 270)
-        self.assertEqual(full[-1], short[-1])
-        self.assertTrue(all(c in full for c in short))
+        self.assertTrue(all(any(c["source"]==f["source"] and f["start"]<=c["start"]<c["end"]<=f["end"]
+                                for f in full) for c in short))
         for i, a in enumerate(full):
             for b in full[i+1:]:
                 if a["source"] == b["source"]:

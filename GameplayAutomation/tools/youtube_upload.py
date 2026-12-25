@@ -9,9 +9,11 @@ import sys
 from pathlib import Path
 
 if __package__:
-    from .short_titles import public_title
+    from . import publication_gate, content_modes, vertical_renderer
+    from .short_titles import public_title, short_description
 else:
-    from short_titles import public_title
+    import publication_gate, content_modes, vertical_renderer
+    from short_titles import public_title, short_description
 
 from google.oauth2.credentials import Credentials
 from google_auth_oauthlib.flow import InstalledAppFlow
@@ -291,6 +293,8 @@ def reel_metadata(reel):
     }
     if data.get("exact_full_title") is True:
         metadata["exact_full_title"] = True
+    if isinstance(data.get("scene_tag"), str):
+        metadata["scene_tag"] = data["scene_tag"]
     for field in ("length", "lead_seconds", "first_hit_offset", "payoff_offset"):
         number = data.get(field)
         if type(number) in (int, float) and 0 <= number < float("inf"):
@@ -457,13 +461,12 @@ def upload_full_video(
     return video_id
 
 
-def upload(reel, game, privacy, full_video_id=None, *, session_uri=None, save_session=None):
+def upload(reel, game, privacy, full_video_id=None, *, session_uri=None, save_session=None, state_dir=None):
     metadata = reel_metadata(reel)
-    game_tag = "".join(character for character in game.title() if character.isalnum())
     title = public_title(reel, game, metadata)
-    desc = f"#{game_tag} #GamingHighlights #Shorts"
-    if metadata.get("manual_description"):
-        desc = metadata["manual_description"] + "\n\n" + desc
+    desc = short_description(reel, game, metadata)
+    content_modes.validate(vertical_renderer.probe(reel),content_modes.mode_for(game))
+    publication_gate.claim(reel,"nightly",state=state_dir)
     if full_video_id:
         desc = f"Full gameplay: https://www.youtube.com/watch?v={full_video_id}\n\n{desc}"
     with _client() as youtube:

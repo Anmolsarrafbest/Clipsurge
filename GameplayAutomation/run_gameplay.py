@@ -25,6 +25,9 @@ from clipsurge.video_gpu import accelerated
 from clipsurge.workload import MediaWorkerBusy, check_render_space, media_worker, watched_ffmpeg
 from auto_highlights import detect, load_feed_templates
 import game_presets
+import publication_gate
+import content_modes
+import short_titles
 import analytics_feedback
 import shorts_experiment
 import shorts_inventory
@@ -119,26 +122,13 @@ def scale_signal(signal):
 
 
 def general_candidates(source, has_audio, game, *, activity=None, limit=15):
-    print(f"Scanning {game} for motion and audio peaks.", flush=True)
+    print(f"Scanning {game} for visual events.",flush=True)
     motion = motion_scores(source)
     if len(motion) < 8:
         return []
-    audio = audio_scores(source) if has_audio else np.zeros_like(motion)
     n = len(motion)
-    audio = np.pad(audio[:n], (0, max(0, n - len(audio))), constant_values=np.median(audio) if len(audio) else 0)
     visual = scale_signal(motion)
-    action = 0.55*visual + 0.45*np.convolve(visual,np.ones(5)/5,mode="same")
-    sound = np.convolve(scale_signal(audio),np.ones(3)/3,mode="same")
-    if "genshin" in game.casefold():
-        # Look for a sustained rise in the mixed soundtrack during active footage.
-        # The recording usually mixes music and effects, so this is supporting evidence.
-        sustained = np.convolve(sound, np.ones(9) / 9, mode="full")[4:4 + n]
-        earlier = np.pad(sustained, (10, 0), mode="edge")[:n]
-        build_up = np.maximum(sustained - earlier, 0)
-        combat_audio = 0.6 * sustained + 0.4 * build_up
-        scores = 0.8 * action + 0.1 * sound + 0.1 * combat_audio
-    else:
-        scores = 0.65 * action + 0.35 * sound
+    scores = .55*visual+.45*np.convolve(visual,np.ones(5)/5,mode="same")
     if activity is not None:
         # Reuse the scan for whole-window scoring. Loud audio over a still
         # picture contributes no activity to a clip.
@@ -174,8 +164,6 @@ def render_genshin_challenge(source, game, output, scan, events, action, activit
                              abyss_opening_index, preferred_abyss_opening):
     challenge = scan["challenge_type"]
     clips = game_presets.genshin_challenge_highlights(scan, *events, action, activity, duration)
-    if challenge == "spiral-abyss":
-        clips = game_presets.abyss_openings(clips, abyss_opening_index, preferred_abyss_opening)
     full_metadata = game_presets.genshin_challenge_metadata(challenge)
     full_metadata["challenge_type"] = challenge
     if clips:
@@ -189,9 +177,10 @@ def render_genshin_challenge(source, game, output, scan, events, action, activit
         folder.mkdir()
         final = folder / "gameplay-reel.mp4"
         print(f"Short {index}: source {clip['start']:.1f}s for {clip['length']:.1f}s.", flush=True)
-        game_presets.render(source, final, clip["start"], clip["length"], challenge=True, has_audio=has_audio)
+        game_presets.render(source, final, clip["start"], clip["length"], challenge=True, has_audio=has_audio,
+                            hook="Bhai, ye challenge paar hoga?")
         actual = float(media_info(final)["format"]["duration"])
-        if not 0 < actual < 120:
+        if not 10 <= actual <= 18:
             raise RuntimeError(f"Challenge Short duration out of range: {actual:.2f}s")
         metadata = game_presets.genshin_challenge_metadata(challenge, clip)
         opening = cut_metadata(
@@ -218,6 +207,9 @@ def run_recording(source, game, output, previous=None, *, upcoming_materials=Non
     normalized = " ".join(game.casefold().replace("-", " ").replace("_", " ").split())
     preset_game = {"delta force":"delta-force", "genshin impact":"genshin-impact", "fortnite":"fortnite", "world war z":"world-war-z"}.get(normalized)
     has_audio = any(stream["codec_type"] == "audio" for stream in info["streams"])
+    if content_modes.mode_for(game)==content_modes.COOP:
+        # Raw co-op is never eligible for silent motion-based editing.
+        return "highlight-needs-review", None
     if preset_game == "delta-force":
         if video["width"] * 9 != video["height"] * 16:
             print("Delta Force kill-feed detection requires a 16:9 recording.", flush=True)
@@ -238,7 +230,7 @@ def run_recording(source, game, output, previous=None, *, upcoming_materials=Non
                 print(f"Short {index}, fight: {cut['start']:.2f}s-{cut['end']:.2f}s ({cut['kill_cues']} kill-feed cues)", flush=True)
             game_presets.render_delta_force(source, final, cuts)
             length = float(media_info(final)["format"]["duration"])
-            if not game_presets.DELTA_MIN_SECONDS <= length <= game_presets.DELTA_MAX_SECONDS:
+            if not game_presets.DELTA_MIN_SECONDS <= length <= game_presets.DELTA_MAX_SECONDS+.05:
                 raise RuntimeError(f"Montage duration out of range: {length:.2f}s")
             (folder / "source.json").write_text(json.dumps({
                 "source": str(source), "game": game, "mode": "kill-montage",
@@ -291,7 +283,8 @@ def run_recording(source, game, output, previous=None, *, upcoming_materials=Non
         output.mkdir(parents=True)
         final = output/"gameplay-reel.mp4"
         print(f"Preset: {mode}, source {start:.1f}s for {length}s.",flush=True)
-        game_presets.render(source,final,start,length)
+        game_presets.render(source,final,start,length,has_audio=has_audio,
+                            hook=short_titles.public_title(final,game,{"mode":mode,"title":title}))
         actual = float(media_info(final)["format"]["duration"])
         if not game_presets.MIN_SECONDS <= actual <= game_presets.MAX_SECONDS:
             raise RuntimeError(f"Preset render duration out of range: {actual:.2f}s")
@@ -304,8 +297,8 @@ def run_recording(source, game, output, previous=None, *, upcoming_materials=Non
             "verified-damage": "Combat-area number confirmed on adjacent frames",
             "quest-complete": "Quest or challenge completion banner",
             "story-or-event": "Completion text or lower-screen dialogue",
-            "combat-burst": "Motion and audio only",
-            "arena-action": "Motion and audio only",
+            "combat-burst": "Visual motion only",
+            "arena-action": "Visual motion only",
         }
         needs_review = mode in {"combat-burst", "arena-action", "story-or-event", "big-damage"}
         opening = cut_metadata(
@@ -319,20 +312,20 @@ def run_recording(source, game, output, previous=None, *, upcoming_materials=Non
         return ("highlight-needs-review" if needs_review else "awaiting-upload"), str(final)
     candidates = general_candidates(source, has_audio, game, activity=activity)
     window = game_presets.choose_window(duration, candidates, 65, lead=15,
-                                        mode="motion-and-audio", activity=activity, details=ranking)
+                                        mode="visual-motion", activity=activity, details=ranking)
     if not window:
         return "no-highlights", None
     output.mkdir(parents=True)
     start, length = window
     final = output / "gameplay-reel.mp4"
-    game_presets.render(source, final, start, length)
+    game_presets.render(source, final, start, length,has_audio=has_audio)
     actual = float(media_info(final)["format"]["duration"])
     if not game_presets.MIN_SECONDS <= actual <= game_presets.MAX_SECONDS:
         raise RuntimeError(f"Reel duration out of range: {actual:.2f}s")
     (output / "source.json").write_text(json.dumps({
-        "source": str(source), "game": game, "mode": "motion-and-audio",
+        "source": str(source), "game": game, "mode": "visual-motion",
         "start": start, "length": actual,
-        "selection_reason": "Motion and audio only", "ranking": ranking, "review_required": True,
+        "selection_reason": "Visual motion only", "ranking": ranking, "review_required": True,
         **cut_metadata(start, cue=ranking.get("first_cue_seconds")),
     }, indent=2), encoding="utf-8")
     return "highlight-needs-review", str(final)
@@ -492,7 +485,11 @@ def upload_priority_now(priority_paths, state_dir):
                 continue
             match = channel_uploads.match(videos, vid_path, title, media_info)
             if parts[2] == "Shorts":
-                title = youtube_upload.public_title(vid_path, game, meta_j)
+                try:
+                    title = youtube_upload.public_title(vid_path, game, meta_j)
+                except ValueError as exc:
+                    print(f"Short held (invalid title): {vid_path.name} ({exc})", flush=True)
+                    continue
                 match = match or channel_uploads.match(videos, vid_path, title, media_info)
             if match or fp in sent:
                 print(f"Skipping existing or possible duplicate: {vid_path.name}", flush=True)
@@ -506,7 +503,16 @@ def upload_priority_now(priority_paths, state_dir):
                 print(f"Skipping ineligible priority video: {vid_path.name}", flush=True)
                 continue
             tag = "".join(c for c in game.title() if c.isalnum())
-            desc = f"#{tag} #GamingHighlights" + (" #Shorts" if is_short else "")
+            if is_short:
+                try:
+                    desc = youtube_upload.short_description(vid_path, game, meta_j)
+                    content_modes.validate(youtube_upload.vertical_renderer.probe(vid_path),content_modes.mode_for(game))
+                    publication_gate.claim(vid_path,"priority",state_dir)
+                except (ValueError,publication_gate.Held) as exc:
+                    print(f"Short held: {exc}", flush=True)
+                    continue
+            else:
+                desc = f"#{tag} #GamingHighlights"
             print(f"Priority uploading: {vid_path.name} ({title})", flush=True)
             import httpx
             from google.auth.transport.requests import Request as GoogleAuthRequest
@@ -515,7 +521,10 @@ def upload_priority_now(priority_paths, state_dir):
             if not creds.valid:
                 creds.refresh(GoogleAuthRequest())
             headers = {"Authorization": f"Bearer {creds.token}", "Content-Type": "application/json; charset=UTF-8"}
-            body = {"snippet": {"title": title, "description": desc, "categoryId": "20"}, "status": {"privacyStatus": privacy}}
+            body = {
+                "snippet": {"title": title, "description": desc, "categoryId": "20"},
+                "status": {"privacyStatus": privacy, "selfDeclaredMadeForKids": False},
+            }
             fsize = vid_path.stat().st_size
             with httpx.Client(timeout=180.0) as hc:
                 init = hc.post(
@@ -639,7 +648,7 @@ def closed_delta_weeks(root, today, start, done, excluded, blocked, minimum_age,
 
 def upload_exclusions(state, config):
     meta = state.get("_meta", {})
-    trial_enabled = config.get("shorts_experiment") == shorts_inventory.TRIAL
+    trial_enabled = False  # Historical experiments remain readable, never enrolled.
     preview_only = {str(Path(name).resolve()).casefold() for name in config.get("preview_only", [])}
     excluded_paths = preview_only | {
         str(Path(name).resolve()).casefold() for name in config.get("never_upload", [])
@@ -701,6 +710,7 @@ def refresh_queue(output, state_dir, first_day=None):
     state = load_state(state_dir / LEDGER_FILENAME)
     _, _, _, excluded = upload_exclusions(state, config)
     paths = [Path(p).resolve() for p in config.get("priority_uploads") or []]
+    config["reserved_short_days"] = sorted(publication_gate.reserved(state_dir))
     entries = queued_videos.plan(state, config, output.resolve(), first_day or date.today(),
                                  excluded, lambda k, row: _is_priority(k, row, paths), shorts_only)
     queued_videos.sync(output.resolve(), state_dir, entries)
@@ -729,7 +739,7 @@ def _run_nightly(input_root, output_root, state_file, state, minimum_age, allow_
         raise ValueError("Invalid YouTube privacy setting")
     meta = state.setdefault("_meta", {})
     next_opening = int(meta.get("abyss_openings_assigned", 0))
-    trial_enabled = config.get("shorts_experiment") == shorts_inventory.TRIAL
+    trial_enabled = False  # Historical experiments remain readable, never enrolled.
     experiment_days = meta.setdefault("experiment_shorts_by_date", {}) if trial_enabled else {}
     preferred_abyss_opening = (
         analytics_feedback.preferred_opening(state_file.parent) if config.get("auto_apply_analytics") is True else None
@@ -777,7 +787,8 @@ def _run_nightly(input_root, output_root, state_file, state, minimum_age, allow_
     max_recordings = int(config.get("max_recordings_per_run", 2))
     if max_recordings < 0:
         raise ValueError("max_recordings_per_run must be zero or positive")
-    max_shorts = int(config.get("max_shorts_per_day", 3))
+    from clipsurge import env_config
+    max_shorts = env_config.max_shorts_per_day(int(config.get("max_shorts_per_day", 1) or 1))
     daily_shorts = meta.setdefault("shorts_by_date", {})
     shorts_created = shorts_uploaded = full_uploaded = 0
     pacific = ZoneInfo("America/Los_Angeles")
@@ -951,7 +962,7 @@ def _run_nightly(input_root, output_root, state_file, state, minimum_age, allow_
             if item.get("not_before_date", "") > today_key:
                 continue
             reel = item.get("reel")
-            if not reel:
+            if not reel or item.get("short_profile") != content_modes.PROFILE:
                 continue
             if not Path(reel).is_file():
                 if item.get("status") == "awaiting-upload":
@@ -977,11 +988,11 @@ def _run_nightly(input_root, output_root, state_file, state, minimum_age, allow_
                 item["full_youtube_id"] = parent["full_youtube_id"]
             if item.get("require_full_link") and not item.get("full_youtube_id"):
                 continue
-            upload_date = time.strftime("%Y-%m-%d")
+            upload_date = publication_gate.today()
             short_count = int(daily_shorts.get(upload_date, 0))
             if item.get("experiment") and experiment_days.get(upload_date, 0) >= 2:
                 continue
-            if max_shorts > 0 and short_count >= max_shorts:
+            if short_count >= max_shorts or not publication_gate.available("nightly",state_file.parent):
                 print("Daily Shorts limit reached.", flush=True)
                 break
             quota_day = datetime.now(pacific).date().isoformat()
@@ -1016,6 +1027,7 @@ def _run_nightly(input_root, output_root, state_file, state, minimum_age, allow_
                     Path(reel), item.get("game") or "Gaming", privacy,
                     full_video_id=item.get("full_youtube_id"),
                     session_uri=item.get("short_session"), save_session=save_short_session,
+                    state_dir=state_file.parent,
                 )
             except Exception as exc:
                 upload_failed = True
@@ -1334,26 +1346,6 @@ def _run_nightly(input_root, output_root, state_file, state, minimum_age, allow_
     if not input_root.is_dir():
         raise FileNotFoundError(input_root)
 
-    held_sources = set()
-    if trial_enabled and allow_upload:
-        inventory = None
-        try:
-            inventory = shorts_inventory.freeze(sys.modules[__name__], input_root, output_root,
-                                                 state_file.parent, state, excluded_paths, blocked_fps, minimum_age)
-            with media_worker():
-                plan = shorts_experiment.prepare(sys.modules[__name__], inventory,
-                                                state_file.parent / shorts_inventory.TRIAL, state)
-            shorts_experiment.enroll(sys.modules[__name__], inventory, plan, state, state_file, output_root,
-                                     today_key, weekly, excluded_paths, blocked_fps)
-            if not weekly:
-                publish_with_teasers()
-        except Exception as exc:
-            print(f"Experiment deferred: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
-            upload_failed = True
-            if inventory is None:
-                return 1
-            held_sources.update(inventory["sources"])
-
     known_fps = {
         item["fingerprint"]: item for item in state.values()
         if isinstance(item, dict) and item.get("fingerprint")
@@ -1386,6 +1378,9 @@ def _run_nightly(input_root, output_root, state_file, state, minimum_age, allow_
                         if failure["retry_date"] and failure["retry_date"] <= today_key:
                             due.append(source)
                         continue
+                if is_delta(source.relative_to(input_root).parts[0]) and re.search(
+                        r"(?i)\b(operations?|extraction)\b",str(source.relative_to(input_root)).replace("_"," ")):
+                    continue
                 yield source
         yield from due
 
@@ -1522,7 +1517,7 @@ def _run_nightly(input_root, output_root, state_file, state, minimum_age, allow_
         except OSError as exc:
             print(f"Skipping unavailable recording {relative}: {exc}", file=sys.stderr, flush=True)
             continue
-        if fp in blocked_fps or fp in held_sources:
+        if fp in blocked_fps:
             continue
         if fp in known_fps:
             if failures.pop(failure_key, None):
@@ -1569,6 +1564,21 @@ def _run_nightly(input_root, output_root, state_file, state, minimum_age, allow_
             continue
 
         game = top_folder
+        mappings = config.get("coop_voice_tracks",{})
+        if content_modes.mode_for(game,voice=game in mappings)==content_modes.COOP:
+            found -= 1
+            import coop_candidates
+            target = state_file.parent/"coop-review"/hashlib.sha256((fp+json.dumps(mappings.get(game),sort_keys=True)).encode()).hexdigest()[:16]
+            try:
+                if not (target/"candidates.json").exists():
+                    with media_worker():
+                        from clipsurge import env_config
+                        use_llm = env_config.head_shorts_editor_llm(config.get("head_shorts_editor_llm") is True)
+                        coop_candidates.stage(source,game,mappings.get(game),target,
+                                              use_llm=use_llm)
+            except Exception as exc:
+                print(f"Co-op source held for review ({type(exc).__name__}).",flush=True)
+            continue
         target = output_root / basename(game) / "Shorts" / today_key / (basename(source.stem)+"-"+uuid4().hex[:8])
         try:
             print(f"Creating Shorts from {relative}", flush=True)
@@ -1619,6 +1629,8 @@ def _run_nightly(input_root, output_root, state_file, state, minimum_age, allow_
                 }
             for item in records.values():
                 cut = youtube_upload.reel_metadata(item["reel"])
+                if item["reel"]:
+                    item["short_profile"] = content_modes.PROFILE
                 item.update({field: cut.get(field) for field in analytics_feedback.CUT_FIELDS})
             if weekly and is_delta(game):
                 record["weekly_hits"] = cached_hits[source.resolve()]

@@ -1,0 +1,230 @@
+[
+  {
+    "file": "sfx/impact/vine_boom.wav",
+    "kind": "sfx",
+    "source": "Downloads (bithuh-vine-boom-392646.mp3)",
+    "author": "bithuh",
+    "status": "ok",
+    "duration_sec": 1.21,
+    "sample_rate": 48000,
+    "channels": 2
+  },
+  {
+    "file": "sfx/impact/bass_thud.wav",
+    "kind": "sfx",
+    "source": "Downloads (dragon-studio-thud-sound-effect-405470.mp3)",
+    "author": "DRAGON-STUDIO",
+    "status": "ok",
+    "duration_sec": 2.2,
+    "sample_rate": 48000,
+    "channels": 2
+  },
+  {
+    "file": "sfx/comedy/cartoon_bonk.wav",
+    "kind": "sfx",
+    "source": "Downloads (chisper-cartoon-bonk-head-hit-645333.mp3)",
+    "author": "chisper",
+    "status": "ok",
+    "duration_sec": 0.67,
+    "sample_rate": 48000,
+    "channels": 2
+  },
+  {
+    "file": "sfx/comedy/record_scratch.wav",
+    "kind": "sfx",
+    "source": "Downloads (freesound_community-record_scratch-108233.mp3)",
+    "author": "freesound_community",
+    "status": "ok",
+    "duration_sec": 1.49,
+    "sample_rate": 48000,
+    "channels": 2
+  },
+  {
+    "file": "sfx/comedy/windows_error.wav",
+    "kind": "sfx",
+    "source": "Downloads (freesound_community-windows-error-sound-effect-35894.mp3)",
+    "author": "freesound_community",
+    "status": "ok",
+    "duration_sec": 0.57,
+    "sample_rate": 48000,
+    "channels": 2
+  },
+  {
+    "file": "sfx/ui/bubble_pop.wav",
+    "kind": "sfx",
+    "source": "Downloads (dragon-studio-pop-402324.mp3)",
+    "author": "DRAGON-STUDIO",
+    "status": "ok",
+    "duration_sec": 0.55,
+    "sample_rate": 48000,
+    "channels": 2
+  },
+  {
+    "file": "sfx/transitions/simple_whoosh.wav",
+    "kind": "sfx",
+    "source": "Downloads (dragon-studio-simple-whoosh-382724.mp3)",
+    "author": "DRAGON-STUDIO",
+    "status": "ok",
+    "duration_sec": 0.52,
+    "sample_rate": 48000,
+    "channels": 2
+  },
+  {
+    "file": "sfx/impact/desi_dramatic_hit.wav",
+    "kind": "sfx",
+    "source": "https://cdn.pixabay.com/audio/2025/05/31/audio_be1e4daf3e.mp3",
+    "title": "Cinematic Impact Boom 05",
+    "author": "Universfield",
+    "duration_sec": 2.02,
+    "sample_rate": 48000,
+    "channels": 2,
+    "status": "ok"
+  },
+  {
+    "file": "sfx/comedy/fail_trombone.wav",
+    "kind": "sfx",
+    "source": "https://cdn.pixabay.com/audio/2025/08/03/audio_4f0ce1aeca.mp3",
+    "title": "Fail Trumpet 02",
+    "author": "Universfield",
+    "duration_sec": 1.94,
+    "sample_rate": 48000,
+    "channels": 2,
+    "status": "ok"
+  },
+  {
+    "file": "sfx/comedy/indian_tabla_comedy.wav",
+    "kind": "sfx",
+    "source": "https://cdn.pixabay.com/audio/2024/08/07/audio_55618d1254.mp3",
+    "title": "funny african tabla",
+    "author": "RibhavAgrawal",
+    "duration_sec": 2.11,
+    "sample_rate": 48000,
+    "channels": 2,
+    "status": "ok"
+  },
+  {
+    "file": "sfx/comedy/indian_sitar_twang.wav",
+    "kind": "sfx",
+    "source": "https://cdn.pixabay.com/audio/2022/03/15/audio_2a3a03f1d9.mp3",
+    "title": "Sitar 01",
+    "author": "freesound_community",
+    "duration_sec": 1.38,
+    "sample_rate": 48000,
+    "channels": 2,
+    "status": "ok"
+  },
+  {
+    "file": "sfx/comedy/indian_dhol_stinger.wav",
+    "kind": "sfx",
+    "source": "https://cdn.pixabay.com/audio/2024/10/02/audio_f93a21db81.mp3",
+    "title": "Dhol Dholak Drum Sound BGM",
+    "author": "thejenishghaadiya_",
+    "duration_sec": 2.2,
+    "sample_rate": 48000,
+    "channels": 2,
+    "status": "ok"
+  },
+  {
+    "file": "sfx/ui/crisp_click.wav",
+    "kind": "sfx",
+    "source": "https://cdn.pixabay.com/audio/2025/05/29/audio_ea96cedc40.mp3",
+    "title": "Mouse Click",
+    "author": "Universfield",
+    "duration_sec": 0.6,
+    "sample_rate": 48000,
+    "channels": 2,
+    "status": "ok"
+  },
+  {
+    "file": "sfx/ui/desi_bell_ding.wav",
+    "kind": "sfx",
+    "source": "https://cdn.pixabay.com/audio/2026/01/24/audio_f7ed9fb119.mp3",
+    "title": "Ding SFX",
+    "author": "DRAGON-STUDIO",
+    "duration_sec": 1.7,
+    "sample_rate": 48000,
+    "channels": 2,
+    "status": "ok"
+  },
+  {
+    "file": "sfx/transitions/fast_swoosh.wav",
+    "kind": "sfx",
+    "source": "https://cdn.pixabay.com/audio/2022/08/24/audio_4b5d7c0bb9.mp3",
+    "title": "Fast Whoosh",
+    "author": "StudioKolomna",
+    "duration_sec": 0.94,
+    "sample_rate": 48000,
+    "channels": 2,
+    "status": "ok"
+  },
+  {
+    "file": "sfx/transitions/glitch_whoosh.wav",
+    "kind": "sfx",
+    "source": "https://cdn.pixabay.com/audio/2025/07/22/audio_14d458d032.mp3",
+    "title": "Glitch FX Transitions 9",
+    "author": "SOULFULJAMTRACKS",
+    "duration_sec": 1.5,
+    "sample_rate": 48000,
+    "channels": 2,
+    "status": "ok"
+  },
+  {
+    "file": "bgm/comedy/comedy_quirky_upbeat.mp3",
+    "kind": "bgm",
+    "source": "https://cdn.pixabay.com/audio/2026/11/22/audio_99ba65bc21.mp3",
+    "title": "Comedy",
+    "author": "The_Mountain",
+    "duration_sec": 84.69,
+    "sample_rate": 48000,
+    "channels": 2,
+    "early_0_10s_mean_db": -19.8,
+    "status": "ok"
+  },
+  {
+    "file": "bgm/comedy/quirky_coop_groove.mp3",
+    "kind": "bgm",
+    "source": "https://cdn.pixabay.com/audio/2026/10/07/audio_979ec418f7.mp3",
+    "title": "Quirky - Quirky Music",
+    "author": "MaksymMalko",
+    "duration_sec": 81.27,
+    "sample_rate": 48000,
+    "channels": 2,
+    "early_0_10s_mean_db": -18.5,
+    "status": "ok"
+  },
+  {
+    "file": "bgm/action/action_pulsating_knockout.mp3",
+    "kind": "bgm",
+    "source": "https://cdn.pixabay.com/audio/2026/11/22/audio_1435a56a10.mp3",
+    "title": "Pulsating Knockout",
+    "author": "Rockot",
+    "duration_sec": 65.44,
+    "sample_rate": 48000,
+    "channels": 2,
+    "early_0_10s_mean_db": -15.7,
+    "status": "ok"
+  },
+  {
+    "file": "bgm/action/action_electronic_chase.mp3",
+    "kind": "bgm",
+    "source": "https://cdn.pixabay.com/audio/2026/02/09/audio_2979668e26.mp3",
+    "title": "Fast Electronic Chase Beat",
+    "author": "DesiFreeMusic",
+    "duration_sec": 157.08,
+    "sample_rate": 48000,
+    "channels": 2,
+    "early_0_10s_mean_db": -18.7,
+    "status": "ok"
+  },
+  {
+    "file": "bgm/action/action_final_stand.mp3",
+    "kind": "bgm",
+    "source": "Downloads (Final Stand.mp3)",
+    "author": "local-download",
+    "duration_sec": 179.07,
+    "sample_rate": 48000,
+    "channels": 2,
+    "early_0_10s_mean_db": -16.4,
+    "status": "ok"
+  }
+]

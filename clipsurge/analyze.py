@@ -302,6 +302,14 @@ def _transcribe_parts(model, wav, jobdir, kw, name, T, log):
 
 ACTIVE = {}          # what is loaded right now (read by the "Loaded models" page)
 
+def transcribe_coop(video, tracks, device="cuda"):
+    """Use an explicit two-player mapping without reusing mixed-audio caches."""
+    from GameplayAutomation.tools import voice_analysis
+    if 0 in tracks.values():
+        raise ValueError("Stream zero is reserved for gameplay")
+    return voice_analysis.transcribe(video,tracks,device)
+
+
 def transcribe(video, jobdir, log, T=None, duration=None, lang_req=None, model_req=None):
     jobdir = Path(jobdir)
     checked_source(jobdir, video)
@@ -965,12 +973,55 @@ def _title(c):
     first = re.split(r"(?<=[.!?])\s", t)[0]
     return (first[:70] + "...") if len(first) > 72 else first
 
+def _llm_rate_path_b(cands, mode, log, brief):
+    from GameplayAutomation.tools import head_shorts_editor
+    content_mode = brief.get("content_mode") or mode
+    game = brief.get("game") or ("Delta Force" if content_mode == "solo_silent" else "Gameplay")
+    video_path = brief.get("video_path")
+    out = {}
+    for i, c in enumerate(cands):
+        start_s = float(c.get("start", c.get("s", 0.0)))
+        end_s = float(c.get("end", c.get("e", start_s)))
+        seg = [{"start": start_s, "end": end_s,
+                "text": c.get("text", "")[:1500]}]
+        frames = [str(c["visual"])] if c.get("visual") else None
+        ev = head_shorts_editor.evaluate_candidate(
+            mode=content_mode,
+            game=game,
+            transcript_segments=seg,
+            frame_notes=frames,
+            source_duration=brief.get("source_duration"),
+            video_path=video_path,
+            window_start=start_s if video_path else None,
+            window_end=end_s if (video_path and end_s > start_s) else None,
+            role="vision" if video_path else "rating",
+        )
+        if ev.get("status") != "ok":
+            log(f"Head Shorts Editor {ev.get('status')} for candidate {i}: {ev.get('reason')}")
+            continue
+        res = ev["result"]
+        score_100 = round(res["scores"]["overall_score"] * 10) if res["decision"] == "APPROVE" else min(
+            49, round(res["scores"]["overall_score"] * 5)
+        )
+        out[i] = {
+            "id": i,
+            "score": score_100,
+            "title": res.get("youtube_title") or "",
+            "hashtags": res.get("hashtags") or [],
+            "idea": res.get("top_hook_text") or "",
+            "editorial": res,
+        }
+    return out
+
+
 def _llm_rate(cands, mode, log, brief=None):
     if not settings.get()["features"]["llm_rating"]:
         return {}
     if not llm.model_id("rating"):
         log("No AI model connected: using audio + speech scoring only")
         return {}
+    if brief and (brief.get("head_shorts_editor") is True or brief.get("content_mode") in {"coop_hindi", "solo_silent"}):
+        return _llm_rate_path_b(cands, mode, log, brief)
     p = llm.provider("rating")
     log(f"Rating moments with {p['name']}...")
     items = [{"id": i, "text": c["text"][:500], **({"visual": c["visual"]} if c.get("visual") else {})} for i, c in enumerate(cands)]

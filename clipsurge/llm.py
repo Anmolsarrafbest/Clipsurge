@@ -1,9 +1,37 @@
 # Copyright (c) 2026 unlimitedera. All Rights Reserved.
 """Model connections: any OpenAI-compatible endpoint (LM Studio, Ollama, llama.cpp, vLLM,
 OpenRouter, OpenAI, or an agent that exposes /v1/chat/completions). Always optional."""
-import json, re, time
+import json, re, threading, time
 import httpx
-from . import settings
+from . import env_config, settings
+
+
+class RateLimitError(RuntimeError):
+    """Raised when the LLM endpoint responds with HTTP 429 or the per-run cap is hit."""
+
+
+_req_lock = threading.Lock()
+_req_count = 0
+
+
+def reset_request_budget():
+    global _req_count
+    with _req_lock:
+        _req_count = 0
+
+
+def requests_used():
+    with _req_lock:
+        return _req_count
+
+
+def _consume_request_budget():
+    global _req_count
+    cap = env_config.llm_max_requests_per_run()
+    with _req_lock:
+        if _req_count >= cap:
+            raise RateLimitError(f"LLM_MAX_REQUESTS_PER_RUN limit reached ({cap})")
+        _req_count += 1
 
 PRESETS = {
     "lmstudio": {"name": "LM Studio (local)", "base_url": "http://127.0.0.1:1234/v1"},
@@ -50,7 +78,29 @@ def test(p):
         out["error"] = f"Model call failed ({type(e).__name__}: {str(e)[:80]})"
     return out
 
+def _env_provider(role="rating"):
+    base_url = env_config.llm_base_url()
+    model = env_config.llm_model(role)
+    if not base_url and not model:
+        return None
+    if not base_url:
+        return None
+    return {
+        "id": "env",
+        "name": "ENV OpenAI-compatible",
+        "kind": "openai" if "openai.com" in base_url.lower() else ("gemini" if "googleapis.com" in base_url.lower() else "custom"),
+        "base_url": base_url,
+        "api_key": env_config.llm_api_key(),
+        "model": model,
+        "enabled": True,
+        "from_env": True,
+    }
+
+
 def provider(role="rating"):
+    env_p = _env_provider(role)
+    if env_p is not None:
+        return env_p
     ai = settings.get()["ai"]
     provs = [p for p in ai["providers"] if p.get("enabled") and p.get("base_url")]
     want = ai["roles"].get(role) or ""
@@ -59,10 +109,18 @@ def provider(role="rating"):
             return p
     return provs[0] if provs else None
 
+def _is_remote_missing_key(p):
+    if not p or not p.get("from_env"):
+        return False
+    url = (p.get("base_url") or "").lower()
+    is_local = "localhost" in url or "127.0.0.1" in url
+    return (not is_local) and not (p.get("api_key") or "").strip()
+
+
 def model_id(role="rating"):
     """Name of the model that would answer, or None when nothing is reachable."""
     p = provider(role)
-    if not p:
+    if not p or _is_remote_missing_key(p):
         return None
     if p.get("model"):
         return p["model"]   # typed by the user: trust it, calls fail softly if wrong
@@ -72,15 +130,21 @@ def model_id(role="rating"):
     except Exception:
         return None
 
-def _chat(p, mid, messages, max_tokens, temperature=0.3):
+def _chat(p, mid, messages, max_tokens, temperature=0.3, timeout=None):
     """Chat call. Asks reasoning models (Qwen, etc.) not to think out loud: otherwise they spend the
     whole token budget on hidden reasoning and return an empty answer. Retries without the hint
-    for servers that reject it."""
+    for servers that reject it. Never retries HTTP 429; raises RateLimitError instead."""
+    _consume_request_budget()
     url = p["base_url"].rstrip("/") + "/chat/completions"
+    t_sec = timeout if timeout is not None else env_config.llm_timeout_sec(30)
     body = {"model": mid, "temperature": temperature, "max_tokens": max_tokens, "messages": messages}
-    r = httpx.post(url, headers=_headers(p), timeout=180, json={**body, "reasoning_effort": "none"})
+    r = httpx.post(url, headers=_headers(p), timeout=t_sec, json={**body, "reasoning_effort": "none"})
+    if r.status_code == 429:
+        raise RateLimitError("HTTP 429 rate limited")
     if r.status_code == 400:
-        r = httpx.post(url, headers=_headers(p), timeout=180, json=body)
+        r = httpx.post(url, headers=_headers(p), timeout=t_sec, json=body)
+        if r.status_code == 429:
+            raise RateLimitError("HTTP 429 rate limited")
     r.raise_for_status()
     return r.json()["choices"][0]["message"]["content"] or ""
 
@@ -130,15 +194,31 @@ def stream_chat(messages, role="rating", max_tokens=1400, temperature=0.6):
     except Exception as e:
         yield f"The model call failed ({type(e).__name__}: {str(e)[:120]})"
 
+def _parse_json_reply(txt):
+    txt = re.sub(r"<think>.*?</think>", "", txt or "", flags=re.S).strip()
+    m = re.search(r"(\[.*\]|\{.*\})", txt, flags=re.S)
+    return json.loads(m.group(1)) if m else None
+
+
 def chat_json(system, user, max_tokens=2000, role="rating"):
     p = provider(role)
     mid = model_id(role)
-    if not p or not mid:
+    if not p or not mid or _is_remote_missing_key(p):
         return None
     try:
         txt = _chat(p, mid, [{"role": "system", "content": system}, {"role": "user", "content": user}], max_tokens)
-        txt = re.sub(r"<think>.*?</think>", "", txt, flags=re.S).strip()
-        m = re.search(r"(\[.*\]|\{.*\})", txt, flags=re.S)
-        return json.loads(m.group(1)) if m else None
+        return _parse_json_reply(txt)
+    except RateLimitError:
+        raise
     except Exception:
         return None
+
+
+def chat_multimodal_json(system, user_content, max_tokens=2000, role="vision"):
+    """OpenAI-compatible multimodal chat returning parsed JSON. Raises RateLimitError on HTTP 429/cap."""
+    p = provider(role)
+    mid = model_id(role)
+    if not p or not mid or _is_remote_missing_key(p):
+        return None
+    txt = _chat(p, mid, [{"role": "system", "content": system}, {"role": "user", "content": user_content}], max_tokens)
+    return _parse_json_reply(txt)

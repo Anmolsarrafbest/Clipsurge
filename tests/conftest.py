@@ -15,6 +15,10 @@ def _isolated(monkeypatch, tmp_path):
     import sys
     if "run_gameplay" in sys.modules:
         monkeypatch.setattr(sys.modules["run_gameplay"], "read_channel_uploads", lambda: {})
+    monkeypatch.setenv("MAX_SHORTS_PER_DAY", "1")
+    monkeypatch.setenv("HEAD_SHORTS_EDITOR_LLM", "false")
+    monkeypatch.setenv("VISUAL_REVIEW_MODE", "api")
+    monkeypatch.setenv("LLM_API_KEY", "")
     monkeypatch.setattr(analyze, "_llm_rate", lambda *a, **k: {})
     monkeypatch.setattr(learn, "apply", lambda *a, **k: None)
     monkeypatch.setattr(llm, "model_id", lambda role="rating": None)
