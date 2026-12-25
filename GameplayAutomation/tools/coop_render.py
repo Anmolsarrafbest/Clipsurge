@@ -76,6 +76,11 @@ def plan(story, cold_open=False):
 
 def render(story, dest, cold_open=False, *, sounds_dir=None, transitions_dir=None, history_path=None):
     cuts, caps = plan(story, cold_open)
+    if __package__:
+        from . import split_layout
+    else:
+        import split_layout
+    cuts = split_layout.expand_cuts_by_layout(cuts)
     editorial = story.get("editorial") if isinstance(story.get("editorial"), dict) else {}
     return vertical_renderer.render(
         cuts,

@@ -29,6 +29,11 @@ def _valid_coop_payload(**overrides):
             "overall_score": 8.5,
         },
         "estimated_final_duration_sec": 22.0,
+        "visual_peak": {
+            "action_starts": "00:10.5",
+            "peak_timestamp": "00:28.0",
+            "description": "Both players crash through the jail door in split-screen",
+        },
         "segments": [
             {"start": "00:10.0", "end": "00:22.0", "purpose": "hook", "camera_mode": "single_player_focus"},
             {"start": "00:25.0", "end": "00:35.0", "purpose": "punchline", "camera_mode": "stacked_split"},
@@ -57,6 +62,11 @@ def _valid_solo_payload(**overrides):
             "overall_score": 8.5,
         },
         "estimated_final_duration_sec": 12.5,
+        "visual_peak": {
+            "action_starts": "01:02.5",
+            "peak_timestamp": "01:09.0",
+            "description": "Tank shell hits enemy chopper mid-air",
+        },
         "segments": [
             {"start": "01:02.0", "end": "01:14.5", "purpose": "hook", "camera_mode": "center_crop"},
         ],
@@ -81,8 +91,10 @@ def test_system_prompt_contains_core_contract():
         "18–28 seconds (hard cap: 32s)",
         "10–16 seconds (hard cap: 18s)",
         "NEVER write hooks about extraction, loot, or Operations mode",
-        "overall_score < 8.0",
-        "hook_0_to_2s < 8",
+        "overall_score < 6.8",
+        "hook_0_to_2s < 6",
+        "overall_score < 7.5",
+        "hook_0_to_2s < 7",
         "top_hook_text",
         "silent_callouts",
         "split_screen_windows",
@@ -121,20 +133,29 @@ def test_validate_approves_coop_and_solo_with_metadata_normalization():
 
 def test_validate_recomputes_score_and_enforces_hook_gate():
     lying_avg = _valid_coop_payload(scores={
-        "hook_0_to_2s": 9, "visual_clarity_muted": 9, "pacing_brevity": 6, "replay_or_comment_bait": 7,
+        "hook_0_to_2s": 7, "visual_clarity_muted": 7, "pacing_brevity": 6, "replay_or_comment_bait": 6,
         "overall_score": 9.5,
     })
     res = editor.validate_decision(lying_avg, mode="coop_hindi", game="A Way Out")
     assert res["decision"] == "REJECT"
-    assert res["scores"]["overall_score"] == 7.75
+    assert res["scores"]["overall_score"] == 6.5
 
     weak_hook = _valid_coop_payload(scores={
-        "hook_0_to_2s": 7, "visual_clarity_muted": 10, "pacing_brevity": 10, "replay_or_comment_bait": 10,
-        "overall_score": 9.25,
+        "hook_0_to_2s": 5, "visual_clarity_muted": 10, "pacing_brevity": 10, "replay_or_comment_bait": 10,
+        "overall_score": 8.75,
     })
     res2 = editor.validate_decision(weak_hook, mode="coop_hindi", game="A Way Out")
     assert res2["decision"] == "REJECT"
     assert "hook_0_to_2s" in res2["reject_reason"]
+
+    # Calibrated solo_silent stays strict at >= 7.5 and hook >= 7
+    weak_solo = _valid_solo_payload(scores={
+        "hook_0_to_2s": 7, "visual_clarity_muted": 7, "pacing_brevity": 7, "replay_or_comment_bait": 7,
+        "overall_score": 7.0,
+    })
+    res3 = editor.validate_decision(weak_solo, mode="solo_silent", game="Delta Force", source_duration=120.0)
+    assert res3["decision"] == "REJECT"
+    assert res3["scores"]["overall_score"] == 7.0
 
 
 @pytest.mark.parametrize("mode,game,segs,est", [
@@ -148,6 +169,7 @@ def test_validate_enforces_duration_bounds(mode, game, segs, est):
     base = _valid_coop_payload() if mode == "coop_hindi" else _valid_solo_payload()
     base["segments"] = segs
     base["estimated_final_duration_sec"] = est
+    base["visual_peak"] = {"action_starts": "00:00.5", "peak_timestamp": "00:04.0", "description": "Action peak frame"}
     res = editor.validate_decision(base, mode=mode, game=game)
     assert res["decision"] == "REJECT"
 
@@ -334,3 +356,87 @@ def test_upload_priority_now_holds_forbidden_delta_force_without_claiming_slot(t
     out = capsys.readouterr().out
     assert "Short held (invalid title)" in out
     assert publication_gate.available("priority", state_dir)
+
+
+def test_visual_peak_required_before_segments_and_blocks_short61_failure():
+    # Schema must require visual_peak (with MM:SS.s fields) BEFORE segments.
+    assert editor.SYSTEM_PROMPT.index('"visual_peak"') < editor.SYSTEM_PROMPT.index('"segments"')
+    assert '"action_starts": "MM:SS.s"' in editor.SYSTEM_PROMPT
+    assert '"peak_timestamp": "MM:SS.s"' in editor.SYSTEM_PROMPT
+
+    # 1. Missing visual_peak -> REJECT
+    missing = _valid_coop_payload()
+    missing.pop("visual_peak", None)
+    res_missing = editor.validate_decision(missing, mode="coop_hindi", game="A Way Out")
+    assert res_missing["decision"] == "REJECT"
+    assert "visual_peak" in res_missing["reject_reason"]
+
+    # 2. Colon-less MMSS.s float (1915.5 -> 19:15.5 = 1155.5s) normalized safely inside window
+    assert editor.parse_peak_timecode(1915.5, window_start=1133.7, window_end=1167.9) == 1155.5
+
+    # 3. Lazy first-tile lead-in auto-salvages via front-trim and shifts sfx_events accordingly
+    lazy_lead = _valid_coop_payload(
+        visual_peak={
+            "action_starts": "00:14.0",
+            "peak_timestamp": "00:29.0",
+            "description": "Truck launches off log ramp and flips upside down",
+        },
+        segments=[
+            {"start": "00:08.0", "end": "00:34.0", "purpose": "hook", "camera_mode": "stacked_split"},
+        ],
+        estimated_final_duration_sec=26.0,
+        sfx_events=[{"relative_sec": 21.0, "category": "impact", "cue": "thud"}],
+    )
+    res_salvaged = editor.validate_decision(
+        lazy_lead, mode="coop_hindi", game="A Way Out", window_start=8.0, window_end=35.0
+    )
+    assert res_salvaged["decision"] == "APPROVE"
+    # Front-trimmed from 8.0s to max(8.0, 14.0 - 2.0) = 12.0s (4.0s removed)
+    assert res_salvaged["segments"][0]["start_sec"] == 12.0
+    assert res_salvaged["estimated_final_duration_sec"] == 22.0
+    assert res_salvaged["visual_peak"]["auto_trimmed_lead_sec"] == 4.0
+    assert res_salvaged["visual_peak"]["peak_relative_sec"] == 17.0
+    assert res_salvaged["sfx_events"][0]["relative_sec"] == 17.0
+
+    # 4. Deleted middle cuts out peak_timestamp (19:12.4) -> REJECT
+    cut_peak = _valid_coop_payload(
+        visual_peak={
+            "action_starts": "18:55.0",
+            "peak_timestamp": "19:12.4",
+            "description": "Truck launches off the log ramp",
+        },
+        segments=[
+            {"start": "18:53.7", "end": "19:04.0", "purpose": "hook", "camera_mode": "stacked_split"},
+            {"start": "19:15.5", "end": "19:27.9", "purpose": "punchline", "camera_mode": "stacked_split"},
+        ],
+        estimated_final_duration_sec=22.7,
+    )
+    res_cut = editor.validate_decision(cut_peak, mode="coop_hindi", game="A Way Out")
+    assert res_cut["decision"] == "REJECT"
+    assert "omit visual_peak" in res_cut["reject_reason"]
+
+    # 5. Impact thud at 4.5s when peak is at 14.0s in edited timeline -> REJECT
+    bad_sfx = _valid_coop_payload(
+        visual_peak={
+            "action_starts": "00:10.5",
+            "peak_timestamp": "00:27.0",
+            "description": "Truck upside down mid-air",
+        },
+        sfx_events=[{"relative_sec": 4.5, "category": "impact", "cue": "thud"}],
+    )
+    res_sfx = editor.validate_decision(bad_sfx, mode="coop_hindi", game="A Way Out")
+    assert res_sfx["decision"] == "REJECT"
+    assert "impact" in res_sfx["reject_reason"]
+
+    # 6. Valid peak + tight lead-in + aligned impact SFX -> APPROVE with computed peak_relative_sec
+    good = _valid_coop_payload(
+        visual_peak={
+            "action_starts": "00:11.0",
+            "peak_timestamp": "00:27.0",
+            "description": "Truck upside down mid-air",
+        },
+        sfx_events=[{"relative_sec": 14.2, "category": "impact", "cue": "thud"}],
+    )
+    res_good = editor.validate_decision(good, mode="coop_hindi", game="A Way Out")
+    assert res_good["decision"] == "APPROVE"
+    assert res_good["visual_peak"]["peak_relative_sec"] == 14.0

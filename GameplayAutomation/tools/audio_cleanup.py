@@ -51,11 +51,19 @@ def _clear_cuda_cache() -> None:
         pass
 
 
-def build_remix_command(vocals_wav: Path, no_vocals_wav: Path, track2_wav: Path | None, output_wav: Path) -> list[str]:
+def build_remix_command(
+    vocals_wav: Path,
+    no_vocals_wav: Path,
+    track2_wav: Path | None,
+    output_wav: Path,
+    *,
+    auto_gain_db: float = 0.0,
+) -> list[str]:
     """Build FFmpeg command restoring friend vocals, ducking Track-1 background by -5 dB, and remixing Track 2."""
     inputs = ["-i", str(vocals_wav), "-i", str(no_vocals_wav)]
+    gain_part = f"volume={min(16.0, max(0.0, float(auto_gain_db))):.1f}dB," if auto_gain_db > 0.0 else ""
     filters = [
-        f"[0:a]{VOCAL_FILTER},aresample=48000,aformat=channel_layouts=stereo,asplit[voc][key]",
+        f"[0:a]{gain_part}{VOCAL_FILTER},aresample=48000,aformat=channel_layouts=stereo,asplit[voc][key]",
         "[1:a]aresample=48000,aformat=channel_layouts=stereo[bg_raw]",
         # Duck non-vocal gameplay/noise bed by roughly -5 dB while friend speech is active.
         "[bg_raw][key]sidechaincompress=threshold=0.05:ratio=3:attack=10:release=180:makeup=1:level_sc=1[bg_duck_tmp]",
@@ -129,7 +137,7 @@ def cleanup_track1_clip(
         HF_CACHE.mkdir(parents=True, exist_ok=True)
         demucs_env = {**os.environ, "TORCH_HOME": str(MODEL_CACHE), "HF_HOME": str(HF_CACHE)}
         subprocess.run(
-            [sys.executable, "-m", "demucs", "--two-stems=vocals", "-n", demucs_model, "-o", str(sep_dir), str(t1_wav)],
+            [sys.executable, "-m", "demucs", "--two-stems=vocals", "--segment", "7", "-n", demucs_model, "-o", str(sep_dir), str(t1_wav)],
             check=True, timeout=600, env=demucs_env,
         )
         vocals = sep_dir / demucs_model / "track1" / "vocals.wav"

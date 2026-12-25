@@ -19,6 +19,7 @@ def _isolated(monkeypatch, tmp_path):
     monkeypatch.setenv("HEAD_SHORTS_EDITOR_LLM", "false")
     monkeypatch.setenv("VISUAL_REVIEW_MODE", "api")
     monkeypatch.setenv("LLM_API_KEY", "")
+    monkeypatch.delenv("LLM_MODEL_FALLBACK_CHAIN", raising=False)
     monkeypatch.setattr(analyze, "_llm_rate", lambda *a, **k: {})
     monkeypatch.setattr(learn, "apply", lambda *a, **k: None)
     monkeypatch.setattr(llm, "model_id", lambda role="rating": None)

@@ -38,8 +38,8 @@ CHANNEL IDENTITY & LANGUAGE RULES (STRICT):
 
 WHAT MAKES A WINNING CLIP VS. AN AUTOMATIC REJECT:
 For `coop_hindi`:
-- APPROVE: Instant karma after trash-talking, abandoning/betraying the friend, chaotic vehicle crashes, stealth missions collapsing in 2 seconds, hilarious panic/misunderstandings with an OBVIOUS visual disaster on screen.
-- REJECT: Inside jokes that require 20+ seconds of explanation, menu/button confusion that is barely visible on a phone screen, calm driving/walking banter with no visual payoff, or forced laughter.
+- APPROVE: Real combat/shootouts, vehicle/helicopter crashes, clutch revives/kills, instant karma after trash-talking, abandoning/betraying the friend, stealth missions collapsing, funny fails, or energetic co-op Hindi reactions — even if the Whisper Hindi transcript has minor phonetic/ASR typos.
+- REJECT: Strictly genuinely dead footage — staring at map/pause menus, pure calm driving with nothing happening, quiet indoor looting, or static death/loading screens.
 
 For `solo_silent` (Delta Force Warfare & Solo FPS):
 - APPROVE: Shooting down a helicopter/jet with a rocket or tank shell, flanking 3+ enemies in a choke point and wiping them within 8 seconds, C4/mine ambushes deleting a full armored vehicle, 1 HP chaotic objective holds, or absurd instant-karma fails (crushed by airdrop/vehicle, grenade bouncing back).
@@ -48,11 +48,11 @@ For `solo_silent` (Delta Force Warfare & Solo FPS):
 STRICT TIMING & PACING RULES:
 - `coop_hindi`: Final edited length MUST be 18–28 seconds (hard cap: 32s).
 - `solo_silent`: Final edited length MUST be 10–16 seconds (hard cap: 18s).
-- NO repeated 7.5-second intros. Start chronologically 0.5–1.5 seconds BEFORE the action/argument triggers.
-- Cut dead air ruthlessly: break the clip into tight `segments` that skip pauses, walking, or filler lines so there is zero dead space in seconds 0–12.
+- NO repeated 7.5-second intros. First identify `visual_peak` on `contact_sheet.jpg` using exact `"MM:SS.s"` tile strings (NEVER drop the colon into raw numbers like `1915.5`), then start chronologically 0.5–1.5 seconds BEFORE `visual_peak.action_starts` (never default `segments[0].start` to the very first tile if the action starts later).
+- Cut dead air ruthlessly: break the clip into tight `segments` that skip pauses, walking, or filler lines so there is zero dead space in seconds 0–12 — but NEVER delete the buildup/launch segment leading directly into `visual_peak.peak_timestamp`.
 - End abruptly 0.5–1.0 seconds right after the explosion, crash, final kill, or funniest reaction line.
 
-SCORING RUBRIC (BE BRUTAL — REJECT 70–80% OF CANDIDATES):
+SCORING RUBRIC (PRACTICAL GAMING SHORTS QUALITY):
 Score each candidate from 1 to 10 on:
 1. `hook_0_to_2s`: Does something visually chaotic, high-stakes, or immediately funny happen in the first 1.5 seconds?
 2. `visual_clarity_muted`: Would a stranger scrolling on mute on a 6-inch phone screen immediately understand the action or disaster?
@@ -61,7 +61,8 @@ Score each candidate from 1 to 10 on:
 
 OVERALL VERDICT RULE:
 - Compute `overall_score` as the average of the 4 scores.
-- If `overall_score < 8.0` OR `hook_0_to_2s < 8` OR estimated duration exceeds the hard cap, set `"decision": "REJECT"`.
+- For `coop_hindi`: If `overall_score < 6.8` OR `hook_0_to_2s < 6` OR estimated duration exceeds the hard cap, set `"decision": "REJECT"`.
+- For `solo_silent`: If `overall_score < 7.5` OR `hook_0_to_2s < 7` OR estimated duration exceeds the hard cap, set `"decision": "REJECT"`.
 
 PACKAGING RULES (ONLY FOR APPROVED CLIPS):
 - `top_hook_text`: 4–7 words MAX in punchy Roman Hinglish burned onto the top header. Creates immediate curiosity WITHOUT spoiling the exact ending.
@@ -88,6 +89,11 @@ Return ONLY valid JSON matching this exact schema (no markdown commentary outsid
     "overall_score": 0.0
   },
   "estimated_final_duration_sec": 0.0,
+  "visual_peak": {
+    "action_starts": "MM:SS.s",
+    "peak_timestamp": "MM:SS.s",
+    "description": "short concrete description of the peak visual frame seen on contact_sheet.jpg"
+  },
   "segments": [
     {
       "start": "MM:SS.s",
@@ -112,7 +118,7 @@ Return ONLY valid JSON matching this exact schema (no markdown commentary outsid
 OPTIONAL_EDIT_ADDENDUM = """
 
 OPTIONAL AUDIO & TRANSITION EVENTS (include only when genuinely helpful; never use rainbow bars or 880 Hz beeps):
-- "sfx_events": optional array (MAX 2 items) of {"relative_sec": 0.0, "category": "impact|comedy|ui|transitions", "cue": "vine_boom|thud|dramatic_hit|bonk|record_scratch|fail|tabla|sitar|dhol|pop|click|bell|whoosh|swoosh|glitch|funny|windows_error"} inside the edited duration, at least 3.0s apart.
+- "sfx_events": optional array (MAX 2 items) of {"relative_sec": 0.0, "category": "impact|comedy|ui|transitions", "cue": "vine_boom|thud|dramatic_hit|bonk|record_scratch|fail|tabla|sitar|dhol|pop|click|bell|whoosh|swoosh|glitch|funny|windows_error"} inside the edited duration, at least 3.0s apart. Sync any "impact" SFX within ±2.5s of `visual_peak.peak_timestamp` in edited-clip time (never on empty lead-in).
 - "transition_events": optional array (MAX 2 items) of {"segment_boundary_index": 0, "style": "hard_cut|whip|glitch_clean|motion_overlay"} where segment_boundary_index is the 0-based boundary between segments[i] and segments[i+1]."""
 
 VALID_MODES = {"coop_hindi", "solo_silent"}
@@ -123,6 +129,11 @@ VALID_SFX_CUES = asset_library.VALID_SFX_CUES
 VALID_TRANSITION_STYLES = {"hard_cut", "whip", "glitch_clean", "motion_overlay"}
 SCORE_KEYS = ("hook_0_to_2s", "visual_clarity_muted", "pacing_brevity", "replay_or_comment_bait")
 REVIEW_QUEUE_DIR = _ROOT / "data" / "review_queue"
+CACHE_VERSION = "v4-coop68-solo75-chain"
+COOP_MIN_OVERALL = 6.8
+COOP_MIN_HOOK = 6.0
+SOLO_MIN_OVERALL = 7.5
+SOLO_MIN_HOOK = 7.0
 _FORBIDDEN_DELTA = re.compile(
     r"\b(?:operations?|extraction|extract(?:ing|ed)?|loot(?:ing)?|zero\s+dam|layali\s+grove|brakkesh|space\s+city)\b",
     re.I,
@@ -179,6 +190,7 @@ def _reject(mode: str, game: str, reason: str, scores: dict | None = None, est: 
         "reject_reason": reason,
         "scores": base_scores,
         "estimated_final_duration_sec": round(float(est), 3),
+        "visual_peak": None,
         "segments": [],
         "top_hook_text": "",
         "silent_callouts": [],
@@ -280,6 +292,73 @@ def build_contact_sheet(
     return target
 
 
+def parse_peak_timecode(value, *, window_start: float | None = None, window_end: float | None = None) -> float:
+    """Parse MM:SS.s (or fallback colon-less MMSS.s float like 1915.5 -> 19:15.5 when inside window)."""
+    parsed = parse_timecode(value)
+    if (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and window_start is not None
+        and window_end is not None
+    ):
+        lo, hi = float(window_start) - 1.0, float(window_end) + 1.0
+        if not (lo <= parsed <= hi) and parsed >= 100.0:
+            mins = int(parsed // 100)
+            secs = parsed - mins * 100
+            if 0.0 <= secs < 60.0:
+                converted = round(mins * 60.0 + secs, 3)
+                if lo <= converted <= hi:
+                    return converted
+    return parsed
+
+
+def validate_visual_peak(
+    raw_peak,
+    segments: list[dict],
+    *,
+    source_duration: float | None = None,
+    window_start: float | None = None,
+    window_end: float | None = None,
+) -> tuple[dict | None, str | None]:
+    """Validate mandatory visual_peak anchor and ensure segments keep the peak frame."""
+    if not isinstance(raw_peak, dict):
+        return None, "Missing mandatory visual_peak anchor object"
+    raw_action = raw_peak.get("action_starts") if raw_peak.get("action_starts") is not None else raw_peak.get("action_starts_sec")
+    raw_peak_ts = raw_peak.get("peak_timestamp") if raw_peak.get("peak_timestamp") is not None else raw_peak.get("peak_timestamp_sec")
+    try:
+        action_s = parse_peak_timecode(raw_action, window_start=window_start, window_end=window_end)
+        peak_s = parse_peak_timecode(raw_peak_ts, window_start=window_start, window_end=window_end)
+    except ValueError as exc:
+        return None, f"Invalid visual_peak timestamp: {exc}"
+    if peak_s < action_s:
+        return None, f"visual_peak.peak_timestamp ({format_timecode(peak_s)}) < action_starts ({format_timecode(action_s)})"
+    if source_duration is not None and peak_s > float(source_duration) + 0.05:
+        return None, f"visual_peak.peak_timestamp ({peak_s:.2f}s) exceeds source duration ({source_duration})"
+    desc = " ".join(str(raw_peak.get("description") or "").split())
+    if len(desc) < 3:
+        return None, "visual_peak.description must concretely describe the peak frame"
+
+    peak_rel = None
+    elapsed = 0.0
+    for seg in segments:
+        if seg["start_sec"] - 0.05 <= peak_s <= seg["end_sec"] + 0.05:
+            clamped = min(seg["end_sec"], max(seg["start_sec"], peak_s))
+            peak_rel = round(elapsed + (clamped - seg["start_sec"]), 3)
+            break
+        elapsed += seg["end_sec"] - seg["start_sec"]
+    if peak_rel is None:
+        return None, f"segments omit visual_peak.peak_timestamp ({format_timecode(peak_s)} / {peak_s:.2f}s)"
+
+    return {
+        "action_starts": format_timecode(action_s),
+        "peak_timestamp": format_timecode(peak_s),
+        "action_starts_sec": round(action_s, 3),
+        "peak_timestamp_sec": round(peak_s, 3),
+        "peak_relative_sec": peak_rel,
+        "description": desc,
+    }, None
+
+
 def validate_sfx_events(raw_events, edited_duration: float) -> tuple[list[dict], str | None]:
     if raw_events is None:
         return [], None
@@ -331,7 +410,15 @@ def validate_transition_events(raw_events, segment_count: int) -> tuple[list[dic
     return out, None
 
 
-def validate_decision(raw, *, mode: str, game: str, source_duration: float | None = None) -> dict:
+def validate_decision(
+    raw,
+    *,
+    mode: str,
+    game: str,
+    source_duration: float | None = None,
+    window_start: float | None = None,
+    window_end: float | None = None,
+) -> dict:
     """Strictly validate an LLM editorial decision without trusting LLM math or formatting."""
     spec = _mode_spec(mode)
     if not isinstance(raw, dict):
@@ -366,10 +453,12 @@ def validate_decision(raw, *, mode: str, game: str, source_duration: float | Non
         reason = str(raw.get("reject_reason") or "Rejected by Head Shorts Editor").strip()
         return _reject(mode, game, reason, parsed_scores, est)
 
-    if overall < 8.0:
-        return _reject(mode, game, f"Recomputed overall_score {overall:.2f} < 8.0", parsed_scores, est)
-    if parsed_scores["hook_0_to_2s"] < 8:
-        return _reject(mode, game, f"hook_0_to_2s {parsed_scores['hook_0_to_2s']} < 8", parsed_scores, est)
+    min_overall = COOP_MIN_OVERALL if mode == "coop_hindi" else SOLO_MIN_OVERALL
+    min_hook = COOP_MIN_HOOK if mode == "coop_hindi" else SOLO_MIN_HOOK
+    if overall < min_overall:
+        return _reject(mode, game, f"Recomputed overall_score {overall:.2f} < {min_overall:.1f}", parsed_scores, est)
+    if parsed_scores["hook_0_to_2s"] < min_hook:
+        return _reject(mode, game, f"hook_0_to_2s {parsed_scores['hook_0_to_2s']} < {int(min_hook)}", parsed_scores, est)
 
     raw_segments = raw.get("segments")
     if not isinstance(raw_segments, list) or not raw_segments:
@@ -454,9 +543,63 @@ def validate_decision(raw, *, mode: str, game: str, source_duration: float | Non
                 return _reject(mode, game, f"silent_callout {idx} must be 2-4 words without hashtags", parsed_scores, summed_dur)
             callouts.append({"relative_start_sec": round(cs, 3), "relative_end_sec": round(ce, 3), "text": ctext})
 
-    sfx_events, sfx_err = validate_sfx_events(raw.get("sfx_events"), summed_dur)
+    visual_peak, peak_err = validate_visual_peak(
+        raw.get("visual_peak"),
+        segments,
+        source_duration=source_duration,
+        window_start=window_start,
+        window_end=window_end,
+    )
+    if peak_err:
+        return _reject(mode, game, peak_err, parsed_scores, summed_dur)
+
+    # Auto-salvage lazy front-trimming when segments[0] starts >2.5s before action_starts.
+    raw_sfx_for_check = raw.get("sfx_events")
+    action_s = visual_peak["action_starts_sec"]
+    if segments[0]["start_sec"] < action_s - 2.5:
+        floor_s = float(window_start) if window_start is not None else 0.0
+        target_start = round(max(floor_s, action_s - 2.0), 3)
+        if segments[0]["start_sec"] < target_start < segments[0]["end_sec"] - 0.5:
+            trimmed = round(target_start - segments[0]["start_sec"], 3)
+            segments[0]["start_sec"] = target_start
+            segments[0]["start"] = format_timecode(target_start)
+            summed_dur = round(sum(seg["end_sec"] - seg["start_sec"] for seg in segments), 3)
+            if summed_dur < spec.minimum:
+                return _reject(
+                    mode,
+                    game,
+                    f"Segment duration {summed_dur:.2f}s below {mode} minimum {spec.minimum}s after front-trim",
+                    parsed_scores,
+                    summed_dur,
+                )
+            # Recompute peak_relative_sec and shift sfx_events relative times after front-trim.
+            visual_peak["peak_relative_sec"] = round(max(0.0, visual_peak["peak_relative_sec"] - trimmed), 3)
+            visual_peak["auto_trimmed_lead_sec"] = trimmed
+            if isinstance(raw_sfx_for_check, list):
+                shifted = []
+                for item in raw_sfx_for_check:
+                    if isinstance(item, dict) and isinstance(item.get("relative_sec"), (int, float)) and not isinstance(item.get("relative_sec"), bool):
+                        new_rel = round(float(item["relative_sec"]) - trimmed, 3)
+                        if new_rel >= 0.0:
+                            shifted.append({**item, "relative_sec": new_rel})
+                    else:
+                        shifted.append(item)
+                raw_sfx_for_check = shifted
+
+    sfx_events, sfx_err = validate_sfx_events(raw_sfx_for_check, summed_dur)
     if sfx_err:
         return _reject(mode, game, sfx_err, parsed_scores, summed_dur)
+
+    for idx, ev in enumerate(sfx_events):
+        if ev["category"] == "impact" and abs(ev["relative_sec"] - visual_peak["peak_relative_sec"]) > 2.5:
+            return _reject(
+                mode,
+                game,
+                f"sfx_event {idx} impact at {ev['relative_sec']:.2f}s is >2.5s from visual_peak "
+                f"({visual_peak['peak_relative_sec']:.2f}s in edited clip)",
+                parsed_scores,
+                summed_dur,
+            )
 
     transition_events, tr_err = validate_transition_events(raw.get("transition_events"), len(segments))
     if tr_err:
@@ -499,6 +642,7 @@ def validate_decision(raw, *, mode: str, game: str, source_duration: float | Non
         "reject_reason": None,
         "scores": parsed_scores,
         "estimated_final_duration_sec": summed_dur,
+        "visual_peak": visual_peak,
         "segments": segments,
         "top_hook_text": hook_text,
         "silent_callouts": callouts,
@@ -640,6 +784,8 @@ def ingest_review_queue(review_dir: Path | None = None) -> list[dict]:
             mode=cand.get("mode", "coop_hindi"),
             game=cand.get("game", "Gameplay"),
             source_duration=cand.get("source_duration"),
+            window_start=cand.get("window_start"),
+            window_end=cand.get("window_end"),
         )
         out_file = entry / "editorial.validated.json"
         out_file.write_text(json.dumps(validated, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -725,17 +871,20 @@ def evaluate_candidate(
     sys_prompt = _active_system_prompt()
 
     from clipsurge import llm as cs_llm
+    used_custom = llm_call is not None
+    attempts_meta: list[dict] = []
+    model_used_meta: str | None = None
     if llm_call is None:
         prov = cs_llm.provider(role) or cs_llm.provider("rating")
-        mid = cs_llm.model_id(role) or cs_llm.model_id("rating")
-        if not prov or not mid:
+        chain = cs_llm.model_chain(role) or cs_llm.model_chain("rating")
+        if not prov or not chain:
             return {"status": "unavailable", "decision": None, "reason": "No AI model connected"}
-        provider_key = f"{prov.get('base_url', '')}|{mid}"
+        provider_key = f"{prov.get('base_url', '')}|{','.join(chain)}"
 
         def _invoke(sp, content):
             if isinstance(content, list):
-                return cs_llm.chat_multimodal_json(sp, content, max_tokens=1800, role=role)
-            return cs_llm.chat_json(sp, content, max_tokens=1800, role="rating")
+                return cs_llm.chat_multimodal_json_with_meta(sp, content, max_tokens=1800, role=role)
+            return cs_llm.chat_json_with_meta(sp, content, max_tokens=1800, role="rating")
 
         llm_call = _invoke
     else:
@@ -743,42 +892,158 @@ def evaluate_candidate(
 
     cdir = cache_dir or (_ROOT / "data" / "cache" / "head_shorts_editor")
     cache_key = hashlib.sha256(
-        json.dumps([provider_key, sys_prompt, turns_hash, sheet_hash, user_msg], ensure_ascii=False).encode("utf-8")
+        json.dumps([CACHE_VERSION, provider_key, sys_prompt, turns_hash, sheet_hash, user_msg], ensure_ascii=False).encode("utf-8")
     ).hexdigest()[:24]
     cache_file = cdir / f"{cache_key}.json"
     if cache_file.exists():
         try:
-            raw = json.loads(cache_file.read_text(encoding="utf-8"))
-            validated = validate_decision(raw, mode=mode, game=game, source_duration=source_duration)
+            cached_obj = json.loads(cache_file.read_text(encoding="utf-8"))
+            if isinstance(cached_obj, dict) and "_editorial_raw" in cached_obj:
+                raw = cached_obj["_editorial_raw"]
+                model_used_meta = cached_obj.get("model_used")
+                attempts_meta = list(cached_obj.get("attempts") or [])
+            else:
+                raw = cached_obj
+            validated = validate_decision(
+                raw,
+                mode=mode,
+                game=game,
+                source_duration=source_duration,
+                window_start=window_start,
+                window_end=window_end,
+            )
             if bundle_dir is not None:
                 (bundle_dir / "editorial.json").write_text(json.dumps(raw, ensure_ascii=False, indent=2), encoding="utf-8")
-            return {"status": "ok", "cached": True, "decision": validated["decision"], "result": validated,
-                    "bundle_dir": str(bundle_dir) if bundle_dir else None, "multimodal": bool(active_sheet)}
+            return {
+                "status": "ok",
+                "cached": True,
+                "decision": validated["decision"],
+                "model_used": model_used_meta,
+                "attempts": attempts_meta,
+                "result": validated,
+                "bundle_dir": str(bundle_dir) if bundle_dir else None,
+                "multimodal": bool(active_sheet),
+            }
         except (OSError, ValueError):
             pass
 
     try:
-        raw = llm_call(sys_prompt, user_content)
+        call_out = llm_call(sys_prompt, user_content)
+    except cs_llm.AuthError as exc:
+        print(f"[head_shorts_editor] Auth error ({exc}); failing loudly without classic fallback.", file=sys.stderr, flush=True)
+        return {
+            "status": "auth_error",
+            "error_kind": "auth_error",
+            "fallback_used": False,
+            "decision": None,
+            "reason": str(exc),
+            "model_used": None,
+            "attempts": cs_llm.last_call_meta().get("attempts", []),
+            "bundle_dir": str(bundle_dir) if bundle_dir else None,
+        }
     except cs_llm.RateLimitError as exc:
-        return {"status": "rate_limited", "decision": None, "reason": str(exc),
-                "bundle_dir": str(bundle_dir) if bundle_dir else None}
+        return {
+            "status": "rate_limited",
+            "decision": None,
+            "reason": str(exc),
+            "model_used": None,
+            "attempts": cs_llm.last_call_meta().get("attempts", []),
+            "bundle_dir": str(bundle_dir) if bundle_dir else None,
+        }
     except Exception as exc:
-        return {"status": "unavailable", "decision": None, "reason": f"LLM call failed ({type(exc).__name__})",
-                "bundle_dir": str(bundle_dir) if bundle_dir else None}
+        return {
+            "status": "unavailable",
+            "decision": None,
+            "reason": f"LLM call failed ({type(exc).__name__})",
+            "model_used": None,
+            "attempts": [],
+            "bundle_dir": str(bundle_dir) if bundle_dir else None,
+        }
 
-    if raw is None:
-        return {"status": "unavailable", "decision": None, "reason": "LLM returned no usable JSON",
-                "bundle_dir": str(bundle_dir) if bundle_dir else None}
-    validated = validate_decision(raw, mode=mode, game=game, source_duration=source_duration)
+    if not used_custom and isinstance(call_out, dict) and "attempts" in call_out and "status" in call_out:
+        model_used_meta = call_out.get("model_used")
+        attempts_meta = list(call_out.get("attempts") or [])
+        if call_out["status"] != "ok" or call_out.get("data") is None:
+            err_kind = call_out.get("error_kind") or ("rate_limited" if call_out["status"] == "rate_limited" else "other")
+            # Never turn rate-limit / quota exhaustion into classic fallback Shorts.
+            # Classic fallback is strictly restricted to true 502/503/504 outages.
+            allow_classic = (
+                env_config.llm_outage_fallback("classic") == "classic"
+                and err_kind == "outage_5xx"
+            )
+            if allow_classic:
+                reason = "All LLM models returned 502/503/504 or outage"
+                print(
+                    f"[head_shorts_editor] {reason}; falling back to classic local pipeline.",
+                    file=sys.stderr,
+                    flush=True,
+                )
+                return {
+                    "status": "fallback_classic",
+                    "fallback_used": True,
+                    "fallback_reason": reason,
+                    "error_kind": err_kind,
+                    "decision": None,
+                    "model_used": None,
+                    "attempts": attempts_meta,
+                    "bundle_dir": str(bundle_dir) if bundle_dir else None,
+                }
+            return {
+                "status": call_out["status"],
+                "error_kind": err_kind,
+                "fallback_used": False,
+                "decision": None,
+                "reason": call_out.get("reason") or "LLM returned no usable JSON",
+                "model_used": model_used_meta,
+                "attempts": attempts_meta,
+                "bundle_dir": str(bundle_dir) if bundle_dir else None,
+            }
+        raw = call_out["data"]
+    else:
+        raw = call_out
+        model_used_meta = "custom" if used_custom else None
+        if raw is None:
+            return {
+                "status": "unavailable",
+                "decision": None,
+                "reason": "LLM returned no usable JSON",
+                "model_used": model_used_meta,
+                "attempts": attempts_meta,
+                "bundle_dir": str(bundle_dir) if bundle_dir else None,
+            }
+
+    validated = validate_decision(
+        raw,
+        mode=mode,
+        game=game,
+        source_duration=source_duration,
+        window_start=window_start,
+        window_end=window_end,
+    )
     try:
         cdir.mkdir(parents=True, exist_ok=True)
-        cache_file.write_text(json.dumps(raw, ensure_ascii=False, indent=2), encoding="utf-8")
+        cache_file.write_text(
+            json.dumps(
+                {"model_used": model_used_meta, "attempts": attempts_meta, "_editorial_raw": raw},
+                ensure_ascii=False,
+                indent=2,
+            ),
+            encoding="utf-8",
+        )
         if bundle_dir is not None:
             (bundle_dir / "editorial.json").write_text(json.dumps(raw, ensure_ascii=False, indent=2), encoding="utf-8")
     except OSError:
         pass
-    return {"status": "ok", "cached": False, "decision": validated["decision"], "result": validated,
-            "bundle_dir": str(bundle_dir) if bundle_dir else None, "multimodal": bool(active_sheet)}
+    return {
+        "status": "ok",
+        "cached": False,
+        "decision": validated["decision"],
+        "model_used": model_used_meta,
+        "attempts": attempts_meta,
+        "result": validated,
+        "bundle_dir": str(bundle_dir) if bundle_dir else None,
+        "multimodal": bool(active_sheet),
+    }
 
 
 def main():

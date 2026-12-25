@@ -210,4 +210,6 @@ def finish(filters, mode, bed_idx, seconds, bed, *, sfx_inputs=()):
         mix = mix_labels[0]
     else:
         mix = "".join(mix_labels) + f"amix=inputs={len(mix_labels)}:duration=first:normalize=0,"
-    filters.append(mix + f"alimiter=limit=.94:level=0:latency=1,atrim=duration={seconds}[audio]")
+    filters.append(
+        mix + f"loudnorm=I=-14:TP=-1.0:LRA=11,aresample=48000,alimiter=limit=.94:level=0:latency=1,atrim=duration={seconds}[audio]"
+    )

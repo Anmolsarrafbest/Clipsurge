@@ -93,6 +93,9 @@ def llm_api_key() -> str:
 
 
 def llm_model(role: str = "rating") -> str:
+    chain = llm_model_fallback_chain(role)
+    if chain:
+        return chain[0]
     key = {
         "rating": "LLM_MODEL_RATING",
         "vision": "LLM_MODEL_VISION",
@@ -104,16 +107,53 @@ def llm_model(role: str = "rating") -> str:
     return val
 
 
+def llm_model_fallback_chain(role: str = "rating") -> list[str]:
+    """Return ordered deduplicated fallback chain from LLM_MODEL_FALLBACK_CHAIN (or [role_model])."""
+    raw = _as_str("LLM_MODEL_FALLBACK_CHAIN", "")
+    models = []
+    if raw:
+        for item in raw.split(","):
+            m = item.strip()
+            if m and m not in models:
+                models.append(m)
+    if models:
+        return models
+    key = {
+        "rating": "LLM_MODEL_RATING",
+        "vision": "LLM_MODEL_VISION",
+        "search": "LLM_MODEL_SEARCH",
+    }.get(role, "LLM_MODEL_RATING")
+    val = _as_str(key, "") or (_as_str("LLM_MODEL_RATING", "") if role != "rating" else "")
+    return [val] if val else []
+
+
 def llm_timeout_sec(default: int = 30) -> int:
     return _as_int("LLM_TIMEOUT_SEC", default, minimum=1)
 
 
-def llm_max_requests_per_run(default: int = 12) -> int:
+def llm_max_requests_per_run(default: int = 60) -> int:
     return _as_int("LLM_MAX_REQUESTS_PER_RUN", default, minimum=1)
+
+
+def max_llm_candidates_per_video(default: int = 10) -> int:
+    return _as_int("MAX_LLM_CANDIDATES_PER_VIDEO", default, minimum=1)
+
+
+def target_shorts_per_video(default: int = 0) -> int:
+    return _as_int("TARGET_SHORTS_PER_VIDEO", default, minimum=0)
 
 
 def llm_send_contact_sheet(default: bool = True) -> bool:
     return _as_bool("LLM_SEND_CONTACT_SHEET", default)
+
+
+def llm_outage_fallback(default: str = "classic") -> str:
+    val = _as_str("LLM_OUTAGE_FALLBACK", default).lower()
+    return val if val in {"classic", "skip"} else default
+
+
+def llm_fallback_on_429(default: bool = False) -> bool:
+    return _as_bool("LLM_FALLBACK_ON_429", default)
 
 
 def max_shorts_per_day(default: int = 1) -> int:
@@ -136,9 +176,12 @@ def llm_settings() -> dict:
             "vision": llm_model("vision"),
             "search": llm_model("search"),
         },
+        "fallback_chain": llm_model_fallback_chain("vision"),
         "timeout_sec": llm_timeout_sec(),
         "max_requests_per_run": llm_max_requests_per_run(),
         "send_contact_sheet": llm_send_contact_sheet(),
+        "outage_fallback": llm_outage_fallback(),
+        "fallback_on_429": llm_fallback_on_429(),
     }
 
 

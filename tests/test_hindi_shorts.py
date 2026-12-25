@@ -72,7 +72,27 @@ def test_upload_body_uses_saved_title_and_shared_cap(tmp_path, monkeypatch):
     assert [call.kwargs["body"]["snippet"]["title"] for call in calls] == [
         row["title"] for row in list(rows.values())[:1]]
     assert calls[0].kwargs["body"]["snippet"]["description"] == "Raasta bhool gaye!\n\n#AWayOut #HindiGaming #Shorts"
-    assert json.loads(queue.STATE.read_text())["02-Final.mp4"]["status"] == "queued"
+    status_body = calls[0].kwargs["body"]["status"]
+    assert status_body["privacyStatus"] == "private"
+    assert status_body["publishAt"].endswith("Z")
+    saved = json.loads(queue.STATE.read_text())
+    assert saved["02-Final.mp4"]["status"] == "queued"
+    assert saved["00-Final.mp4"]["publish_at"] == status_body["publishAt"]
+
+
+def test_random_morning_publish_at_window():
+    from datetime import datetime, timezone
+    import random
+    rng = random.Random(42)
+    for _ in range(50):
+        utc_iso, ist_label = queue.random_morning_publish_at("2026-12-25", rng=rng)
+        assert utc_iso.endswith("Z")
+        utc_dt = datetime.fromisoformat(utc_iso.replace("Z", "+00:00"))
+        ist_dt = utc_dt.astimezone(queue.publication_gate.IST)
+        assert ist_dt.date().isoformat() == "2026-12-26"
+        assert (9, 0, 0) <= (ist_dt.hour, ist_dt.minute, ist_dt.second) <= (11, 0, 0)
+        assert ist_label.startswith("2026-12-26 ")
+        assert ist_label.endswith(" IST")
 
 
 def test_main_and_app_copy_keep_links_and_drop_fluff():

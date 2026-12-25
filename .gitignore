@@ -3,6 +3,7 @@
 data/
 /models/huggingface/
 /models/torch/
+/models/whisper/
 assets/sounds/**/*.wav
 assets/sounds/**/*.mp3
 assets/sounds/**/*.ogg

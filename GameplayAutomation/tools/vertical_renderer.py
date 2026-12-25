@@ -17,6 +17,70 @@ def probe(path):
                                                "-show_streams","-of","json",str(path)]))
 
 
+def qa_check_render(path, mode):
+    """Stage 2 post-render audio + video QA gate (0 LLM tokens)."""
+    import re
+    duration = validate(probe(path), mode)
+    err = subprocess.run(
+        ["ffmpeg", "-hide_banner", "-nostdin", "-i", str(path), "-af", "volumedetect", "-f", "null", "-"],
+        capture_output=True, text=True, timeout=60,
+    ).stderr
+    m_mean = re.search(r"mean_volume:\s*([-\d.]+|-inf)\s*dB", err)
+    m_max = re.search(r"max_volume:\s*([-\d.]+|-inf)\s*dB", err)
+    mean_db = (-91.0 if m_mean.group(1) == "-inf" else float(m_mean.group(1))) if m_mean else None
+    max_db = (-91.0 if m_max.group(1) == "-inf" else float(m_max.group(1))) if m_max else None
+    warnings = []
+    if max_db is not None and max_db < -45.0:
+        raise ValueError(f"Rendered Short audio is silent (max {max_db:.1f} dB)")
+    if max_db is not None and max_db > -0.2:
+        warnings.append(f"Near-clipping peak detected ({max_db:.1f} dB)")
+    return {
+        "ok": True,
+        "duration_sec": round(duration, 3),
+        "mean_volume_db": mean_db,
+        "max_volume_db": max_db,
+        "warnings": warnings,
+    }
+
+
+def _compute_cuts_audio_envelope(cuts, *, chunk_sec: float = 0.05):
+    """Lightweight 8 kHz mono RMS onset-jump envelope across cuts for impact SFX snapping."""
+    import numpy as np
+
+    sr = 8000
+    chunk_samples = max(1, int(round(sr * chunk_sec)))
+    envelope = []
+    elapsed = 0.0
+    for c in cuts:
+        dur = max(0.0, float(c["end"]) - float(c["start"]))
+        if dur <= 0.0 or not c.get("audio", True):
+            elapsed += dur
+            continue
+        try:
+            raw = subprocess.check_output(
+                [
+                    "ffmpeg", "-v", "error", "-nostdin",
+                    "-ss", f"{float(c['start']):.3f}", "-t", f"{dur:.3f}",
+                    "-i", str(Path(c["path"]).resolve()),
+                    "-vn", "-ac", "1", "-ar", str(sr), "-f", "s16le", "-",
+                ],
+                timeout=30,
+            )
+            pcm = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
+            n_chunks = len(pcm) // chunk_samples
+            if n_chunks > 0:
+                rms = np.sqrt((pcm[:n_chunks * chunk_samples].reshape(n_chunks, chunk_samples) ** 2).mean(axis=1))
+                # Favor sudden onset spikes (positive RMS jump + mild magnitude tie-break)
+                jumps = np.diff(rms, prepend=rms[0])
+                scores = np.maximum(0.0, jumps) * 2.0 + rms * 0.25
+                for idx, val in enumerate(scores):
+                    envelope.append((round(elapsed + idx * chunk_sec, 3), float(val)))
+        except Exception:
+            pass
+        elapsed += dur
+    return envelope
+
+
 def render(cuts, destination, mode, hook, captions=(), *, bed=None, encoder="h264_nvenc",
            sfx_events=(), transition_events=(), editorial=None, words=(), callouts=(),
            audio_envelope=None, frame_diffs=None, sounds_dir=None, transitions_dir=None,
@@ -62,20 +126,29 @@ def render(cuts, destination, mode, hook, captions=(), *, bed=None, encoder="h26
             else:
                 v += "crop=608:1080,scale=1080:1920"
         else:
-            if c.get("stack"):
-                if not 2 <= length <= 4:
+            layout = c.get("layout")
+            if layout == "horizontal_split":
+                filters += [
+                    v + f"split[ht{i}][hb{i}]",
+                    f"[ht{i}]crop=1920:532:0:0,scale=1080:956:force_original_aspect_ratio=increase:flags=lanczos,crop=1080:956[top{i}]",
+                    f"[hb{i}]crop=1920:532:0:548,scale=1080:956:force_original_aspect_ratio=increase:flags=lanczos,crop=1080:956[btm{i}]",
+                    f"color=c=0x0D1422:s=1080x8:r=60:d={length:.4f}[div{i}]",
+                ]
+                v = f"[top{i}][div{i}][btm{i}]vstack=inputs=3,eq=gamma=1.12"
+            elif layout == "vertical_split" or c.get("stack"):
+                if c.get("stack") and not layout and not 2 <= length <= 4:
                     raise ValueError("Both POVs allowed only for 2-4 seconds")
-                filters += [v+f"split[l{i}][r{i}]",
-                            f"[l{i}]crop=936:624:12:228[top{i}]",
-                            f"[r{i}]crop=936:624:972:228[btm{i}]"]
-                v = f"[top{i}][btm{i}]vstack,scale=1080:1440,"
+                filters += [
+                    v + f"split[l{i}][r{i}]",
+                    f"[l{i}]crop=960:850:0:115,scale=1080:956:force_original_aspect_ratio=increase:flags=lanczos,crop=1080:956[top{i}]",
+                    f"[r{i}]crop=960:850:960:115,scale=1080:956:force_original_aspect_ratio=increase:flags=lanczos,crop=1080:956[btm{i}]",
+                    f"color=c=0x0D1422:s=1080x8:r=60:d={length:.4f}[div{i}]",
+                ]
+                v = f"[top{i}][div{i}][btm{i}]vstack=inputs=3,eq=gamma=1.12"
             else:
-                w = int(c["width"])//6*6
-                h = w*4//3
-                x = max(0,min(1920-w,round(c["x"]-w/2)))
-                y = max(0,min(1080-h,round(c.get("y",540)-h/2)))
-                v += f"crop={w}:{h}:{x}:{y},scale=1080:1440,"
-            v += "eq=gamma=1.12,pad=1080:1920:0:240:color=0x0D1422"
+                cx = float(c.get("x", 960))
+                x = max(0, min(1920 - 608, round(cx - 304)))
+                v += f"crop=608:1080:{x}:0,scale=1080:1920:flags=lanczos,unsharp=5:5:0.4:5:5:0.0,eq=gamma=1.12"
         filters.append(v+f",setsar=1[v{i}]")
         sound = f"[{sound_input}:a:0]aresample=48000" if c.get("audio",True) else "anullsrc=r=48000:cl=stereo"
         if mode == COOP:
@@ -129,11 +202,17 @@ def render(cuts, destination, mode, hook, captions=(), *, bed=None, encoder="h26
     if bed:
         bed_idx = inputs.count("-i")
         inputs += ["-stream_loop","-1","-i",str(Path(bed).resolve())]
+    eff_env = audio_envelope
+    if eff_env is None and frame_diffs is None and any(
+        isinstance(e, dict) and str(e.get("category") or "").strip().lower() == "impact"
+        for e in (eff_sfx or ())
+    ):
+        eff_env = _compute_cuts_audio_envelope(cuts)
     prepared_sfx = audio_mix.prepare_sfx_events(
         eff_sfx,
         mode=mode,
         seconds=seconds,
-        audio_envelope=audio_envelope,
+        audio_envelope=eff_env,
         frame_diffs=frame_diffs,
         words=eff_words,
         callouts=eff_callouts,
@@ -161,7 +240,8 @@ def render(cuts, destination, mode, hook, captions=(), *, bed=None, encoder="h26
                 break
             if codec == "libx264" or b"nvenc" not in proc.stderr.lower():
                 raise RuntimeError(proc.stderr.decode(errors="replace")[-900:])
-        duration = validate(probe(dst),mode)
+        qa = qa_check_render(dst, mode)
+        duration = qa["duration_sec"]
         if abs(duration-seconds)>.06:
             raise ValueError("Render length mismatch")
         subprocess.run(["ffmpeg","-v","error","-xerror","-threads","3","-i",str(dst),

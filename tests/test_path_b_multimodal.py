@@ -33,6 +33,11 @@ def _valid_coop(**overrides):
             "overall_score": 8.5,
         },
         "estimated_final_duration_sec": 22.0,
+        "visual_peak": {
+            "action_starts": "00:10.5",
+            "peak_timestamp": "00:14.5",
+            "description": "Log-ramp truck launch flips upside down",
+        },
         "segments": [
             {"start": "00:10.0", "end": "00:22.0", "purpose": "hook", "camera_mode": "single_player_focus"},
             {"start": "00:24.0", "end": "00:34.0", "purpose": "punchline", "camera_mode": "stacked_split"},
@@ -102,7 +107,9 @@ def test_http_429_and_request_cap_return_rate_limited(tmp_path, monkeypatch):
     monkeypatch.setenv("LLM_MAX_REQUESTS_PER_RUN", "1")
     monkeypatch.setenv("LLM_BASE_URL", "https://generativelanguage.googleapis.com/v1beta/openai/")
     monkeypatch.setenv("LLM_API_KEY", "test-key")
+    monkeypatch.setenv("LLM_MODEL_FALLBACK_CHAIN", "gemini-3.5-flash-lite")
     monkeypatch.setenv("LLM_MODEL_VISION", "gemini-3.5-flash-lite")
+    monkeypatch.setenv("LLM_OUTAGE_FALLBACK", "skip")
     llm.reset_request_budget()
 
     resp = MagicMock(status_code=429)
@@ -283,16 +290,16 @@ def test_export_and_ingest_review_queue(tmp_path):
     assert (bundle / "turns.txt").is_file()
     assert (bundle / "candidate.json").is_file()
 
-    # Write a fake-approved payload whose recomputed average is < 8.0; ingest MUST reject it.
+    # Write a fake-approved payload whose recomputed average is < 6.8 (coop_hindi); ingest MUST reject it.
     bad = _valid_coop(scores={
-        "hook_0_to_2s": 9, "visual_clarity_muted": 7, "pacing_brevity": 7, "replay_or_comment_bait": 7,
+        "hook_0_to_2s": 7, "visual_clarity_muted": 6, "pacing_brevity": 6, "replay_or_comment_bait": 6,
         "overall_score": 9.5,
     })
     (bundle / "editorial.json").write_text(json.dumps(bad), encoding="utf-8")
     summary = editor.ingest_review_queue(qdir)
     assert len(summary) == 1
     assert summary[0]["decision"] == "REJECT"
-    assert summary[0]["overall_score"] == 7.5
+    assert summary[0]["overall_score"] == 6.25
 
 
 def test_asset_library_discovery_empty_fallback_and_credits(tmp_path):

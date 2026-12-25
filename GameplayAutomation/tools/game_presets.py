@@ -157,12 +157,26 @@ def render_delta_force(source, destination, cuts, *, editorial=None, sfx_events=
         import vertical_renderer
     audio = any(t["codec_type"]=="audio" for t in vertical_renderer.probe(source)["streams"])
     clips = [dict(c,path=source,audio=audio,kill_feed=True) for c in cuts]
+    ed = editorial if isinstance(editorial, dict) else {}
     hooks = ["Bhai, yeh aim dekha?", "Bhai, kitne aur aayenge?", "Ek aur? Sach mein?", "Bhai, yeh kaise kar diya?"]
-    hook = hooks[int(cuts[0]["start"])%len(hooks)]
+    hook = str(ed.get("top_hook_text") or "").strip() or hooks[int(cuts[0]["start"])%len(hooks)]
     total = sum(c["end"]-c["start"] for c in clips)
-    callout_start = max(0, total-1.6)
-    captions = [(callout_start, total, 1, "Kya nishana tha!")]
-    callouts = [{"relative_start_sec": callout_start, "relative_end_sec": total, "text": "Kya nishana tha!"}]
+    ed_callouts = ed.get("silent_callouts") or []
+    if ed_callouts:
+        callouts = [
+            {
+                "relative_start_sec": float(c["relative_start_sec"]),
+                "relative_end_sec": float(c["relative_end_sec"]),
+                "text": str(c["text"]),
+            }
+            for c in ed_callouts
+            if isinstance(c, dict) and "relative_start_sec" in c and "relative_end_sec" in c and c.get("text")
+        ]
+        captions = [(c["relative_start_sec"], c["relative_end_sec"], 1, c["text"]) for c in callouts]
+    else:
+        callout_start = max(0, total-1.6)
+        captions = [(callout_start, total, 1, "Kya nishana tha!")]
+        callouts = [{"relative_start_sec": callout_start, "relative_end_sec": total, "text": "Kya nishana tha!"}]
     vertical_renderer.render(
         clips, destination, vertical_renderer.SOLO, hook, captions,
         sfx_events=sfx_events, transition_events=transition_events,

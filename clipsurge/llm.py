@@ -1,28 +1,69 @@
 # Copyright (c) 2026 unlimitedera. All Rights Reserved.
-"""Model connections: any OpenAI-compatible endpoint (LM Studio, Ollama, llama.cpp, vLLM,
-OpenRouter, OpenAI, or an agent that exposes /v1/chat/completions). Always optional."""
-import json, re, threading, time
+"""Model connections: any OpenAI-compatible endpoint with ordered 3-model Gemini free-tier
+fallback chain (Helium -> Hydrogen -> 3.5 Flash Lite) and local RPM/RPD guardrails."""
+from datetime import datetime, timezone
+import json
+from pathlib import Path
+import re
+import sys
+import threading
+import time
+
 import httpx
 from . import env_config, settings
 
+QUOTA_FILE = Path(__file__).resolve().parent.parent / "data" / "cache" / "llm_quota.json"
+TRANSIENT_STATUSES = {500, 502, 503, 504}
+AUTH_STATUSES = {401, 403}
+UNSUPPORTED_STATUSES = {404}
+RETRY_BACKOFF_SEC = 2.5
+
+# Lightweight per-model RPM pacing only (Google's real HTTP 429 drives failover).
+# data/cache/llm_quota.json is strictly passive usage logging (no local daily blocking).
+DEFAULT_MODEL_SPACING_SEC = {
+    "helium": 13.0,
+    "hydrogen": 13.0,
+    "3.5-flash-lite": 4.0,
+}
+
 
 class RateLimitError(RuntimeError):
-    """Raised when the LLM endpoint responds with HTTP 429 or the per-run cap is hit."""
+    """Raised when the LLM endpoint responds with HTTP 429 or the runaway per-run fuse is hit."""
+
+
+class AuthError(RuntimeError):
+    """Raised on HTTP 401/403 so callers fail closed immediately without trying fallback models."""
 
 
 _req_lock = threading.Lock()
 _req_count = 0
+_daily_exhausted_models: set[str] = set()
+_rpm_429_strikes: dict[str, int] = {}
+_outage_strikes: dict[str, int] = {}
+_tripped_models: set[str] = set()
+_last_call_ts: dict[str, float] = {}
+_last_meta: dict = {}
+CIRCUIT_BREAKER_STRIKES = 2
 
 
 def reset_request_budget():
     global _req_count
     with _req_lock:
         _req_count = 0
+        _daily_exhausted_models.clear()
+        _rpm_429_strikes.clear()
+        _outage_strikes.clear()
+        _tripped_models.clear()
+        _last_call_ts.clear()
 
 
 def requests_used():
     with _req_lock:
         return _req_count
+
+
+def last_call_meta() -> dict:
+    return dict(_last_meta)
 
 
 def _consume_request_budget():
@@ -32,6 +73,83 @@ def _consume_request_budget():
         if _req_count >= cap:
             raise RateLimitError(f"LLM_MAX_REQUESTS_PER_RUN limit reached ({cap})")
         _req_count += 1
+
+
+def _utc_day() -> str:
+    return datetime.now(timezone.utc).date().isoformat()
+
+
+def _spacing_for_model(mid: str) -> float:
+    low = (mid or "").lower()
+    for needle, gap in DEFAULT_MODEL_SPACING_SEC.items():
+        if needle in low:
+            return gap
+    return 4.0
+
+
+def _classify_429(response) -> tuple[bool, float | None]:
+    """Classify an HTTP 429 as (is_daily_rpd, retry_delay_sec)."""
+    try:
+        raw_text = json.dumps(response.json())
+    except Exception:
+        raw_text = str(getattr(response, "text", "") or "")
+    low = raw_text.lower()
+    is_daily = bool(
+        re.search(r"perday|requestsperday|per\s+day|daily\s+(?:quota|limit)|rpd", low)
+    )
+    retry_delay = None
+    m = re.search(r'retrydelay["\']?\s*[:=]\s*["\']?(\d+(?:\.\d+)?)s?', low)
+    if m:
+        try:
+            retry_delay = float(m.group(1))
+        except ValueError:
+            retry_delay = None
+    return is_daily, retry_delay
+
+
+def _load_quota(quota_path: Path | None = None) -> dict:
+    path = Path(quota_path) if quota_path is not None else QUOTA_FILE
+    today = _utc_day()
+    if not path.is_file():
+        return {"day": today, "counts": {}}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(data, dict) and data.get("day") == today and isinstance(data.get("counts"), dict):
+            return data
+    except (OSError, ValueError):
+        pass
+    return {"day": today, "counts": {}}
+
+
+def _save_quota(data: dict, quota_path: Path | None = None) -> None:
+    path = Path(quota_path) if quota_path is not None else QUOTA_FILE
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
+        tmp.replace(path)
+    except OSError:
+        pass
+
+
+def _increment_daily_count(mid: str, quota_path: Path | None = None) -> int:
+    data = _load_quota(quota_path)
+    counts = data.setdefault("counts", {})
+    counts[mid] = int(counts.get(mid, 0)) + 1
+    _save_quota(data, quota_path)
+    return counts[mid]
+
+
+def _wait_model_spacing(mid: str, min_gap: float) -> None:
+    with _req_lock:
+        prev = _last_call_ts.get(mid)
+    if prev is not None:
+        wait = min_gap - (time.monotonic() - prev)
+        if wait > 0:
+            time.sleep(wait)
+    with _req_lock:
+        _last_call_ts[mid] = time.monotonic()
+
 
 PRESETS = {
     "lmstudio": {"name": "LM Studio (local)", "base_url": "http://127.0.0.1:1234/v1"},
@@ -44,13 +162,16 @@ PRESETS = {
     "custom": {"name": "Custom endpoint", "base_url": ""},
 }
 
+
 def _headers(p):
     return {"Authorization": "Bearer " + p["api_key"]} if p.get("api_key") else {}
+
 
 def list_models(p):
     r = httpx.get(p["base_url"].rstrip("/") + "/models", headers=_headers(p), timeout=6)
     r.raise_for_status()
     return [m["id"] for m in r.json().get("data", []) if "embed" not in m["id"].lower()]
+
 
 def test(p):
     """Returns {ok, models, model, ms, reply, error}."""
@@ -58,7 +179,7 @@ def test(p):
     try:
         out["models"] = list_models(p)
     except Exception as e:
-        if not p.get("model"):   # some providers hide /models: a typed model name is enough
+        if not p.get("model"):
             out["error"] = f"Cannot list models at {p['base_url']} ({type(e).__name__}). Type a model name and test again."
             return out
     mid = p.get("model") or (out["models"][0] if out["models"] else None)
@@ -68,8 +189,12 @@ def test(p):
         return out
     try:
         t = time.time()
-        r = httpx.post(p["base_url"].rstrip("/") + "/chat/completions", headers=_headers(p), timeout=120,
-                       json={"model": mid, "max_tokens": 16, "messages": [{"role": "user", "content": "Reply with: ok"}]})
+        r = httpx.post(
+            p["base_url"].rstrip("/") + "/chat/completions",
+            headers=_headers(p),
+            timeout=120,
+            json={"model": mid, "max_tokens": 16, "messages": [{"role": "user", "content": "Reply with: ok"}]},
+        )
         r.raise_for_status()
         out["ms"] = int((time.time() - t) * 1000)
         out["reply"] = re.sub(r"<think>.*?</think>", "", r.json()["choices"][0]["message"]["content"], flags=re.S).strip()[:40]
@@ -78,12 +203,13 @@ def test(p):
         out["error"] = f"Model call failed ({type(e).__name__}: {str(e)[:80]})"
     return out
 
+
 def _env_provider(role="rating"):
     base_url = env_config.llm_base_url()
     model = env_config.llm_model(role)
-    if not base_url and not model:
-        return None
     if not base_url:
+        return None
+    if not base_url and not model:
         return None
     return {
         "id": "env",
@@ -109,6 +235,7 @@ def provider(role="rating"):
             return p
     return provs[0] if provs else None
 
+
 def _is_remote_missing_key(p):
     if not p or not p.get("from_env"):
         return False
@@ -118,39 +245,215 @@ def _is_remote_missing_key(p):
 
 
 def model_id(role="rating"):
-    """Name of the model that would answer, or None when nothing is reachable."""
+    """Name of the primary model that would answer, or None when nothing is reachable."""
     p = provider(role)
     if not p or _is_remote_missing_key(p):
         return None
     if p.get("model"):
-        return p["model"]   # typed by the user: trust it, calls fail softly if wrong
+        return p["model"]
     try:
         m = list_models(p)
         return m[0] if m else None
     except Exception:
         return None
 
-def _chat(p, mid, messages, max_tokens, temperature=0.3, timeout=None):
-    """Chat call. Asks reasoning models (Qwen, etc.) not to think out loud: otherwise they spend the
-    whole token budget on hidden reasoning and return an empty answer. Retries without the hint
-    for servers that reject it. Never retries HTTP 429; raises RateLimitError instead."""
-    _consume_request_budget()
+
+def model_chain(role="rating") -> list[str]:
+    """Return ordered fallback model chain for the active provider."""
+    p = provider(role)
+    if not p or _is_remote_missing_key(p):
+        return []
+    if p.get("from_env"):
+        chain = env_config.llm_model_fallback_chain(role)
+        if chain:
+            return chain
+    primary = model_id(role)
+    return [primary] if primary else []
+
+
+def all_models_exhausted(role="vision", quota_path: Path | None = None) -> bool:
+    """Return True ONLY if every model in the chain hit real in-run daily 429 exhaustion or outage breaker.
+
+    data/cache/llm_quota.json is strictly passive logging and never blocks requests.
+    """
+    chain = model_chain(role)
+    if not chain:
+        return False
+    with _req_lock:
+        exhausted = set(_daily_exhausted_models)
+        tripped = set(_tripped_models)
+    return all((mid in exhausted) or (mid in tripped) for mid in chain)
+
+
+def _parse_json_reply(txt):
+    txt = re.sub(r"<think>.*?</think>", "", txt or "", flags=re.S).strip()
+    m = re.search(r"(\[.*\]|\{.*\})", txt, flags=re.S)
+    return json.loads(m.group(1)) if m else None
+
+
+def _post_once(p, mid, messages, max_tokens, temperature, t_sec):
     url = p["base_url"].rstrip("/") + "/chat/completions"
-    t_sec = timeout if timeout is not None else env_config.llm_timeout_sec(30)
     body = {"model": mid, "temperature": temperature, "max_tokens": max_tokens, "messages": messages}
     r = httpx.post(url, headers=_headers(p), timeout=t_sec, json={**body, "reasoning_effort": "none"})
-    if r.status_code == 429:
-        raise RateLimitError("HTTP 429 rate limited")
     if r.status_code == 400:
         r = httpx.post(url, headers=_headers(p), timeout=t_sec, json=body)
-        if r.status_code == 429:
-            raise RateLimitError("HTTP 429 rate limited")
+    return r
+
+
+def _chat_with_fallback(p, chain, messages, max_tokens, temperature=0.3, timeout=None, *, quota_path: Path | None = None) -> dict:
+    """Execute ordered fallback chain with circuit breaker, retry, RPM spacing, and HTTP-200-only RPD caps."""
+    global _last_meta
+    t_sec = timeout if timeout is not None else env_config.llm_timeout_sec(30)
+    attempts = []
+    saw_rate_limit = False
+    saw_outage = False
+
+    for mid in chain:
+        min_gap = _spacing_for_model(mid)
+        with _req_lock:
+            is_tripped = mid in _tripped_models
+            is_daily_exhausted = mid in _daily_exhausted_models
+        if is_tripped:
+            attempts.append({"model": mid, "status": "circuit_breaker_open"})
+            saw_outage = True
+            continue
+        if is_daily_exhausted:
+            attempts.append({"model": mid, "status": "daily_429_exhausted"})
+            saw_rate_limit = True
+            continue
+
+        model_outage = False
+        # At most 1 retry (2 total tries) on transient 500/502/503/504, timeout, reset, or empty/non-JSON.
+        for try_num in range(2):
+            try:
+                _consume_request_budget()
+            except RateLimitError as exc:
+                attempts.append({"model": mid, "status": "run_budget_exhausted", "error": str(exc)})
+                saw_rate_limit = True
+                _last_meta = {
+                    "data": None, "model_used": None, "attempts": attempts,
+                    "status": "rate_limited", "error_kind": "rate_limited", "reason": str(exc),
+                }
+                return _last_meta
+
+            _wait_model_spacing(mid, min_gap)
+            try:
+                r = _post_once(p, mid, messages, max_tokens, temperature, t_sec)
+            except (httpx.TimeoutException, httpx.TransportError) as exc:
+                model_outage = True
+                saw_outage = True
+                attempts.append({"model": mid, "try": try_num + 1, "status": type(exc).__name__})
+                if try_num == 0:
+                    time.sleep(RETRY_BACKOFF_SEC)
+                    continue
+                break
+
+            code = int(r.status_code)
+            if code in AUTH_STATUSES:
+                attempts.append({"model": mid, "try": try_num + 1, "status": f"http_{code}"})
+                _last_meta = {
+                    "data": None, "model_used": None, "attempts": attempts,
+                    "status": "auth_error", "error_kind": "auth_error", "reason": f"HTTP {code}",
+                }
+                raise AuthError(f"HTTP {code} authentication/authorization error")
+            if code == 429:
+                is_daily, retry_delay = _classify_429(r)
+                saw_rate_limit = True
+                if is_daily:
+                    with _req_lock:
+                        _daily_exhausted_models.add(mid)
+                    attempts.append({"model": mid, "try": try_num + 1, "status": "http_429_daily"})
+                    break
+                with _req_lock:
+                    strikes = _rpm_429_strikes.get(mid, 0) + 1
+                    _rpm_429_strikes[mid] = strikes
+                    if strikes >= 2:
+                        _daily_exhausted_models.add(mid)
+                if retry_delay is not None and 0 < retry_delay <= 20.0:
+                    time.sleep(retry_delay)
+                attempts.append({"model": mid, "try": try_num + 1, "status": "http_429_daily" if strikes >= 2 else "http_429_rpm"})
+                break
+            if code in UNSUPPORTED_STATUSES or code == 400:
+                print(f"[llm] Skipping unsupported model '{mid}' (HTTP {code})", file=sys.stderr, flush=True)
+                attempts.append({"model": mid, "try": try_num + 1, "status": f"http_{code}"})
+                break
+            if code in TRANSIENT_STATUSES:
+                model_outage = True
+                saw_outage = True
+                attempts.append({"model": mid, "try": try_num + 1, "status": f"http_{code}"})
+                if try_num == 0:
+                    time.sleep(RETRY_BACKOFF_SEC)
+                    continue
+                break
+            if code >= 400:
+                attempts.append({"model": mid, "try": try_num + 1, "status": f"http_{code}"})
+                break
+
+            # Count RPD only on completed HTTP 200 responses (never on 502/503/504 or timeouts).
+            _increment_daily_count(mid, quota_path)
+            try:
+                content = r.json()["choices"][0]["message"]["content"] or ""
+                parsed = _parse_json_reply(content)
+            except Exception:
+                parsed = None
+            if parsed is None:
+                attempts.append({"model": mid, "try": try_num + 1, "status": "empty_or_non_json"})
+                if try_num == 0:
+                    time.sleep(RETRY_BACKOFF_SEC)
+                    continue
+                break
+
+            with _req_lock:
+                _outage_strikes[mid] = 0
+                _rpm_429_strikes[mid] = 0
+            attempts.append({"model": mid, "try": try_num + 1, "status": "ok"})
+            _last_meta = {
+                "data": parsed, "model_used": mid, "attempts": attempts,
+                "status": "ok", "error_kind": None, "reason": None,
+            }
+            return _last_meta
+
+        if model_outage:
+            with _req_lock:
+                strikes = _outage_strikes.get(mid, 0) + 1
+                _outage_strikes[mid] = strikes
+                if strikes >= CIRCUIT_BREAKER_STRIKES:
+                    _tripped_models.add(mid)
+
+    if saw_rate_limit and not saw_outage:
+        final_status = "rate_limited"
+        error_kind = "rate_limited"
+    elif saw_outage:
+        final_status = "rate_limited" if saw_rate_limit else "unavailable"
+        error_kind = "outage_5xx"
+    else:
+        final_status = "unavailable"
+        error_kind = "other"
+    reason = f"All models in chain failed ({len(attempts)} attempt(s))"
+    _last_meta = {
+        "data": None, "model_used": None, "attempts": attempts,
+        "status": final_status, "error_kind": error_kind, "reason": reason,
+    }
+    return _last_meta
+
+
+def _chat(p, mid, messages, max_tokens, temperature=0.3, timeout=None):
+    """Direct single-model call kept for backward compatibility with existing callers/tests."""
+    _consume_request_budget()
+    t_sec = timeout if timeout is not None else env_config.llm_timeout_sec(30)
+    r = _post_once(p, mid, messages, max_tokens, temperature, t_sec)
+    if r.status_code == 429:
+        raise RateLimitError("HTTP 429 rate limited")
+    if r.status_code in AUTH_STATUSES:
+        raise AuthError(f"HTTP {r.status_code}")
     r.raise_for_status()
     return r.json()["choices"][0]["message"]["content"] or ""
 
+
 def stream_chat(messages, role="rating", max_tokens=1400, temperature=0.6):
     """Yields the answer piece by piece. Hidden reasoning (<think>...</think>) is never shown."""
-    p = provider(role); mid = model_id(role)
+    p = provider(role)
+    mid = model_id(role)
     if not p or not mid:
         yield "No AI model is connected. Add one under Settings > AI and agents (LM Studio, Ollama, or a model Clipsurge runs for you), then ask again."
         return
@@ -160,65 +463,93 @@ def stream_chat(messages, role="rating", max_tokens=1400, temperature=0.6):
         for extra in ({"reasoning_effort": "none"}, {}):
             with httpx.stream("POST", url, headers=_headers(p), json={**body, **extra}, timeout=httpx.Timeout(180, connect=8)) as r:
                 if r.status_code == 400 and extra:
-                    continue                               # this server does not know reasoning_effort
+                    continue
                 if r.status_code >= 400:
-                    r.read(); yield f"The model returned an error ({r.status_code}): {r.text[:160]}"; return
+                    r.read()
+                    yield f"The model returned an error ({r.status_code}): {r.text[:160]}"
+                    return
                 buf, hidden, got = "", False, False
                 for line in r.iter_lines():
-                    if not line.startswith("data:"): continue
+                    if not line.startswith("data:"):
+                        continue
                     d = line[5:].strip()
-                    if d == "[DONE]": break
-                    try: piece = json.loads(d)["choices"][0].get("delta", {}).get("content") or ""
-                    except Exception: continue
+                    if d == "[DONE]":
+                        break
+                    try:
+                        piece = json.loads(d)["choices"][0].get("delta", {}).get("content") or ""
+                    except Exception:
+                        continue
                     buf += piece
-                    while True:                            # drop <think> blocks, even when split across chunks
+                    while True:
                         if hidden:
                             k = buf.find("</think>")
-                            if k < 0: buf = buf[-8:]; break
-                            buf = buf[k + 8:]; hidden = False
+                            if k < 0:
+                                buf = buf[-8:]
+                                break
+                            buf = buf[k + 8:]
+                            hidden = False
                         else:
                             k = buf.find("<think>")
                             if k >= 0:
-                                if buf[:k]: got = True; yield buf[:k]
-                                buf = buf[k + 7:]; hidden = True
+                                if buf[:k]:
+                                    got = True
+                                    yield buf[:k]
+                                buf = buf[k + 7:]
+                                hidden = True
                             else:
                                 keep = 7 if buf.endswith(("<", "<t", "<th", "<thi", "<thin", "<think")) else 0
                                 out, buf = (buf[:-keep], buf[-keep:]) if keep else (buf, "")
-                                if out: got = True; yield out
+                                if out:
+                                    got = True
+                                    yield out
                                 break
-                if buf and not hidden: got = True; yield buf
-                if not got: yield "(The model sent an empty answer. Try again, or use a model that is not a reasoning model.)"
+                if buf and not hidden:
+                    got = True
+                    yield buf
+                if not got:
+                    yield "(The model sent an empty answer. Try again, or use a model that is not a reasoning model.)"
                 return
     except httpx.ConnectError:
         yield f"Cannot reach the model at {p['base_url']}. Is it running?"
     except Exception as e:
         yield f"The model call failed ({type(e).__name__}: {str(e)[:120]})"
 
-def _parse_json_reply(txt):
-    txt = re.sub(r"<think>.*?</think>", "", txt or "", flags=re.S).strip()
-    m = re.search(r"(\[.*\]|\{.*\})", txt, flags=re.S)
-    return json.loads(m.group(1)) if m else None
+
+def chat_json_with_meta(system, user, max_tokens=2000, role="rating", *, quota_path: Path | None = None) -> dict:
+    p = provider(role)
+    chain = model_chain(role)
+    if not p or not chain or _is_remote_missing_key(p):
+        return {"data": None, "model_used": None, "attempts": [], "status": "unavailable", "reason": "No AI model connected"}
+    return _chat_with_fallback(
+        p, chain, [{"role": "system", "content": system}, {"role": "user", "content": user}],
+        max_tokens, quota_path=quota_path,
+    )
+
+
+def chat_multimodal_json_with_meta(system, user_content, max_tokens=2000, role="vision", *, quota_path: Path | None = None) -> dict:
+    p = provider(role)
+    chain = model_chain(role)
+    if not p or not chain or _is_remote_missing_key(p):
+        return {"data": None, "model_used": None, "attempts": [], "status": "unavailable", "reason": "No AI model connected"}
+    return _chat_with_fallback(
+        p, chain, [{"role": "system", "content": system}, {"role": "user", "content": user_content}],
+        max_tokens, quota_path=quota_path,
+    )
 
 
 def chat_json(system, user, max_tokens=2000, role="rating"):
-    p = provider(role)
-    mid = model_id(role)
-    if not p or not mid or _is_remote_missing_key(p):
-        return None
     try:
-        txt = _chat(p, mid, [{"role": "system", "content": system}, {"role": "user", "content": user}], max_tokens)
-        return _parse_json_reply(txt)
-    except RateLimitError:
-        raise
-    except Exception:
+        res = chat_json_with_meta(system, user, max_tokens=max_tokens, role=role)
+    except AuthError:
         return None
+    if res["status"] == "rate_limited":
+        raise RateLimitError(res["reason"])
+    return res["data"]
 
 
 def chat_multimodal_json(system, user_content, max_tokens=2000, role="vision"):
-    """OpenAI-compatible multimodal chat returning parsed JSON. Raises RateLimitError on HTTP 429/cap."""
-    p = provider(role)
-    mid = model_id(role)
-    if not p or not mid or _is_remote_missing_key(p):
-        return None
-    txt = _chat(p, mid, [{"role": "system", "content": system}, {"role": "user", "content": user_content}], max_tokens)
-    return _parse_json_reply(txt)
+    """OpenAI-compatible multimodal chat returning parsed JSON. Raises RateLimitError on 429/cap."""
+    res = chat_multimodal_json_with_meta(system, user_content, max_tokens=max_tokens, role=role)
+    if res["status"] == "rate_limited":
+        raise RateLimitError(res["reason"])
+    return res["data"]

@@ -41,6 +41,25 @@ if ($WorkerRun) {
         $ErrorActionPreference = 'Continue'
         & $python @arguments 2>&1 | ForEach-Object { Write-RunLog $_.ToString() }
         $exitCode = $LASTEXITCODE
+        if (-not $LocalOnly) {
+            try {
+                Write-RunLog "[$(Get-Date -Format 'HH:mm:ss')] Scheduling daily co-op Short (tomorrow random 9-11 AM IST)..."
+                $coopScript = Join-Path $PSScriptRoot 'tools\away_out_queue.py'
+                & $python -u $coopScript 2>&1 | ForEach-Object { Write-RunLog $_.ToString() }
+                if ($LASTEXITCODE -ne 0) {
+                    Write-RunLog "[WARNING] Co-op Short scheduling failed (exit code $LASTEXITCODE)."
+                }
+            } catch {
+                Write-RunLog "[WARNING] Co-op Short scheduling failed: $($_.Exception.Message)"
+            }
+            try {
+                Write-RunLog "[$(Get-Date -Format 'HH:mm:ss')] Checking pending long-form episodes..."
+                $epScript = Join-Path $PSScriptRoot 'tools\episode_splitter.py'
+                & $python -u $epScript --auto-upload-pending 2>&1 | ForEach-Object { Write-RunLog $_.ToString() }
+            } catch {
+                Write-RunLog "Pending episode upload skipped: $($_.Exception.Message)"
+            }
+        }
     } catch {
         Write-RunLog "Launcher error: $($_.Exception.Message)"
     } finally {

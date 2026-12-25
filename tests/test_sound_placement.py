@@ -133,9 +133,29 @@ def test_coop_render_forwards_editorial_sfx_and_transitions(tmp_path):
     }
     fake_cuts = [{"start": 0.0, "end": 10.0}, {"start": 10.0, "end": 22.0}]
     with patch.object(coop_render, "plan", return_value=(fake_cuts, [])), \
+         patch("GameplayAutomation.tools.split_layout.expand_cuts_by_layout", side_effect=lambda c: c), \
          patch.object(coop_render.vertical_renderer, "render", return_value=22.0) as mocked:
         coop_render.render(story, tmp_path / "out.mp4")
     kwargs = mocked.call_args.kwargs
     assert kwargs["sfx_events"] == story["editorial"]["sfx_events"]
     assert kwargs["transition_events"] == story["editorial"]["transition_events"]
     assert kwargs["editorial"] == story["editorial"]
+
+
+def test_render_delta_force_respects_editorial_hook_and_callouts(tmp_path):
+    from GameplayAutomation.tools import game_presets
+    ed = {
+        "top_hook_text": "Chopper 1 second mein gayab",
+        "silent_callouts": [
+            {"relative_start_sec": 3.2, "relative_end_sec": 4.5, "text": "Pehla gaya"},
+            {"relative_start_sec": 7.8, "relative_end_sec": 9.2, "text": "Pura wipe"},
+        ],
+    }
+    fake_probe = {"streams": [{"codec_type": "audio"}]}
+    with patch("GameplayAutomation.tools.vertical_renderer.probe", return_value=fake_probe), \
+         patch("GameplayAutomation.tools.vertical_renderer.render", return_value=12.0) as mocked:
+        game_presets.render_delta_force(tmp_path / "df.mp4", tmp_path / "out.mp4", [{"start": 10.0, "end": 22.0}], editorial=ed)
+    args, kwargs = mocked.call_args
+    assert args[3] == "Chopper 1 second mein gayab"
+    assert args[4] == [(3.2, 4.5, 1, "Pehla gaya"), (7.8, 9.2, 1, "Pura wipe")]
+    assert kwargs["callouts"] == ed["silent_callouts"]

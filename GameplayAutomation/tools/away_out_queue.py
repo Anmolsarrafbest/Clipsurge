@@ -1,9 +1,10 @@
 """Publish finished Hindi co-op Shorts, only reviewed Path B renders, one per channel day."""
 import argparse
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from html import escape
 import json
 from pathlib import Path
+import random
 import re
 import subprocess
 import sys
@@ -46,6 +47,17 @@ def export_folder(row):
     return base / date.fromisoformat(row.get("export_date", EXPORT.name)).isoformat()
 
 
+def random_morning_publish_at(base_day=None, *, rng=None):
+    """Return (utc_iso_z, ist_label) for tomorrow at a random time in [09:00:00, 11:00:00] IST."""
+    day_str = base_day or publication_gate.today()
+    target_day = date.fromisoformat(day_str) + timedelta(days=1)
+    gen = rng if rng is not None else random.SystemRandom()
+    offset_sec = gen.randint(0, 7200)  # 0..2h inclusive -> 09:00:00..11:00:00 IST
+    ist_dt = datetime(target_day.year, target_day.month, target_day.day, 9, 0, 0, tzinfo=publication_gate.IST) + timedelta(seconds=offset_sec)
+    utc_dt = ist_dt.astimezone(timezone.utc)
+    return utc_dt.strftime("%Y-%m-%dT%H:%M:%SZ"), ist_dt.strftime("%Y-%m-%d %H:%M:%S IST")
+
+
 def write_calendar(rows):
     if QUEUE.resolve() != QUEUE:
         raise ValueError("Unexpected queue folder")
@@ -70,7 +82,7 @@ small{display:block;color:#9dacc8;padding:5px 0 0 139px}h1{font-size:2rem}ul{lis
 time{display:inline-block;color:#65ecff;width:135px;font-variant-numeric:tabular-nums}
 a{color:#fffaf2;text-decoration:none}a:hover,a:focus{color:#ceff46;text-decoration:underline}
 @media(max-width:760px){time{display:block}}</style><h1>Hindi co-op Shorts</h1>"""
-                    + f"<p>{len(links)} queued &middot; 7 PM IST &middot; Select a YouTube title to play the Short.</p><ul>"
+                    + f"<p>{len(links)} queued &middot; Scheduled 9&ndash;11 AM IST (uploaded in 6:25 PM run) &middot; Select a YouTube title to play the Short.</p><ul>"
                     + "".join(links) + "</ul></html>", encoding="utf-8")
     temp.replace(page)
 
@@ -227,7 +239,7 @@ def prepare():
     return rows
 
 
-def run():
+def run(*, schedule_morning=True):
     rows = prepare()
     today = publication_gate.today()
     due = [queued_file(name, row) for name, row in rows.items()
@@ -245,6 +257,16 @@ def run():
             return
         row["status"] = "uploading"
         save(rows)
+        if schedule_morning:
+            publish_at_utc, publish_at_ist = random_morning_publish_at(today)
+            status_body = {
+                "privacyStatus": "private",
+                "publishAt": publish_at_utc,
+                "selfDeclaredMadeForKids": False,
+            }
+        else:
+            publish_at_utc, publish_at_ist = None, None
+            status_body = {"privacyStatus": "public", "selfDeclaredMadeForKids": False}
         try:
             with youtube_upload._client() as api:
                 media = youtube_upload.MediaFileUpload(str(file), mimetype="video/mp4",
@@ -254,14 +276,19 @@ def run():
                     body={"snippet": {"title": title(file, row),
                                       "description": row["description"],
                                       "categoryId": "20"},
-                          "status": {"privacyStatus": "public", "selfDeclaredMadeForKids": False}},
+                          "status": status_body},
                     media_body=media)
                 try:
                     video_id = youtube_upload.send_video(request, None, None)
                 finally:
                     media.stream().close()
-            row.update(status="uploaded", youtube_id=video_id, uploaded_on=today)
-            print(file.name, "https://www.youtube.com/shorts/" + video_id, flush=True)
+            update = dict(status="uploaded", youtube_id=video_id, uploaded_on=today)
+            if publish_at_utc:
+                update.update(publish_at=publish_at_utc, publish_at_ist=publish_at_ist)
+                print(file.name, f"scheduled {publish_at_ist} | https://www.youtube.com/shorts/{video_id}", flush=True)
+            else:
+                print(file.name, "https://www.youtube.com/shorts/" + video_id, flush=True)
+            row.update(**update)
         except Exception:
             row["status"] = "needs-review"
             save(rows)
@@ -273,6 +300,8 @@ def run():
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--prepare-only", action="store_true")
+    parser.add_argument("--publish-now", action="store_true",
+                        help="Publish immediately instead of scheduling tomorrow 9-11 AM IST")
     parser.add_argument("--schedule-reviewed",type=Path,metavar="MP4")
     parser.add_argument("--story",type=Path,metavar="JSON")
     args = parser.parse_args()
@@ -290,4 +319,4 @@ if __name__ == "__main__":
     elif args.prepare_only:
         prepare()
     else:
-        run()
+        run(schedule_morning=not args.publish_now)

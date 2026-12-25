@@ -221,14 +221,40 @@ def run_recording(source, game, output, previous=None, *, upcoming_materials=Non
             return "no-highlights", None
         full_title, full_thumbnail_timestamp = game_presets.delta_force_full_heading(reels)
         rendered = []
+        from clipsurge import env_config
+        use_llm = env_config.head_shorts_editor_llm(False)
         for index, cuts in enumerate(reels, start=1):
-            folder = output / f"short-{index:02d}"
-            folder.mkdir(parents=True)
-            final = folder / "gameplay-reel.mp4"
-            title = game_presets.short_title(source, "kill-montage", index - 1)
             for cut in cuts:
                 print(f"Short {index}, fight: {cut['start']:.2f}s-{cut['end']:.2f}s ({cut['kill_cues']} kill-feed cues)", flush=True)
-            game_presets.render_delta_force(source, final, cuts)
+            editorial = None
+            if use_llm:
+                import head_shorts_editor
+                frame_notes = [
+                    f"Delta Force Warfare kill-feed burst {c['start']:.1f}s-{c['end']:.1f}s ({c['kill_cues']} cues)"
+                    for c in cuts
+                ]
+                ev = head_shorts_editor.evaluate_candidate(
+                    mode="solo_silent",
+                    game=game,
+                    frame_notes=frame_notes,
+                    source_duration=duration,
+                    video_path=source,
+                    window_start=cuts[0]["start"],
+                    window_end=cuts[-1]["end"],
+                    clip_id=f"{source.stem}-short-{index:02d}",
+                )
+                if ev.get("status") == "ok":
+                    if ev.get("decision") == "REJECT":
+                        print(f"Short {index} skipped by Head Shorts Editor: {ev.get('result', {}).get('reject_reason')}", flush=True)
+                        continue
+                    editorial = ev.get("result")
+                elif ev.get("status") == "fallback_classic":
+                    print(f"Short {index}: using classic Delta Force path (LLM outage fallback).", flush=True)
+            folder = output / f"short-{index:02d}"
+            folder.mkdir(parents=True, exist_ok=True)
+            final = folder / "gameplay-reel.mp4"
+            title = (editorial.get("youtube_title") if editorial else None) or game_presets.short_title(source, "kill-montage", index - 1)
+            game_presets.render_delta_force(source, final, cuts, editorial=editorial)
             length = float(media_info(final)["format"]["duration"])
             if not game_presets.DELTA_MIN_SECONDS <= length <= game_presets.DELTA_MAX_SECONDS+.05:
                 raise RuntimeError(f"Montage duration out of range: {length:.2f}s")
@@ -237,10 +263,11 @@ def run_recording(source, game, output, previous=None, *, upcoming_materials=Non
                 "title": title, "length": length, "cuts": cuts,
                 "full_title": full_title, "full_thumbnail_timestamp": full_thumbnail_timestamp,
                 "selection_reason": "Repeated attacker-side masterDARK feed matches",
+                **({"editorial": editorial} if editorial else {}),
                 **cut_metadata(cuts[0]["start"], cue=cuts[0].get("first_cue"), hit=cuts[0].get("first_cue")),
             }, indent=2), encoding="utf-8")
             rendered.append(str(final))
-        return "awaiting-upload", rendered
+        return ("awaiting-upload", rendered) if rendered else ("no-highlights", None)
     activity = []
     ranking = {}
     if preset_game:
@@ -315,20 +342,68 @@ def run_recording(source, game, output, previous=None, *, upcoming_materials=Non
                                         mode="visual-motion", activity=activity, details=ranking)
     if not window:
         return "no-highlights", None
-    output.mkdir(parents=True)
     start, length = window
+    from clipsurge import env_config
+    use_llm = env_config.head_shorts_editor_llm(False)
+    editorial = None
+    if use_llm:
+        import head_shorts_editor
+        ev = head_shorts_editor.evaluate_candidate(
+            mode="solo_silent",
+            game=game,
+            frame_notes=[f"{game} visual-motion highlight {start:.1f}s-{min(duration, start + length):.1f}s"],
+            source_duration=duration,
+            video_path=source,
+            window_start=start,
+            window_end=min(duration, start + length),
+            clip_id=f"{source.stem}-general",
+        )
+        if ev.get("status") == "ok":
+            if ev.get("decision") == "REJECT":
+                print(f"General Short skipped by Head Shorts Editor: {ev.get('result', {}).get('reject_reason')}", flush=True)
+                return "no-highlights", None
+            editorial = ev.get("result")
+        elif ev.get("status") == "fallback_classic":
+            print(f"{game}: using classic visual-motion path (LLM outage fallback).", flush=True)
+    output.mkdir(parents=True, exist_ok=True)
     final = output / "gameplay-reel.mp4"
-    game_presets.render(source, final, start, length,has_audio=has_audio)
+    if editorial:
+        import hinglish_captions, vertical_renderer
+        raw_segs = editorial.get("segments") or [{"start_sec": start, "end_sec": min(duration, start + length)}]
+        cuts = [
+            {"path": str(source), "start": float(sg.get("start_sec", start)),
+             "end": float(sg.get("end_sec", min(duration, start + length))),
+             "x": int(video.get("width", 1920)) // 2, "y": int(video.get("height", 1080)) // 2,
+             "audio": has_audio}
+            for sg in raw_segs
+        ]
+        hook = hinglish_captions.to_roman(editorial.get("top_hook_text") or f"{game} OP moment")
+        captions = [
+            [float(c.get("relative_start_sec", 0.0)), float(c.get("relative_end_sec", 1.5)), 0,
+             hinglish_captions.to_roman(c.get("text", ""))]
+            for c in (editorial.get("silent_callouts") or [])
+            if c.get("text")
+        ]
+        vertical_renderer.render(
+            cuts, final, content_modes.SOLO, hook, captions, editorial=editorial,
+        )
+    else:
+        game_presets.render(source, final, start, length, has_audio=has_audio)
     actual = float(media_info(final)["format"]["duration"])
     if not game_presets.MIN_SECONDS <= actual <= game_presets.MAX_SECONDS:
         raise RuntimeError(f"Reel duration out of range: {actual:.2f}s")
     (output / "source.json").write_text(json.dumps({
-        "source": str(source), "game": game, "mode": "visual-motion",
+        "source": str(source), "game": game,
+        "mode": "solo_silent" if editorial else "visual-motion",
+        "title": (editorial.get("youtube_title") if editorial else None),
+        "description": (editorial.get("youtube_description") if editorial else None),
         "start": start, "length": actual,
-        "selection_reason": "Visual motion only", "ranking": ranking, "review_required": True,
+        "selection_reason": "Head Shorts Editor approved" if editorial else "Visual motion only",
+        "ranking": ranking, "review_required": not bool(editorial),
+        "editorial": editorial,
         **cut_metadata(start, cue=ranking.get("first_cue_seconds")),
-    }, indent=2), encoding="utf-8")
-    return "highlight-needs-review", str(final)
+    }, ensure_ascii=False, indent=2), encoding="utf-8")
+    return ("awaiting-upload" if editorial else "highlight-needs-review"), str(final)
 
 
 def write_history_csv(state_dir, state):
@@ -575,11 +650,11 @@ def upload_priority_now(priority_paths, state_dir):
     return 0
 
 
-def run_nightly(input_root, output_root, state_dir, minimum_age, allow_upload, priority_uploads=None):
+def run_nightly(input_root, output_root, state_dir, minimum_age, allow_upload, priority_uploads=None, only_video=None):
     state_file = state_dir / LEDGER_FILENAME
     state = load_state(state_file)
     try:
-        return _run_nightly(input_root, output_root, state_file, state, minimum_age, allow_upload, priority_uploads=priority_uploads)
+        return _run_nightly(input_root, output_root, state_file, state, minimum_age, allow_upload, priority_uploads=priority_uploads, only_video=only_video)
     finally:
         try:
             write_history_csv(state_dir, load_state(state_file))
@@ -724,7 +799,7 @@ def try_refresh_queue(*args):
         print(f"Queue folder refresh failed ({exc})", file=sys.stderr, flush=True)
 
 
-def _run_nightly(input_root, output_root, state_file, state, minimum_age, allow_upload, priority_uploads=None):
+def _run_nightly(input_root, output_root, state_file, state, minimum_age, allow_upload, priority_uploads=None, only_video=None):
     import youtube_upload
     config = json.loads((ROOT/"config.json").read_text(encoding="utf-8-sig"))
     upcoming_materials = config.get("genshin_upcoming_materials", {})
@@ -1355,6 +1430,11 @@ def _run_nightly(input_root, output_root, state_file, state, minimum_age, allow_
     failures = meta.setdefault("processing_failures", {})
 
     def recording_paths():
+        if only_video is not None:
+            target_video = Path(only_video).resolve()
+            if target_video.is_file():
+                yield target_video
+            return
         # New recordings get first use of the budget. Retry only the same file version.
         due = []
         for directory, folders, names in os.walk(input_root):
@@ -1386,7 +1466,7 @@ def _run_nightly(input_root, output_root, state_file, state, minimum_age, allow_
 
     paths = list(recording_paths())
     cached_hits = {}
-    if save_delta:
+    if save_delta and only_video is None:
         try:
             blocked = blocked_fps | {r.get("fingerprint") for r in state.values()
                                      if isinstance(r, dict) and r.get("never_upload") and allow_upload}
@@ -1405,7 +1485,7 @@ def _run_nightly(input_root, output_root, state_file, state, minimum_age, allow_
         except Exception as exc:
             print(f"Delta Force archive deferred: {exc}", file=sys.stderr, flush=True)
             return 1
-    if weekly and (upload_full or not allow_upload):
+    if weekly and only_video is None and (upload_full or not allow_upload):
         today = datetime.now(ZoneInfo("Asia/Kolkata")).date()
         done = meta.setdefault("delta_weeks", {})
         start = config.get("delta_weekly_start") or (week_start_for(today, weekly_start_day) - timedelta(days=7)).isoformat()
@@ -1444,7 +1524,7 @@ def _run_nightly(input_root, output_root, state_file, state, minimum_age, allow_
             upload_failed = True
     if weekly:
         publish_with_teasers()
-    if (not weekly and config.get("delta_pair_highlights", False) and (not max_recordings or max_recordings >= 2)
+    if (not weekly and only_video is None and config.get("delta_pair_highlights", False) and (not max_recordings or max_recordings >= 2)
             and (upload_full or not allow_upload)):
         pair = []
         seen = set(known_fps) | blocked_fps
@@ -1565,17 +1645,83 @@ def _run_nightly(input_root, output_root, state_file, state, minimum_age, allow_
 
         game = top_folder
         mappings = config.get("coop_voice_tracks",{})
-        if content_modes.mode_for(game,voice=game in mappings)==content_modes.COOP:
+        import coop_candidates
+        auto_shadowplay = None
+        if content_modes.mode_for(game, voice=game in mappings) != content_modes.COOP:
+            auto_shadowplay, _ = coop_candidates.detect_shadowplay_tracks(source)
+        if content_modes.mode_for(game, voice=(game in mappings) or bool(auto_shadowplay)) == content_modes.COOP:
             found -= 1
-            import coop_candidates
             target = state_file.parent/"coop-review"/hashlib.sha256((fp+json.dumps(mappings.get(game),sort_keys=True)).encode()).hexdigest()[:16]
             try:
+                from clipsurge import env_config
+                use_llm = env_config.head_shorts_editor_llm(config.get("head_shorts_editor_llm") is True)
                 if not (target/"candidates.json").exists():
                     with media_worker():
-                        from clipsurge import env_config
-                        use_llm = env_config.head_shorts_editor_llm(config.get("head_shorts_editor_llm") is True)
                         coop_candidates.stage(source,game,mappings.get(game),target,
                                               use_llm=use_llm)
+                cand_file = target/"candidates.json"
+                if cand_file.is_file():
+                    cand_data = json.loads(cand_file.read_text("utf-8"))
+                    if cand_data.get("shadowplay_2track") and cand_data.get("candidates"):
+                        import hinglish_captions, split_layout, vertical_renderer
+                        coop_out = output_root / basename(game) / "Shorts" / today_key / (basename(source.stem)+"-"+uuid4().hex[:8])
+                        total_dur = float(cand_data.get("source_duration") or 0.0)
+                        _, target_ok = coop_candidates.candidate_limits(total_dur)
+                        ranked_cands = sorted(
+                            enumerate(cand_data["candidates"], 1),
+                            key=lambda item: (-float(item[1].get("total_score", item[1].get("score", 0.0))), item[0]),
+                        )
+                        rendered_for_video = 0
+                        for c_idx, pick in ranked_cands:
+                            if rendered_for_video >= target_ok:
+                                break
+                            ed = pick.get("editorial") if isinstance(pick.get("editorial"), dict) else {}
+                            if ed.get("decision") == "REJECT":
+                                print(f"Co-op Short {c_idx} skipped by Head Shorts Editor: {ed.get('reject_reason')}", flush=True)
+                                continue
+                            if ed.get("status") == "rate_limited" or ed.get("error_kind") == "rate_limited":
+                                print(f"Co-op Short {c_idx} skipped (rate-limited/quota exhausted; never fallback-rendered).", flush=True)
+                                continue
+                            is_outage_fb = bool(ed.get("fallback_used")) and ed.get("error_kind", "outage_5xx") == "outage_5xx"
+                            if is_outage_fb and int(pick.get("rank_index", c_idx - 1)) >= target_ok:
+                                print(f"Co-op Short {c_idx} skipped (bottom-ranked outage fallback disallowed).", flush=True)
+                                continue
+                            if use_llm and ed.get("decision") != "APPROVE" and not is_outage_fb:
+                                continue
+                            s0, e0 = float(pick["start"]), float(pick["end"])
+                            raw_segs = ed.get("segments") or [{"start_sec": s0, "end_sec": e0}]
+                            raw_cuts = [
+                                {"path": str(source), "start": float(sg["start_sec"]), "end": float(sg["end_sec"]),
+                                 "x": 960, "y": 540, "mix": [(0, 0.72), (1, 1.35)]}
+                                for sg in raw_segs
+                            ]
+                            cuts = (
+                                [dict(rc, layout="fullscreen") for rc in raw_cuts]
+                                if game.casefold() == "far cry 5"
+                                else split_layout.expand_cuts_by_layout(raw_cuts)
+                            )
+                            caps = [
+                                [round(max(0.0, float(t["start"]) - s0), 2), round(min(e0 - s0, float(t["end"]) - s0), 2), 0, hinglish_captions.to_roman(t["text"])]
+                                for t in (pick.get("turns") or pick.get("mic_segments") or [])
+                                if float(t.get("end", 0)) - float(t.get("start", 0)) >= 0.35
+                            ]
+                            hook = ed.get("top_hook_text") or "Bhai yeh kya scene hai"
+                            c_dir = coop_out / f"short-{c_idx:02d}"
+                            c_dir.mkdir(parents=True, exist_ok=True)
+                            final_mp4 = c_dir / "gameplay-reel.mp4"
+                            dur = vertical_renderer.render(
+                                cuts, final_mp4, content_modes.COOP, hinglish_captions.to_roman(hook), caps,
+                                editorial=ed if ed.get("decision") == "APPROVE" else None,
+                            )
+                            (c_dir / "source.json").write_text(json.dumps({
+                                "source": str(source), "game": game, "mode": "coop_hindi",
+                                "title": ed.get("youtube_title") or hook,
+                                "description": ed.get("youtube_description") or "",
+                                "length": dur, "editorial": ed,
+                            }, ensure_ascii=False, indent=2), encoding="utf-8")
+                            shorts_created += 1
+                            rendered_for_video += 1
+                            print(f"Created co-op Short {c_idx} from {relative}: {final_mp4.name} ({dur:.1f}s)", flush=True)
             except Exception as exc:
                 print(f"Co-op source held for review ({type(exc).__name__}).",flush=True)
             continue
@@ -1736,6 +1882,8 @@ def main():
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--input",type=Path,default=Path(r"E:\Gaming Videos"))
+    parser.add_argument("--video",type=Path,default=None,
+                        help="Process only this single video file (infers game name from its parent folder)")
     parser.add_argument("--output",type=Path,default=ROOT.parent/"exports")
     parser.add_argument("--state",type=Path,default=ROOT/"state")
     parser.add_argument("--minimum-age",type=int,default=MIN_AGE_SECONDS)
@@ -1755,6 +1903,10 @@ def main():
     args = parser.parse_args()
     if (args.sync_queue or args.refresh_queue) and args.priority:
         parser.error("Queue checks cannot be combined with --priority")
+    if args.video is not None and not args.video.is_file():
+        parser.error(f"Video file not found: {args.video}")
+    if args.video is not None and args.priority:
+        parser.error("--video cannot be combined with --priority")
     if args.local_only and args.priority:
         parser.error("--priority uploads immediately and cannot be used with --local-only")
     args.state.mkdir(parents=True,exist_ok=True)
@@ -1801,6 +1953,11 @@ def main():
                 return upload_priority_now(args.priority, args.state)
             finally:
                 try_refresh_queue(args.output, args.state)
+        if args.video is not None:
+            only_video = args.video.resolve()
+            input_root = only_video.parent.parent if only_video.parent != only_video.parent.parent else only_video.parent
+            return run_nightly(input_root, args.output, args.state, 0, not args.local_only,
+                               priority_uploads=args.priority, only_video=only_video)
         return run_nightly(args.input,args.output,args.state,args.minimum_age,not args.local_only, priority_uploads=args.priority)
 
 
