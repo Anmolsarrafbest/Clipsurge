@@ -26,6 +26,7 @@ from clipsurge.workload import MediaWorkerBusy, check_render_space, media_worker
 from auto_highlights import detect, load_feed_templates
 import game_presets
 import publication_gate
+import long_form_slots
 import content_modes
 import short_titles
 import analytics_feedback
@@ -311,7 +312,7 @@ def run_recording(source, game, output, previous=None, *, upcoming_materials=Non
         final = output/"gameplay-reel.mp4"
         print(f"Preset: {mode}, source {start:.1f}s for {length}s.",flush=True)
         game_presets.render(source,final,start,length,has_audio=has_audio,
-                            hook=short_titles.public_title(final,game,{"mode":mode,"title":title}))
+                            hook=short_titles.scene_title(final,game,{"mode":mode,"title":title}))
         actual = float(media_info(final)["format"]["duration"])
         if not game_presets.MIN_SECONDS <= actual <= game_presets.MAX_SECONDS:
             raise RuntimeError(f"Preset render duration out of range: {actual:.2f}s")
@@ -565,7 +566,8 @@ def upload_priority_now(priority_paths, state_dir):
                 except ValueError as exc:
                     print(f"Short held (invalid title): {vid_path.name} ({exc})", flush=True)
                     continue
-                match = match or channel_uploads.match(videos, vid_path, title, media_info)
+                match = match or channel_uploads.match_short_titles(
+                    videos, vid_path, game, meta_j, title, media_info)
             if match or fp in sent:
                 print(f"Skipping existing or possible duplicate: {vid_path.name}", flush=True)
                 continue
@@ -576,6 +578,8 @@ def upload_priority_now(priority_paths, state_dir):
             if (is_short and parts[2] != "Shorts") or (not is_short and
                     (parts[2] != "Long Videos" or not valid_edit(vid_path) or not meta_j.get("cuts"))):
                 print(f"Skipping ineligible priority video: {vid_path.name}", flush=True)
+                continue
+            if not publication_gate.transfer_allowed(vid_path):
                 continue
             tag = "".join(c for c in game.title() if c.isalnum())
             if is_short:
@@ -588,6 +592,11 @@ def upload_priority_now(priority_paths, state_dir):
                     continue
             else:
                 desc = f"#{tag} #GamingHighlights"
+                if not long_form_slots.claim(state_dir, vid_path, videos,
+                        previous_uploads=state.get("_meta", {}).get("full_uploads_by_date", {}).get(
+                            long_form_slots.today().isoformat(), 0)):
+                    print("Long-form slot occupied. Priority video deferred.", flush=True)
+                    continue
             print(f"Priority uploading: {vid_path.name} ({title})", flush=True)
             import httpx
             from google.auth.transport.requests import Request as GoogleAuthRequest
@@ -641,6 +650,7 @@ def upload_priority_now(priority_paths, state_dir):
                 "date": time.strftime("%Y-%m-%d"),
                 "source_path": str(vid_path.resolve()),
                 "video_type": "priority_short" if is_short else "long_form_highlight",
+                ("uploaded_at" if is_short else "full_uploaded_at"): datetime.now(timezone.utc).isoformat(),
                 "status": "uploaded" if is_short else "long_form_uploaded",
                 "game": game,
                 **({"youtube_id": yt_id} if is_short else {"full_youtube_id": yt_id}),
@@ -660,7 +670,8 @@ def run_nightly(input_root, output_root, state_dir, minimum_age, allow_upload, p
             write_history_csv(state_dir, load_state(state_file))
         except OSError as exc:
             print(f"Upload history CSV could not be refreshed: {exc}", file=sys.stderr, flush=True)
-        try_refresh_queue(output_root, state_dir, date.today() + timedelta(days=int(allow_upload)))
+        if allow_upload:
+            try_refresh_queue(output_root, state_dir, date.today() + timedelta(days=1))
         try:
             if allow_upload:
                 analytics_feedback.refresh(state, state_dir)
@@ -904,6 +915,7 @@ def _run_nightly(input_root, output_root, state_file, state, minimum_age, allow_
         else:
             now = datetime.now(pacific)
             if reason == "daily-quota":
+                publication_gate.hold_quota()
                 retry_at = (now + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
             else:
                 delay = youtube_upload.retry_delay(error, default=86400 if reason == "upload-limit" else 900)
@@ -982,7 +994,7 @@ def _run_nightly(input_root, output_root, state_file, state, minimum_age, allow_
     def publish():
         nonlocal channel_videos, checked_at
         nonlocal publishing_stopped, upload_failed, shorts_uploaded, full_uploaded
-        if not allow_upload or publishing_stopped:
+        if not allow_upload or publishing_stopped or publication_gate.quota_held():
             return
         hold = meta.get("youtube_hold")
         if hold:
@@ -1083,6 +1095,8 @@ def _run_nightly(input_root, output_root, state_file, state, minimum_age, allow_
                 save_state(state_file, state)
                 upload_failed = True
                 continue
+            if not publication_gate.transfer_allowed(Path(reel)):
+                continue
             item["reel_fingerprint"] = actual_fingerprint
             if not item.get("short_session"):
                 daily_attempts[quota_day] = int(daily_attempts.get(quota_day, 0)) + 1
@@ -1173,7 +1187,7 @@ def _run_nightly(input_root, output_root, state_file, state, minimum_age, allow_
             for key, item in pending_long:
                 if key in attempted_full or item.get("full_upload_attempt") == "already-uploaded":
                     continue
-                upload_date = time.strftime("%Y-%m-%d")
+                upload_date = long_form_slots.today().isoformat()
                 used_full = int(daily_full.get(upload_date, 0))
                 if max_full_per_day > 0 and used_full >= max_full_per_day:
                     print(f"Daily long-form upload limit ({max_full_per_day}/day) reached for {today_key}; remaining deferred to next day.", flush=True)
@@ -1272,11 +1286,18 @@ def _run_nightly(input_root, output_root, state_file, state, minimum_age, allow_
                     save_state(state_file, state)
                     continue
                 thumb_timestamp = meta_json.get("full_thumbnail_timestamp", meta_json.get("start"))
+                if not publication_gate.transfer_allowed(upload_source):
+                    continue
                 work_dir = upload_source.parent
                 if not item.get("full_session"):
                     quota_day = datetime.now(pacific).date().isoformat()
                     if not upload_slot(quota_day):
                         break
+                if config.get("split_long_form") and not long_form_slots.claim(
+                        state_file.parent, upload_source, channel_videos, release, previous_uploads=used_full):
+                    print("Long-form upload or release day occupied. Keeping the edit queued.", flush=True)
+                    continue
+                if not item.get("full_session"):
                     daily_attempts[quota_day] = int(daily_attempts.get(quota_day, 0)) + 1
                 attempted_full.add(key)
                 item["full_upload_attempt"] = "started"
@@ -1286,6 +1307,7 @@ def _run_nightly(input_root, output_root, state_file, state, minimum_age, allow_
 
                 def record_full_id(video_id):
                     item["full_youtube_id"] = video_id
+                    item["full_uploaded_at"] = datetime.now(timezone.utc).isoformat()
                     channel_uploads.mark_sent(state, upload_source, video_id, "full")
                     item["full_metadata_pending"] = {
                         "thumbnail": {"title": full_title, "timestamp": thumb_timestamp,
@@ -1416,14 +1438,19 @@ def _run_nightly(input_root, output_root, state_file, state, minimum_age, allow_
                and key not in attempted_shorts for key, row in state.items()):
             publish()
 
-    if not weekly or trial_enabled:
-        publish_with_teasers()
+    publish_with_teasers()
     if not input_root.is_dir():
         raise FileNotFoundError(input_root)
 
     known_fps = {
         item["fingerprint"]: item for item in state.values()
         if isinstance(item, dict) and item.get("fingerprint")
+        and not (
+            item.get("longform_status")
+            and not item.get("status")
+            and not item.get("video_type")
+            and not item.get("reel")
+        )
     }
     found = processed = 0
     relocated = False
@@ -1499,7 +1526,7 @@ def _run_nightly(input_root, output_root, state_file, state, minimum_age, allow_
             cutoff = week_start_for(today, weekly_start_day).isoformat()
             batch = delta_footage.weekly_sources(weeks, archives, footage_root, cutoff, start, completed,
                                                  excluded_paths, blocked, unsettled)
-            if batch:
+            while batch:
                 week, sources, saved = batch
                 target = (output_root / "Delta-Force" / "Long Videos" / today_key / ("week-" + week + "-" + uuid4().hex[:8])).resolve()
                 def scan_week(path):
@@ -1519,8 +1546,14 @@ def _run_nightly(input_root, output_root, state_file, state, minimum_age, allow_
                 save_state(state_file, state)
                 shorts_created += int(bool(records))
                 print(f"Delta Force week of {week}: {done[week]}", flush=True)
+                if records:
+                    break
+                # A sparse or legacy week shouldn't hide a newer completed one.
+                completed.add(week)
+                batch = delta_footage.weekly_sources(weeks, archives, footage_root, cutoff, start,
+                                                     completed, excluded_paths, blocked, unsettled)
         except Exception as exc:
-            print(f"Weekly Delta Force edit deferred: {exc}", file=sys.stderr, flush=True)
+            print(f"Weekly Delta Force edit deferred ({type(exc).__name__}): {exc!r}", file=sys.stderr, flush=True)
             upload_failed = True
     if weekly:
         publish_with_teasers()
@@ -1591,7 +1624,9 @@ def _run_nightly(input_root, output_root, state_file, state, minimum_age, allow_
                 del failures[failure_key]
                 failure = None
                 save_state(state_file, state)
-            if state.get(identity, {}).get("version") == version:
+            prev = state.get(identity, {})
+            if prev.get("version") == version and not (
+                    prev.get("longform_status") and not any(prev.get(k) for k in ("status", "video_type", "reel"))):
                 continue
             fp = file_fingerprint(source)
         except OSError as exc:
@@ -1651,30 +1686,41 @@ def _run_nightly(input_root, output_root, state_file, state, minimum_age, allow_
             auto_shadowplay, _ = coop_candidates.detect_shadowplay_tracks(source)
         if content_modes.mode_for(game, voice=(game in mappings) or bool(auto_shadowplay)) == content_modes.COOP:
             found -= 1
-            target = state_file.parent/"coop-review"/hashlib.sha256((fp+json.dumps(mappings.get(game),sort_keys=True)).encode()).hexdigest()[:16]
+            import candidate_state
+            target = (state_file.parent/"coop-review"/hashlib.sha256(
+                (fp+json.dumps(mappings[game],sort_keys=True)).encode()).hexdigest()[:16]
+                if mappings.get(game) else candidate_state.directory_for(state_file.parent, source))
             try:
                 from clipsurge import env_config
                 use_llm = env_config.head_shorts_editor_llm(config.get("head_shorts_editor_llm") is True)
-                if not (target/"candidates.json").exists():
+                saved = target / "candidates.json"
+                if not saved.exists() or not mappings.get(game):
                     with media_worker():
                         coop_candidates.stage(source,game,mappings.get(game),target,
-                                              use_llm=use_llm)
+                                              use_llm=use_llm, deadline=time.time() + 45*60)
                 cand_file = target/"candidates.json"
                 if cand_file.is_file():
                     cand_data = json.loads(cand_file.read_text("utf-8"))
+                    unit_mode = cand_data.get("version") == 2
+                    if unit_mode and (cand_data.get("offline") or cand_data.get("source_key") != candidate_state.source_key(source)):
+                        raise ValueError("Refusing mismatched or replayed approval")
                     if cand_data.get("shadowplay_2track") and cand_data.get("candidates"):
                         import hinglish_captions, split_layout, vertical_renderer
                         coop_out = output_root / basename(game) / "Shorts" / today_key / (basename(source.stem)+"-"+uuid4().hex[:8])
+                        if unit_mode:
+                            coop_out = output_root / basename(game) / "Shorts" / "Review" / cand_data["source_key"]
                         total_dur = float(cand_data.get("source_duration") or 0.0)
                         _, target_ok = coop_candidates.candidate_limits(total_dur)
                         ranked_cands = sorted(
                             enumerate(cand_data["candidates"], 1),
-                            key=lambda item: (-float(item[1].get("total_score", item[1].get("score", 0.0))), item[0]),
+                            key=lambda item: (-float(item[1].get("triage_score", 0)), -float(item[1].get("total_score", item[1].get("score", 0.0))), item[0]),
                         )
                         rendered_for_video = 0
                         for c_idx, pick in ranked_cands:
                             if rendered_for_video >= target_ok:
                                 break
+                            if unit_mode and (pick.get("decision") != "APPROVE" or pick.get("rendered_sha256")):
+                                continue
                             ed = pick.get("editorial") if isinstance(pick.get("editorial"), dict) else {}
                             if ed.get("decision") == "REJECT":
                                 print(f"Co-op Short {c_idx} skipped by Head Shorts Editor: {ed.get('reject_reason')}", flush=True)
@@ -1688,42 +1734,86 @@ def _run_nightly(input_root, output_root, state_file, state, minimum_age, allow_
                                 continue
                             if use_llm and ed.get("decision") != "APPROVE" and not is_outage_fb:
                                 continue
-                            s0, e0 = float(pick["start"]), float(pick["end"])
-                            raw_segs = ed.get("segments") or [{"start_sec": s0, "end_sec": e0}]
-                            raw_cuts = [
-                                {"path": str(source), "start": float(sg["start_sec"]), "end": float(sg["end_sec"]),
-                                 "x": 960, "y": 540, "mix": [(0, 0.72), (1, 1.35)]}
-                                for sg in raw_segs
-                            ]
-                            cuts = (
-                                [dict(rc, layout="fullscreen") for rc in raw_cuts]
-                                if game.casefold() == "far cry 5"
-                                else split_layout.expand_cuts_by_layout(raw_cuts)
-                            )
-                            caps = [
-                                [round(max(0.0, float(t["start"]) - s0), 2), round(min(e0 - s0, float(t["end"]) - s0), 2), 0, hinglish_captions.to_roman(t["text"])]
-                                for t in (pick.get("turns") or pick.get("mic_segments") or [])
-                                if float(t.get("end", 0)) - float(t.get("start", 0)) >= 0.35
-                            ]
-                            hook = ed.get("top_hook_text") or "Bhai yeh kya scene hai"
-                            c_dir = coop_out / f"short-{c_idx:02d}"
-                            c_dir.mkdir(parents=True, exist_ok=True)
-                            final_mp4 = c_dir / "gameplay-reel.mp4"
-                            dur = vertical_renderer.render(
-                                cuts, final_mp4, content_modes.COOP, hinglish_captions.to_roman(hook), caps,
-                                editorial=ed if ed.get("decision") == "APPROVE" else None,
-                            )
+                            plan = pick.get("plan") if isinstance(pick.get("plan"), dict) and pick["plan"].get("pre_rebased") else None
+                            if plan:
+                                raw_cuts = [dict(rc) for rc in plan["cuts"]]
+                                cuts = (
+                                    [dict(rc, layout="fullscreen") for rc in raw_cuts]
+                                    if game.casefold() == "far cry 5"
+                                    else split_layout.expand_cuts_by_layout(raw_cuts)
+                                )
+                                caps = list(plan.get("captions") or [])
+                                hook = hinglish_captions.sanitize_ascii_roman(plan.get("hook") or f"{game} crazy moment")
+                                c_dir = coop_out / f"short-{c_idx:02d}"
+                                c_dir.mkdir(parents=True, exist_ok=True)
+                                final_mp4 = c_dir / f"{c_idx:02d}-{cand_data['source_key']}-{int(pick['peak_sec'])}.mp4"
+                                if final_mp4.exists():
+                                    # Recover an interruption only if the saved plan and output agree.
+                                    side = json.loads((c_dir/"source.json").read_text("utf8"))
+                                    if side.get("plan") != plan or side.get("sha256") != reel_digest(final_mp4):
+                                        raise ValueError("Existing edit requires review")
+                                    dur = vertical_renderer.qa_check_render(final_mp4, content_modes.UNIT_COOP)["duration_sec"]
+                                else:
+                                    dur = vertical_renderer.render(
+                                        cuts, final_mp4, content_modes.UNIT_COOP, hook, caps,
+                                        sfx_events=plan.get("sfx_events") or (),
+                                        editorial=ed, pre_rebased=True,
+                                    )
+                            else:
+                                s0, e0 = float(pick["start"]), float(pick["end"])
+                                raw_segs = ed.get("segments") or [{"start_sec": s0, "end_sec": e0}]
+                                raw_cuts = [
+                                    {"path": str(source), "start": float(sg["start_sec"]), "end": float(sg["end_sec"]),
+                                     "x": 960, "y": 540, "mix": [(0, 0.72), (1, 1.35)]}
+                                    for sg in raw_segs
+                                ]
+                                cuts = (
+                                    [dict(rc, layout="fullscreen") for rc in raw_cuts]
+                                    if game.casefold() == "far cry 5"
+                                    else split_layout.expand_cuts_by_layout(raw_cuts)
+                                )
+                                cap_source = ed.get("cleaned_captions") or pick.get("turns") or pick.get("mic_segments") or []
+                                use_relative_caps = bool(ed.get("cleaned_captions"))
+                                caps = []
+                                for t in cap_source:
+                                    ts0 = float(t.get("start", 0))
+                                    te0 = float(t.get("end", 0))
+                                    if not use_relative_caps:
+                                        ts0 -= s0
+                                        te0 -= s0
+                                    clean_txt = hinglish_captions.sanitize_ascii_roman(t.get("text", ""))
+                                    if clean_txt and te0 - ts0 >= 0.35:
+                                        caps.append([round(max(0.0, ts0), 2), round(min(e0 - s0, te0), 2), 0, clean_txt])
+                                raw_hook = (ed.get("top_hook_text") or ed.get("youtube_title") or "").strip()
+                                if not raw_hook or raw_hook.lower().strip("!?., ") in {"bhai yeh kya scene hai", "bhai ye kya scene hai"}:
+                                    raw_hook = f"{game} crazy moment"
+                                hook = hinglish_captions.sanitize_ascii_roman(raw_hook)
+                                c_dir = coop_out / f"short-{c_idx:02d}"
+                                c_dir.mkdir(parents=True, exist_ok=True)
+                                final_mp4 = c_dir / "gameplay-reel.mp4"
+                                dur = vertical_renderer.render(
+                                    cuts, final_mp4, content_modes.COOP, hook, caps,
+                                    sfx_events=ed.get("sfx_events") or (),
+                                    transition_events=ed.get("transition_events") or (),
+                                    editorial=ed if ed.get("decision") == "APPROVE" else None,
+                                )
                             (c_dir / "source.json").write_text(json.dumps({
                                 "source": str(source), "game": game, "mode": "coop_hindi",
-                                "title": ed.get("youtube_title") or hook,
-                                "description": ed.get("youtube_description") or "",
+                                "title": (plan.get("youtube_title") if plan else None) or ed.get("youtube_title") or hook,
+                                "description": (plan.get("youtube_description") if plan else None) or ed.get("youtube_description") or "",
                                 "length": dur, "editorial": ed,
+                                **({"plan": plan, "sha256": reel_digest(final_mp4),
+                                    "triage_score": pick["triage_score"], "created_at": pick["created_at"]}
+                                   if plan else {}),
                             }, ensure_ascii=False, indent=2), encoding="utf-8")
                             shorts_created += 1
+                            if unit_mode:
+                                pick.update(rendered_path=str(final_mp4.resolve()), rendered_sha256=reel_digest(final_mp4))
+                                candidate_state.checkpoint(target, cand_data)
                             rendered_for_video += 1
                             print(f"Created co-op Short {c_idx} from {relative}: {final_mp4.name} ({dur:.1f}s)", flush=True)
             except Exception as exc:
-                print(f"Co-op source held for review ({type(exc).__name__}).",flush=True)
+                print(f"Co-op source held for review ({type(exc).__name__}: {exc}).",flush=True)
             continue
         target = output_root / basename(game) / "Shorts" / today_key / (basename(source.stem)+"-"+uuid4().hex[:8])
         try:
@@ -1766,6 +1856,10 @@ def _run_nightly(input_root, output_root, state_file, state, minimum_age, allow_
                     challenge_metadata=challenge_metadata, full_playlist=challenge_playlist,
                     preset=challenge_metadata["challenge_type"],
                 )
+            prior_lf = state.get(identity) if isinstance(state.get(identity), dict) else {}
+            for _lf_key in ("longform_status", "held_since", "longform_watchability", "promoted_at"):
+                if _lf_key in prior_lf and _lf_key not in record:
+                    record[_lf_key] = prior_lf[_lf_key]
             records = {identity: record}
             for index, extra in enumerate(reels[1:], start=2):
                 records[f"{identity}#{target.name}-{index}"] = {
@@ -1844,21 +1938,6 @@ def _run_nightly(input_root, output_root, state_file, state, minimum_age, allow_
             print(f"Delta Force post-scan cleanup deferred: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
             upload_failed = True
 
-    if save_delta and allow_upload and upload_full and not publishing_stopped and youtube_upload.ready():
-        try:
-            ids = {row["full_youtube_id"] for row in state.values() if isinstance(row, dict)
-                   and row.get("full_youtube_id") and (archived_match(row) or row.get("delta_week"))}
-            if ids:
-                with youtube_upload._client() as api:
-                    confirmed = delta_footage.confirmed_uploads(api, ids)
-                needed = delta_footage.pending_edits(sys.modules[__name__], state, state_file.parent, trial_enabled)
-                delta_footage.cleanup(sys.modules[__name__], input_root, footage_root, state, state_file,
-                    confirmed, needed, excluded, lambda path, fp: not shorts_only(config, path, fp),
-                    require_verified=True)
-        except Exception as exc:
-            print(f"Delta Force cleanup deferred: {type(exc).__name__}", file=sys.stderr, flush=True)
-            upload_failed = True
-
     if not found and not any(k != "_meta" and isinstance(v, dict) and not v.get("full_youtube_id") for k, v in state.items()):
         print("No new settled gameplay recordings.",flush=True)
     unresolved = [item for key, item in state.items() if isinstance(item, dict)
@@ -1877,8 +1956,65 @@ def _run_nightly(input_root, output_root, state_file, state, minimum_age, allow_
     return 0
 
 
+def promote_held_recording(state_file: Path, target: str) -> str:
+    """Override a HOLD recording in the ledger back to PUBLISH within the grace window."""
+    state = load_state(state_file)
+    raw_target = str(target or "").strip()
+    if not raw_target:
+        raise ValueError("Empty --promote-held target")
+    target_cf = raw_target.casefold()
+    try:
+        target_res = str(Path(raw_target).resolve()).casefold()
+    except OSError:
+        target_res = target_cf
+    matched_key = None
+    matched_row = None
+    for key, row in state.items():
+        if key == "_meta" or not isinstance(row, dict):
+            continue
+        if str(row.get("longform_status") or "").upper() != "HOLD":
+            continue
+        sp = str(row.get("source_path") or "")
+        sp_p = Path(sp) if sp else None
+        if (
+            (sp and sp.casefold() in {target_cf, target_res})
+            or (sp_p is not None and sp_p.name.casefold() == target_cf)
+            or (sp_p is not None and sp_p.stem.casefold() == target_cf)
+            or key.casefold() == target_cf
+        ):
+            matched_key = key
+            matched_row = row
+            break
+    if matched_row is None:
+        raise ValueError(f"No HOLD recording matches '{raw_target}'")
+    matched_row["longform_status"] = "PUBLISH"
+    matched_row.pop("held_since", None)
+    matched_row["promoted_at"] = datetime.now(timezone.utc).isoformat()
+    save_state(state_file, state)
+    label = Path(matched_row.get("source_path") or matched_key).name
+    print(f"[longform] Promoted HOLD -> PUBLISH: {label}", flush=True)
+    return matched_key
+
+
+def cleanup_storage(args):
+    import storage_cleanup
+    import youtube_upload
+    try:
+        state_file = args.state / LEDGER_FILENAME
+        config = json.loads((ROOT/"config.json").read_text(encoding="utf-8-sig"))
+        from contextlib import nullcontext
+        with (nullcontext(None) if args.local_only else youtube_upload._client()) as api:
+            storage_cleanup.run_storage_cleanup(
+                load_state(state_file), api, app=sys.modules[__name__], config=config,
+                state_file=state_file, input_root=args.input.absolute(), output_root=args.output,
+                local_only=args.local_only, dry_run=args.cleanup_dry_run)
+        return 0
+    except Exception as exc:
+        print(f"[cleanup] Deferred ({type(exc).__name__}). Check upload verification and local files.", file=sys.stderr)
+        return 1
+
+
 def main():
-    import msvcrt
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--input",type=Path,default=Path(r"E:\Gaming Videos"))
@@ -1889,9 +2025,21 @@ def main():
     parser.add_argument("--minimum-age",type=int,default=MIN_AGE_SECONDS)
     parser.add_argument("--priority", action="append", default=[],
                         help="File or folder path to upload before all other queued videos")
+    cleanup_modes = parser.add_mutually_exclusive_group()
+    cleanup_modes.add_argument("--cleanup-dry-run", action="store_true", help="Verify and list cleanup candidates only")
+    cleanup_modes.add_argument("--cleanup-only", action="store_true", help="Run storage cleanup after nightly workers")
+    cleanup_modes.add_argument("--no-cleanup", action="store_true", help="Skip storage cleanup for this run")
     parser.add_argument("--local-only", action="store_true",
                         help="Keep new recordings and reels out of the automatic upload queue")
+    parser.add_argument("--replay-triage", type=Path,
+                        help="Replay saved scores by recording and peak, offline only")
+    parser.add_argument("--dump-moments", action="store_true",
+                        help="Print discovered moment table (local_score, channels, triage) for threshold calibration")
+    parser.add_argument("--longform-dry-run", action="store_true",
+                        help="Evaluate long-form condenser (keep/cut, split points, PUBLISH/HOLD) without rendering, uploading, or deleting")
     actions = parser.add_mutually_exclusive_group()
+    actions.add_argument("--promote-held", type=str, default=None,
+                         help="Override a HOLD long-form recording back to PUBLISH in the state ledger")
     actions.add_argument("--retry-recording", type=Path,
                          help="Clear the failure hold on a reviewed recording for the next scan")
     actions.add_argument("--approve-reel", type=Path,
@@ -1909,6 +2057,34 @@ def main():
         parser.error("--video cannot be combined with --priority")
     if args.local_only and args.priority:
         parser.error("--priority uploads immediately and cannot be used with --local-only")
+    if args.replay_triage and not (args.local_only and args.video and args.dump_moments):
+        parser.error("Replay requires --local-only --video FILE --dump-moments")
+    if args.local_only:
+        if any((args.refresh_queue, args.sync_queue,
+                args.approve_reel, args.retry_recording, args.promote_held)):
+            parser.error("Local analysis cannot modify the publishing queue or run cleanup")
+        if args.cleanup_only or args.cleanup_dry_run:
+            return cleanup_storage(args)
+        if args.state == ROOT / "state":
+            args.state = ROOT.parent / "data" / "offline" / "state"
+        if args.output == ROOT.parent / "exports":
+            args.output = ROOT.parent / "data" / "offline" / "exports"
+        switches = dict(CLIPSURGE_OFFLINE="1", HF_HUB_OFFLINE="1", HEAD_SHORTS_EDITOR_LLM="false")
+        original = {k: os.environ.get(k) for k in switches}
+        try:
+            os.environ.update(switches)
+            return _run_args(args, parser)
+        finally:
+            for key, value in original.items():
+                if value is None:
+                    os.environ.pop(key, None)
+                else:
+                    os.environ[key] = value
+    return _run_args(args, parser)
+
+
+def _run_args(args, parser):
+    import msvcrt
     args.state.mkdir(parents=True,exist_ok=True)
     with (args.state/"run.lock").open("a+b") as lock:
         lock.seek(0)
@@ -1917,12 +2093,20 @@ def main():
         except OSError:
             print("Another gameplay scan is already running.")
             return 0
+        if args.cleanup_dry_run or args.cleanup_only:
+            return cleanup_storage(args)
         if args.sync_queue:
             sync_channel_queue(args.output, args.state)
             return 0
         if args.refresh_queue:
             refresh_queue(args.output, args.state)
             return 0
+        if args.promote_held:
+            try:
+                promote_held_recording(args.state / LEDGER_FILENAME, args.promote_held)
+                return 0
+            except ValueError as exc:
+                parser.error(str(exc))
         if args.retry_recording:
             state_file = args.state / LEDGER_FILENAME
             state = load_state(state_file)
@@ -1956,9 +2140,72 @@ def main():
         if args.video is not None:
             only_video = args.video.resolve()
             input_root = only_video.parent.parent if only_video.parent != only_video.parent.parent else only_video.parent
+            data = None
+            if args.dump_moments or args.longform_dry_run:
+                if args.dump_moments:
+                    import coop_candidates, moment_discovery
+                    target = args.state / "coop-review" / only_video.stem
+                    sp_tracks, sp_stream = coop_candidates.detect_shadowplay_tracks(only_video)
+                    use_llm = False
+                    try:
+                        from clipsurge import env_config
+                        use_llm = env_config.head_shorts_editor_llm(False)
+                    except Exception:
+                        pass
+                    if args.local_only:
+                        import candidate_state
+                        replay = None
+                        tag = "evidence"
+                        if args.replay_triage:
+                            archive = args.replay_triage.read_bytes()
+                            historical = json.loads(archive)
+                            if Path(historical["source"]).resolve() != only_video:
+                                parser.error("Replay belongs to a different recording")
+                            replay = {}
+                            for c in historical["candidates"]:
+                                pk = c["peak_sec"]
+                                if pk in replay:
+                                    parser.error("Duplicate peak in replay")
+                                replay[pk] = dict(score=c.get("triage_score"), event=c.get("event"),
+                                    payoff_present=c.get("payoff_present"), what_happens=c.get("what_happens"))
+                            tag = "replay-" + hashlib.sha256(archive).hexdigest()[:12]
+                        print(f"[offline] {tag} — no remote inference or publishing", flush=True)
+                        target = candidate_state.directory_for(args.state / tag, only_video)
+                        data = candidate_state.run(only_video, only_video.parent.name, target,
+                            intake=sp_stream, use_llm=False, evaluate=None, offline=True,
+                            replay=replay, asr_dir=args.state, review_dir=args.state)
+                        print(target / "candidates.json", data["evaluation_summary"], flush=True)
+                    else:
+                        import candidate_state
+                        target = candidate_state.directory_for(args.state, only_video)
+                        data = coop_candidates.stage_shadowplay_candidates(
+                            only_video, only_video.parent.name, target,
+                            intake_stream=sp_stream, use_llm=use_llm,
+                        )
+                    print(moment_discovery.format_moments_table(data.get("candidates") or []), flush=True)
+                if args.longform_dry_run:
+                    import episode_splitter
+                    config = json.loads((ROOT / "config.json").read_text(encoding="utf-8-sig"))
+                    episode_splitter.produce_condensed(
+                        only_video, only_video.parent.name, args.output / "longform_episodes", config,
+                        state=load_state(args.state / LEDGER_FILENAME), dry_run=True, candidate_data=data,
+                    )
+                return 0
             return run_nightly(input_root, args.output, args.state, 0, not args.local_only,
                                priority_uploads=args.priority, only_video=only_video)
-        return run_nightly(args.input,args.output,args.state,args.minimum_age,not args.local_only, priority_uploads=args.priority)
+        if args.longform_dry_run:
+            import episode_splitter
+            config = json.loads((ROOT / "config.json").read_text(encoding="utf-8-sig"))
+            st = load_state(args.state / LEDGER_FILENAME)
+            for vid, game, _fp in episode_splitter.discover(args.input.absolute(), config, st):
+                episode_splitter.produce_condensed(
+                    vid, game, args.output / "longform_episodes", config, state=st, dry_run=True,
+                )
+            return 0
+        result = run_nightly(args.input,args.output,args.state,args.minimum_age,not args.local_only, priority_uploads=args.priority)
+        if not args.local_only and not args.no_cleanup:
+            result = cleanup_storage(args) or result
+        return result
 
 
 if __name__ == "__main__":

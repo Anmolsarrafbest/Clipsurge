@@ -80,6 +80,21 @@ def test_upload_body_uses_saved_title_and_shared_cap(tmp_path, monkeypatch):
     assert saved["00-Final.mp4"]["publish_at"] == status_body["publishAt"]
 
 
+def test_moved_morning_release_keeps_next_short_queued(monkeypatch):
+    rows = {
+        "01-previous.mp4": dict(status="uploaded", uploaded_on="2026-12-26",
+                                publish_at="2026-12-28T04:25:28Z"),
+        "02-next.mp4": dict(status="queued", date="2026-12-27"),
+    }
+    monkeypatch.setattr(queue, "prepare", lambda: rows)
+    monkeypatch.setattr(queue.publication_gate, "today", lambda: "2026-12-27")
+    claim = MagicMock(side_effect=AssertionError("Occupied morning"))
+    monkeypatch.setattr(queue.publication_gate, "claim", claim)
+    queue.run()
+    claim.assert_not_called()
+    assert rows["02-next.mp4"]["status"] == "queued"
+
+
 def test_random_morning_publish_at_window():
     from datetime import datetime, timezone
     import random
@@ -103,3 +118,70 @@ def test_main_and_app_copy_keep_links_and_drop_fluff():
     assert desc == link + "\n\n#DeltaForce #HindiGaming #Shorts"
     assert short_copy("Bhai ye kya hua? #FarCry5 #Shorts", link+" #viral #farcry5",
                       ["HindiGaming","Zipline"]) == ("Bhai ye kya hua?",link+"\n\n#FarCry5 #HindiGaming #Shorts")
+
+
+def test_fill_evening_slot_prefers_different_game_then_same_game(tmp_path, monkeypatch):
+    monkeypatch.setenv("MAX_SHORTS_PER_DAY", "2")
+    today = date.today().isoformat()
+    tomorrow = (date.today() + timedelta(days=1)).isoformat()
+    day2 = (date.today() + timedelta(days=2)).isoformat()
+    rows = {
+        "01-Today.mp4": dict(game=queue.AWO, status="uploaded", date=today, uploaded_on=today,
+                             title="Already AWO", description="d", youtube_id="old1"),
+        "02-SameGame.mp4": dict(game=queue.AWO, status="queued", date=tomorrow,
+                                title="Same AWO", description="d"),
+        "03-DiffGame.mp4": dict(game=queue.FAR_CRY, status="queued", date=day2,
+                                title="Diff FC5", description="d"),
+    }
+    sandbox_queue(tmp_path, monkeypatch, rows)
+    monkeypatch.setattr(queue, "approved", lambda *args: True)
+    assert queue.pick_fallback_candidate(rows, today) is None
+    rows["02-SameGame.mp4"]["date"] = today
+    rows["03-DiffGame.mp4"]["date"] = today
+    # Different game wins among due items.
+    assert queue.pick_fallback_candidate(rows, today).name == "03-DiffGame.mp4"
+
+    # Once no different game remains, same game is allowed as fallback.
+    rows.pop("03-DiffGame.mp4")
+    assert queue.pick_fallback_candidate(rows, today).name == "02-SameGame.mp4"
+
+
+def test_prepare_skips_legacy_uploaded_row_without_date(tmp_path, monkeypatch):
+    monkeypatch.setattr(queue, "_local", {})
+    monkeypatch.setattr(queue, "STATE", tmp_path / "queue.json")
+    monkeypatch.setattr(queue, "QUEUE", tmp_path / "Queued Videos")
+    monkeypatch.setattr(queue, "EXPORT", tmp_path / "A-Way-Out/Shorts/2026-12-20")
+    monkeypatch.setattr(queue, "START", date.today())
+    monkeypatch.setattr(queue.youtube_upload, "_client", MagicMock())
+    monkeypatch.setattr(queue.channel_uploads, "fetch", lambda api: {})
+    rows = {
+        "01-Three-Two-One.mp4": {"status": "uploaded", "youtube_id": "legacy1"},
+        "02-Kheench-Bhai.mp4": {"status": "uploaded", "youtube_id": "legacy2"},
+    }
+    queue.STATE.write_text(json.dumps(rows), encoding="utf-8")
+    out = queue.prepare()
+    assert out["01-Three-Two-One.mp4"]["status"] == "uploaded"
+    assert out["02-Kheench-Bhai.mp4"]["status"] == "uploaded"
+
+
+def test_parse_timecode_accepts_over_60_min_and_rejects_bad_ranges():
+    import pytest
+    from GameplayAutomation.tools import head_shorts_editor as editor
+    assert editor.parse_timecode("66:37.2") == 3997.2
+    assert editor.parse_timecode("096:31.9") == 5791.9
+    assert editor.parse_timecode("1:05:10.5") == 3910.5
+    with pytest.raises(ValueError):
+        editor.parse_timecode("1:65:00")
+    with pytest.raises(ValueError):
+        editor.parse_timecode("10:70.0")
+
+
+def test_nightly_script_sends_pending_before_rendering():
+    from pathlib import Path
+    script = (Path(__file__).resolve().parents[1] / "GameplayAutomation" / "Run-Nightly.ps1").read_text(encoding="utf-8")
+    i_shorts_run = script.index("& $python @arguments")
+    i_coop = script.index("& $python -u $coopScript 2>&1")
+    i_fill = script.index("--fill-evening-slot")
+    i_pending = script.index("--auto-upload-pending")
+    i_longform = script.index("--render-only --defer-cleanup")
+    assert i_coop < i_pending < i_shorts_run < i_fill < i_longform < script.index("--cleanup-only")

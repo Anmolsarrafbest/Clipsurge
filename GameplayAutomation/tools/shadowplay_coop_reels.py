@@ -102,6 +102,7 @@ def _transcribe_wav(model, wav: Path, *, offset: float = 0.0) -> list[dict]:
         str(wav),
         language="hi",
         vad_filter=True,
+        condition_on_previous_text=False, temperature=0.0,
         repetition_penalty=1.15,
         no_repeat_ngram_size=3,
         vad_parameters={"min_silence_duration_ms": 350, "max_speech_duration_s": 12},

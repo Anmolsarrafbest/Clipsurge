@@ -323,14 +323,16 @@ def test_asset_library_discovery_empty_fallback_and_credits(tmp_path):
     assert picked_bgm == bgm
     assert asset_library.bgm_credit(picked_bgm, sounds_dir=sounds) == "Music: Quirky by Artist (CC BY 4.0)"
 
-    # Minimum 3.0s spacing and max 2 SFX enforced in audio_mix.resolve_sfx.
+    # Minimum 1.8s spacing and max 4 SFX enforced in audio_mix.resolve_sfx.
     resolved = audio_mix.resolve_sfx([
         {"relative_sec": 2.0, "category": "impact", "cue": "thud"},
-        {"relative_sec": 3.5, "category": "impact", "cue": "thud"},  # too close (< 3.0s)
+        {"relative_sec": 3.5, "category": "impact", "cue": "thud"},  # too close (< 1.8s)
         {"relative_sec": 7.0, "category": "impact", "cue": "thud"},
-        {"relative_sec": 12.0, "category": "impact", "cue": "thud"}, # exceeds max 2
+        {"relative_sec": 12.0, "category": "impact", "cue": "thud"},
+        {"relative_sec": 15.0, "category": "impact", "cue": "thud"},
+        {"relative_sec": 18.0, "category": "impact", "cue": "thud"}, # exceeds max 4
     ], 20.0, sounds_dir=sounds)
-    assert [r["relative_sec"] for r in resolved] == [2.0, 7.0]
+    assert [r["relative_sec"] for r in resolved] == [2.0, 7.0, 12.0, 15.0]
 
 
 def test_audio_cleanup_guards(tmp_path):

@@ -3,9 +3,9 @@ from pathlib import Path
 import re
 
 if __package__:
-    from .short_titles import public_title
+    from .short_titles import public_title, scene_title
 else:
-    from short_titles import public_title
+    from short_titles import public_title, scene_title
 
 
 def fetch(api):
@@ -19,8 +19,8 @@ def fetch(api):
         ids = [entry["contentDetails"]["videoId"] for entry in page["items"]]
         if ids:
             result = api.videos().list(
-                part="snippet,contentDetails,fileDetails,status", id=",".join(ids),
-                fields="items(id,snippet(title,channelId),contentDetails/duration,status/uploadStatus,"
+                part="snippet,contentDetails,fileDetails,status,processingDetails", id=",".join(ids),
+                fields="items(id,snippet(title,channelId,publishedAt),contentDetails/duration,status(uploadStatus,privacyStatus,publishAt,failureReason,rejectionReason),processingDetails/processingStatus,"
                        "fileDetails(fileSize,videoStreams(widthPixels,heightPixels)))").execute()
             if set(ids) != {v["id"] for v in result["items"]}:
                 raise ValueError("Incomplete YouTube upload details")
@@ -82,6 +82,16 @@ def match(videos, path, title, probe, restored_from=None, *, original=None):
     return uncertain
 
 
+def match_short_titles(videos, path, game, data, current, probe):
+    """Still recognize older uploads made with the generic scene hook."""
+    result = match(videos, path, current, probe)
+    if result:
+        return result
+    previous = scene_title(path, game, data)
+    if previous != current:
+        return match(videos, path, previous, probe)
+
+
 def reconcile(videos, state, metadata, probe, excluded):
     """Record external matches separately so they cannot authorize source deletion."""
     changed = False
@@ -110,7 +120,9 @@ def reconcile(videos, state, metadata, probe, excluded):
             title = data.get("title" if short else "full_title") or row.get("title", "")
             result = match(videos, path, title, probe, row.get("restored_from") if short else None)
             if short and not result:
-                result = match(videos, path, public_title(path, row.get("game") or "Gaming", data), probe)
+                game = row.get("game") or "Gaming"
+                current = public_title(path, game, data)
+                result = match_short_titles(videos, path, game, data, current, probe)
             if result:
                 record(row, kind, path, result)
                 changed = True

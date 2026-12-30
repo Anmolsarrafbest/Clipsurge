@@ -1,6 +1,10 @@
 {
   "youtube_privacy": "private",
   "upload_edited_highlights": false,
+  "split_long_form": false,
+  "delete_verified_split_sources": false,
+  "max_full_uploads_per_day": 1,
+  "reviewed_long_form": [],
   "shorts_experiment": null,
   "delta_pair_highlights": true,
   "delta_weekly_highlights": true,

@@ -227,36 +227,38 @@ def pending_edits(app, state, state_dir, trial_enabled):
     return needed
 
 
-def confirmed_uploads(api, ids):
-    """Check the connected channel, public visibility, processing and uploaded byte count."""
+def confirmed_uploads(api, ids, *, items=None, allow_scheduled=None):
+    """Require ownership, successful processing, eligible visibility and uploaded byte count."""
+    import storage_cleanup
+    from clipsurge import env_config
+    if allow_scheduled is None:
+        allow_scheduled = env_config.auto_cleanup_allow_scheduled()
     if not ids:
         return {}
     owners = api.channels().list(part="id", mine=True).execute().get("items", [])
     if len(owners) != 1:
         return {}
     confirmed = {}
-    ids = sorted(ids)
-    for i in range(0, len(ids), 50):
-        response = api.videos().list(part="snippet,status,fileDetails", id=",".join(ids[i:i+50]),
-            fields="items(id,snippet/channelId,status(privacyStatus,uploadStatus),fileDetails/fileSize)").execute()
-        for item in response.get("items", []):
-            status = item.get("status", {})
-            size = int(item.get("fileDetails", {}).get("fileSize") or 0)
-            if (item.get("snippet", {}).get("channelId") == owners[0]["id"] and size > 0
-                    and status.get("privacyStatus") == "public" and status.get("uploadStatus") == "processed"):
-                confirmed[item["id"]] = size
+    if items is None:
+        items = storage_cleanup.fetch_statuses(api, ids, details=True)
+    for vid in ids:
+        item = items.get(vid, {})
+        size = int(item.get("fileDetails", {}).get("fileSize") or 0)
+        if (item.get("snippet", {}).get("channelId") == owners[0]["id"] and size > 0
+                and storage_cleanup.is_youtube_video_safe_to_clean(item, allow_scheduled)[0]):
+            confirmed[vid] = size
     return confirmed
 
 
 def weekly_sources(groups, archives, root, monday, start, completed, excluded, blocked, unsettled):
     """Bring retired originals back into the weekly planner as virtual sessions."""
-    weeks = dict(groups)
+    weeks = {week: list(paths) for week, paths in groups if week not in completed}
     for fp, record in archives.items():
         path, week = Path(record["source"]), record["week"]
         if (week < start or week >= monday or week in completed or week in unsettled
                 or record.get("released") or fp in blocked or str(path).casefold() in excluded):
             continue
-        if not path.exists() and record.get("removed"):
+        if not path.exists() and (record.get("removed") or record.get("removing") == "verified-edit"):
             weeks.setdefault(week, []).append(path)
     if not weeks:
         return None
@@ -492,7 +494,7 @@ def cleanup_after_scan(app, input_root, root, state, state_file, needed, exclude
 
 
 def cleanup(app, input_root, root, state, state_file, confirmed, needed, exclude, allow_original,
-            *, require_verified=False):
+            *, require_verified=False, preview=None, protected=(), removed=None):
     if needed is None:
         return
     archives = state["_meta"].get("delta_footage", {})
@@ -528,23 +530,30 @@ def cleanup(app, input_root, root, state, state_file, confirmed, needed, exclude
                 or path.suffix.lower() not in app.VIDEO_TYPES or not record.get("count")):
             continue
         row, recap = sessions.get(fp), recaps.get(fp)
-        if row and not record.get("removed") and allow_original(path, fp):
+        if row and path not in protected and not record.get("removed") and allow_original(path, fp):
             video_id = row["full_youtube_id"]
             if (row.get("version") != record["version"] or Path(row["source_path"]) != path
                     or confirmed[video_id] != row.get("full_upload_bytes", record["version"][0])):
                 continue
             if not path.exists() and record.get("removing") == video_id:
-                record["removed"] = video_id
+                if preview is None:
+                    record["removed"] = video_id
             elif path.is_file() and stamp(path) == record["version"] and app.file_fingerprint(path) == fp:
                 if not record.get("released"):
                     open_archive(root, record)
-                record["removing"] = video_id
-                app.save_state(state_file, state)
-                if path.resolve() != path or stamp(path) != record["version"] or app.file_fingerprint(path) != fp:
-                    continue
-                path.unlink()
-                record["removed"] = video_id
-                print(f"Removed confirmed Delta Force recording {path.name} ({video_id})", flush=True)
+                if preview is not None:
+                    preview(path)
+                else:
+                    record["removing"] = video_id
+                    app.save_state(state_file, state)
+                    if path.resolve() != path or stamp(path) != record["version"] or app.file_fingerprint(path) != fp:
+                        continue
+                    original_bytes = path.stat().st_size
+                    path.unlink()
+                    if removed:
+                        removed(path, original_bytes)
+                    record["removed"] = video_id
+                    print(f"Removed confirmed Delta Force recording {path.name} ({video_id})", flush=True)
             if record.get("removed"):
                 record.pop("removing", None)
                 app.save_state(state_file, state)
@@ -553,10 +562,26 @@ def cleanup(app, input_root, root, state, state_file, confirmed, needed, exclude
             manifest = root / record["week"] / fp.split(":")[1] / "fights.json"
             if manifest.exists():
                 entry = open_archive(root, record, verify=False)
+                if any(c["path"] in protected for c in entry["clips"]):
+                    continue
+                if preview is not None:
+                    for c in entry["clips"]:
+                        if c["path"].exists() and digest(c["path"]) != c["sha256"]:
+                            raise ValueError("Saved fight changed, holding cleanup")
+                    for c in entry["clips"]:
+                        if c["path"].exists():
+                            preview(c["path"])
+                    continue
                 record["releasing"] = video_id
                 app.save_state(state_file, state)
+                sizes = {c["path"]: c["path"].stat().st_size for c in entry["clips"] if c["path"].exists()}
                 release_clips(root, record, entry)
+                if removed:
+                    for file, size in sizes.items():
+                        removed(file, size)
             elif record.get("releasing") != video_id:
+                continue
+            if preview is not None:
                 continue
             record["released"] = video_id
             record.pop("releasing", None)

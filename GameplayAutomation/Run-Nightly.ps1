@@ -1,6 +1,7 @@
 param(
     [string] $WorkerRun,
     [switch] $Viewer,
+    [switch] $NoCleanup,
     [switch] $LocalOnly
 )
 
@@ -34,30 +35,50 @@ if ($WorkerRun) {
             throw "Python executable not found: $python"
         }
         $arguments = @('-u', (Join-Path $PSScriptRoot 'run_gameplay.py'))
+        $arguments += '--no-cleanup'
         if ($LocalOnly) { $arguments += '--local-only' }
         [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
         $env:PYTHONIOENCODING = 'utf-8'
         # Windows PowerShell can wrap native stderr as error records.
         $ErrorActionPreference = 'Continue'
+        $pendingFailed = $false
+        if (-not $LocalOnly) {
+            $env:CLIPSURGE_QUOTA_MARKER = "$runLog.quota"
+            $epScript = Join-Path $PSScriptRoot 'tools\episode_splitter.py'
+            $coopScript = Join-Path $PSScriptRoot 'tools\away_out_queue.py'
+            Write-RunLog "Sending due reviewed Shorts and ready episodes before new renders."
+            & $python -u $coopScript 2>&1 | ForEach-Object { Write-RunLog $_.ToString() }
+            if ($LASTEXITCODE -ne 0) { $pendingFailed = $true }
+            & $python -u $epScript --auto-upload-pending --defer-cleanup 2>&1 | ForEach-Object { Write-RunLog $_.ToString() }
+            if ($LASTEXITCODE -ne 0) { $pendingFailed = $true }
+        }
         & $python @arguments 2>&1 | ForEach-Object { Write-RunLog $_.ToString() }
         $exitCode = $LASTEXITCODE
+        if ($pendingFailed) { $exitCode = 1 }
         if (-not $LocalOnly) {
             try {
-                Write-RunLog "[$(Get-Date -Format 'HH:mm:ss')] Scheduling daily co-op Short (tomorrow random 9-11 AM IST)..."
-                $coopScript = Join-Path $PSScriptRoot 'tools\away_out_queue.py'
-                & $python -u $coopScript 2>&1 | ForEach-Object { Write-RunLog $_.ToString() }
+                & $python -u $coopScript --fill-evening-slot 2>&1 | ForEach-Object { Write-RunLog $_.ToString() }
                 if ($LASTEXITCODE -ne 0) {
-                    Write-RunLog "[WARNING] Co-op Short scheduling failed (exit code $LASTEXITCODE)."
+                    Write-RunLog "[WARNING] Evening fallback Short check failed (exit code $LASTEXITCODE)."
                 }
             } catch {
                 Write-RunLog "[WARNING] Co-op Short scheduling failed: $($_.Exception.Message)"
             }
             try {
-                Write-RunLog "[$(Get-Date -Format 'HH:mm:ss')] Checking pending long-form episodes..."
+                Write-RunLog "[$(Get-Date -Format 'HH:mm:ss')] Preparing long-form edits for the next upload window..."
                 $epScript = Join-Path $PSScriptRoot 'tools\episode_splitter.py'
-                & $python -u $epScript --auto-upload-pending 2>&1 | ForEach-Object { Write-RunLog $_.ToString() }
+                & $python -u $epScript --render-only --defer-cleanup 2>&1 | ForEach-Object { Write-RunLog $_.ToString() }
+                if ($LASTEXITCODE -ne 0) {
+                    Write-RunLog "Long-form worker failed (exit code $LASTEXITCODE)."
+                    $exitCode = 1
+                }
             } catch {
-                Write-RunLog "Pending episode upload skipped: $($_.Exception.Message)"
+                Write-RunLog "Long-form worker failed: $($_.Exception.Message)"
+                $exitCode = 1
+            }
+            if (-not $NoCleanup) {
+                & $python -u (Join-Path $PSScriptRoot 'run_gameplay.py') --cleanup-only 2>&1 | ForEach-Object { Write-RunLog $_.ToString() }
+                if ($LASTEXITCODE -ne 0) { $exitCode = 1 }
             }
         }
     } catch {
@@ -74,6 +95,7 @@ if (-not $Viewer) {
     # Let Task Scheduler release its instance while the independent viewer remains open.
     $viewerArgs = @('-NoProfile', '-File', ('"{0}"' -f $PSCommandPath), '-Viewer')
     if ($LocalOnly) { $viewerArgs += '-LocalOnly' }
+    if ($NoCleanup) { $viewerArgs += '-NoCleanup' }
     Start-Process -FilePath $shell -ArgumentList $viewerArgs -WindowStyle Normal
     exit 0
 }
@@ -86,6 +108,7 @@ try {
     New-Item -Path $runLog -ItemType File | Out-Null
     $workerArgs = @('-NoProfile', '-File', ('"{0}"' -f $PSCommandPath), '-WorkerRun', $run)
     if ($LocalOnly) { $workerArgs += '-LocalOnly' }
+    if ($NoCleanup) { $workerArgs += '-NoCleanup' }
     # A separate, hidden console keeps the worker alive if the viewer is closed.
     $worker = Start-Process -FilePath $shell -ArgumentList $workerArgs -WindowStyle Hidden `
         -RedirectStandardError $startupErrorLog -PassThru

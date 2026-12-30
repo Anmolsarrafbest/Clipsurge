@@ -59,7 +59,7 @@ def test_helium_503_hydrogen_429_fails_over_to_flash_lite(tmp_path, monkeypatch)
         if json["model"] == "gemini-4-helium":
             return _err_resp(503)
         if json["model"] == "gemini-4-hydrogen":
-            return _err_resp(429)
+            return _err_resp(429, {"error": {"code": 429, "message": "Quota exceeded RequestsPerDay"}})
         return _ok_resp({"ok": True})
 
     with patch("clipsurge.llm.httpx.post", side_effect=fake_post), \
@@ -109,7 +109,7 @@ def test_high_quota_log_counts_do_not_block_requests(tmp_path, monkeypatch):
     qfile = tmp_path / "quota.json"
     qfile.write_text(
         json.dumps({
-            "day": llm._utc_day(),
+            "day": llm._pacific_day(),
             "counts": {"gemini-4-helium": 99, "gemini-4-hydrogen": 99, "gemini-3.5-flash-lite": 999},
         }),
         encoding="utf-8",
@@ -174,12 +174,14 @@ def test_transient_rpm_429_does_not_permanently_lock_out_helium(tmp_path, monkey
         return _ok_resp({"ok": True})
 
     with patch("clipsurge.llm.httpx.post", side_effect=fake_post), \
-         patch("clipsurge.llm.time.sleep"):
+         patch("clipsurge.llm.time.sleep") as sleep_mock:
         r1 = llm.chat_multimodal_json_with_meta("sys", [{"type": "text", "text": "c1"}], quota_path=qfile)
         calls.clear()
         r2 = llm.chat_multimodal_json_with_meta("sys", [{"type": "text", "text": "c2"}], quota_path=qfile)
 
-    assert r1["model_used"] == "gemini-4-hydrogen"
+    # First transient RPM 429 retries SAME model (Helium) after retryDelay+1s and succeeds!
+    assert r1["model_used"] == "gemini-4-helium"
+    sleep_mock.assert_any_call(3.0)
     # Helium is NOT locked out for candidate #2!
     assert r2["model_used"] == "gemini-4-helium"
     assert calls == ["gemini-4-helium"]
@@ -237,9 +239,12 @@ def test_all_5xx_classic_fallback_does_not_cache_and_keeps_bundle(tmp_path, monk
     assert out["error_kind"] == "outage_5xx"
     assert not cache_dir.exists() or not list(cache_dir.glob("*.json"))
     assert (review_dir / "outage-61" / "candidate.json").is_file()
-    # Deterministic classic SFX fallback still works cleanly
+    # Deterministic classic SFX floor adds hook whoosh + cut whoosh + peak impact
     fb_sfx = audio_mix.prepare_sfx_events([], mode=content_modes.COOP, seconds=22.0, cut_times=[10.5])
-    assert fb_sfx == [{"relative_sec": 10.42, "category": "transitions", "cue": "whoosh"}]
+    assert len(fb_sfx) >= 2
+    assert fb_sfx[0] == {"relative_sec": 0.05, "category": "transitions", "cue": "whoosh"}
+    assert any(e["relative_sec"] == 10.42 and e["cue"] == "whoosh" for e in fb_sfx)
+    assert any(e["category"] == "impact" for e in fb_sfx)
 
 
 def test_all_5xx_skip_mode_fails_closed(tmp_path, monkeypatch):

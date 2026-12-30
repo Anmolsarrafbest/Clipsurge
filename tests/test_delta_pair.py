@@ -119,6 +119,7 @@ class PairTests(unittest.TestCase):
                   patch.object(rg, "datetime", wraps=rg.datetime) as clock,
                   patch.object(rg, "detect", return_value=[dict(time=t+i, confidence=.91) for t in range(10, 860, 20) for i in range(3)]) as detect,
                   patch.object(rg, "load_feed_templates"), patch.object(dp, "hud_reader", return_value=None),
+                  patch.object(dp, "check_render_space"),  # Fake render writes only a duration.
                   patch.object(dp, "render", render),
                   patch.object(dp, "render_long", lambda sessions,cuts,path: render(sessions,cuts,path,False)), patch.object(rg, "run_recording", return_value=("skipped",None)) as old,
                   patch.object(yt, "ready", return_value=True), patch.object(yt, "upload_full_video", full),
@@ -167,6 +168,11 @@ class PairTests(unittest.TestCase):
         sessions *= 2
         bounds.update({2: bounds[0], 3: bounds[1]})
         full, teaser = dp.plan(sessions, weekly=True, extended=True, bounds=bounds)
+        archived = {i: game_presets.delta_force_fights(hits, dur)
+                    for i, (_, dur, hits) in enumerate(sessions)}
+        with patch.object(game_presets, "delta_force_fights", side_effect=AssertionError("rescored archive")):
+            self.assertEqual((full, teaser), dp.plan(
+                sessions, weekly=True, extended=True, bounds=bounds, archived_fights=archived))
         self.assertGreater(len(full), 10)
         self.assertTrue(600 <= dp.length(full) <= 720)
         self.assertTrue(10 <= dp.length(teaser) <= 69)

@@ -14,6 +14,7 @@ class Mode:
     bed_db: int
 
 COOP = Mode("coop_hindi", 18, 28, 32, -27)
+UNIT_COOP = Mode("coop_hindi", 12, 28, 48, -27)
 SOLO = Mode("solo_silent", 10, 16, 18, -21)
 
 

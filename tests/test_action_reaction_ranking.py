@@ -146,7 +146,7 @@ def test_exhausted_daily_quota_stops_without_calling_gemini(tmp_path, monkeypatc
     llm.reset_request_budget()
     # Mark all 3 models exhausted via in-memory real HTTP 429 state (NOT llm_quota.json counts).
     llm._daily_exhausted_models.update(
-        {"gemini-4-helium", "gemini-4-hydrogen", "gemini-3.5-flash-lite"}
+        dict.fromkeys(("gemini-4-helium", "gemini-4-hydrogen", "gemini-3.5-flash-lite"), float("inf"))
     )
     assert llm.all_models_exhausted("vision") is True
 

@@ -92,20 +92,79 @@ def candidate_limits(total_dur, *, max_override=None, target_override=None):
     return max_cands, max(1, target)
 
 
+def _evaluate_unit(src, game, pick, baseline_sat, review_dir, deadline):
+    if __package__:
+        from . import clipsurge_edit, head_shorts_editor
+    else:
+        import clipsurge_edit, head_shorts_editor
+    from clipsurge import env_config
+    clip_id = f"{src.stem}-{int(pick['peak_sec'])}"
+    ws, we = float(pick["start"]), float(pick["end"])
+    w_dur = max(1.0, we - ws)
+    words, _ = clipsurge_edit.transcribe_words_source_time(
+        src, stream_index=1, start_s=ws, duration_s=w_dur,
+    )
+    frames = clipsurge_edit.sample_frames(src, ws, we, fps=2.0)
+    runs = clipsurge_edit.dead_runs(frames, ws, fps=2.0, baseline_sat=baseline_sat)
+    game_rms = clipsurge_edit.sample_audio_rms(src, 0, ws, we)
+    mic_rms = clipsurge_edit.sample_audio_rms(src, 1, ws, we)
+    units = clipsurge_edit.build_units(ws, we, words, game_rms, mic_rms, runs)
+    mic_mp3 = None
+    tmp_mp3_dir = None
+    if env_config.attach_mic_audio_to_llm(True):
+        import tempfile
+        clipsurge_edit.TMP_DIR.mkdir(parents=True, exist_ok=True)
+        tmp_mp3_dir = tempfile.TemporaryDirectory(dir=clipsurge_edit.TMP_DIR, prefix="cs-mp3-")
+        mic_mp3 = clipsurge_edit.extract_mic_mp3(
+            src, Path(tmp_mp3_dir.name) / "mic.mp3",
+            stream_index=1, start_s=ws, duration_s=w_dur,
+        )
+    try:
+        ev = head_shorts_editor.evaluate_unit_candidate(
+            mode="coop_hindi",
+            game=game,
+            units=units,
+            words=words,
+            mic_rms=mic_rms,
+            game_rms=game_rms,
+            runs=runs,
+            video_path=src,
+            mic_audio_path=mic_mp3,
+            clip_id=clip_id,
+            review_dir=review_dir, deadline=deadline,
+        )
+    finally:
+        if tmp_mp3_dir is not None:
+            tmp_mp3_dir.cleanup()
+    return ev
+
+
 def stage_shadowplay_candidates(source, game, directory, *, intake_stream=None, use_llm=False,
                                 review_dir=None, max_picks=None, target_approved=None,
-                                min_spacing_sec=150.0, pool_size=30):
-    """Stage 2-track ShadowPlay co-op candidates using Action+Reaction ranking and lazy early-stop LLM eval."""
+                                min_spacing_sec=150.0, pool_size=30, use_unit_id=None, deadline=None):
+    """Stage 2-track ShadowPlay co-op candidates using Action+Reaction ranking and Unit-ID single-pass editorial."""
     if __package__:
-        from . import audio_intake, head_shorts_editor, shadowplay_coop_reels as scr
+        from . import audio_intake, clipsurge_edit, head_shorts_editor, shadowplay_coop_reels as scr
     else:
-        import audio_intake, head_shorts_editor, shadowplay_coop_reels as scr
-    from clipsurge import llm as clipsurge_llm
+        import audio_intake, clipsurge_edit, head_shorts_editor, shadowplay_coop_reels as scr
+    from clipsurge import env_config, llm as clipsurge_llm
 
     src = Path(source)
     directory = Path(directory)
     directory.mkdir(exist_ok=True, parents=True)
     dest = directory / "candidates.json"
+    if use_unit_id is None:
+        unit_mode = src.is_file() and src.stat().st_size > 100_000
+    else:
+        unit_mode = bool(use_unit_id)
+    if unit_mode:
+        if __package__:
+            from . import candidate_state
+        else:
+            import candidate_state
+        return candidate_state.run(src, game, directory, intake=intake_stream,
+            use_llm=use_llm, evaluate=_evaluate_unit, review_dir=review_dir,
+            max_picks=max_picks, target=target_approved, deadline=deadline)
     asr = audio_intake.prepare_asr_wav(src, 1, intake_stream=intake_stream)
     if asr.get("status") != "ok" or not asr.get("path"):
         data = dict(game=game, source=str(src), reviewed=False, hold="Stream 1 mic is silent or unavailable.")
@@ -127,12 +186,9 @@ def stage_shadowplay_candidates(source, game, directory, *, intake_stream=None, 
             total_dur, max_override=max_picks, target_override=target_approved,
         )
         picks = scr.score_action_reaction_windows(
-            src, mic_segs, total_dur,
-            pool_size=max(pool_size, max_llm),
-            win_len=24.0,
-            min_spacing_sec=min_spacing_sec,
-            motion_top_n=15,
-        )
+            src, mic_segs, total_dur, pool_size=max(pool_size, max_llm),
+            win_len=24.0, min_spacing_sec=min_spacing_sec, motion_top_n=15)
+        eval_pool = picks[:max_llm]
         evaluated = 0
         approved = 0
         outage_fallbacks = 0
@@ -141,8 +197,9 @@ def stage_shadowplay_candidates(source, game, directory, *, intake_stream=None, 
         rate_limited = False
         for idx, pick in enumerate(picks):
             pick["rank_index"] = idx
-        if use_llm and picks:
-            for idx, pick in enumerate(picks[:max_llm]):
+        if use_llm and eval_pool:
+            from datetime import datetime, timezone
+            for idx, pick in enumerate(eval_pool):
                 if clipsurge_llm.all_models_exhausted("vision"):
                     quota_exhausted = True
                     print("[coop_candidates] All LLM models exhausted for today; stopping evaluation cleanly.", flush=True)
@@ -160,7 +217,7 @@ def stage_shadowplay_candidates(source, game, directory, *, intake_stream=None, 
                     review_dir=review_dir,
                 )
                 evaluated += 1
-                pick["turns"] = pick["mic_segments"]
+                pick["turns"] = pick.get("mic_segments") or []
                 status = ev.get("status")
                 err_kind = ev.get("error_kind")
                 if status == "ok":
@@ -236,18 +293,18 @@ def stage_shadowplay_candidates(source, game, directory, *, intake_stream=None, 
     return data
 
 
-def stage(source, game, tracks, directory, *, use_llm=False, review_dir=None):
+def stage(source, game, tracks, directory, *, use_llm=False, review_dir=None, deadline=None):
     """The editor supplies Roman captions, mutes and active-player framing before approval."""
     directory.mkdir(exist_ok=True, parents=True)
     dest = directory / "candidates.json"
-    if dest.exists():
+    if dest.exists() and (tracks or json.loads(dest.read_text("utf8")).get("version") != 2):
         return
     data = dict(game=game, source=str(source), reviewed=False)
     if not tracks:
         sp_tracks, sp_stream = detect_shadowplay_tracks(source)
         if sp_tracks:
             return stage_shadowplay_candidates(
-                source, game, directory, intake_stream=sp_stream, use_llm=use_llm, review_dir=review_dir
+                source, game, directory, intake_stream=sp_stream, use_llm=use_llm, review_dir=review_dir, deadline=deadline
             )
         data["hold"] = "Identify isolated mic and friend streams or supply reviewed dialogue."
     else:

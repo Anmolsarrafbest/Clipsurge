@@ -17,10 +17,23 @@ def probe(path):
                                                "-show_streams","-of","json",str(path)]))
 
 
-def qa_check_render(path, mode):
+def qa_check_render(path, mode, *, max_duration_override=None):
     """Stage 2 post-render audio + video QA gate (0 LLM tokens)."""
     import re
-    duration = validate(probe(path), mode)
+    if max_duration_override is not None:
+        data = probe(path)
+        v = next(x for x in data["streams"] if x["codec_type"] == "video")
+        audio = [x for x in data["streams"] if x["codec_type"] == "audio"]
+        duration = float(data["format"]["duration"])
+        from fractions import Fraction
+        if (v["width"], v["height"]) != (1080, 1920) or Fraction(v["avg_frame_rate"]) != 60:
+            raise ValueError("Expected 1080x1920 at 60 fps")
+        if not 10.0 <= duration <= float(max_duration_override) + 0.1 or abs(float(v["duration"]) - duration) > 0.1:
+            raise ValueError(f"Duration outside Unit-ID bounds: {duration:.3f}s")
+        if len(audio) != 1 or abs(float(audio[0]["duration"]) - duration) > 0.15:
+            raise ValueError("Missing or unsynchronized final mix")
+    else:
+        duration = validate(probe(path), mode)
     err = subprocess.run(
         ["ffmpeg", "-hide_banner", "-nostdin", "-i", str(path), "-af", "volumedetect", "-f", "null", "-"],
         capture_output=True, text=True, timeout=60,
@@ -84,7 +97,8 @@ def _compute_cuts_audio_envelope(cuts, *, chunk_sec: float = 0.05):
 def render(cuts, destination, mode, hook, captions=(), *, bed=None, encoder="h264_nvenc",
            sfx_events=(), transition_events=(), editorial=None, words=(), callouts=(),
            audio_envelope=None, frame_diffs=None, sounds_dir=None, transitions_dir=None,
-           history_path=None, use_sfx_fallback=True):
+           history_path=None, use_sfx_fallback=True, pre_rebased=False, max_duration_override=None,
+           retain_work=False):
     destination = Path(destination).absolute()
     if destination.exists():
         raise FileExistsError(destination)
@@ -111,11 +125,11 @@ def render(cuts, destination, mode, hook, captions=(), *, bed=None, encoder="h26
         if i < len(cuts) - 1:
             cut_times.append(total / 60)
         video_input = inputs.count("-i")
-        inputs += ["-threads","2","-ss",str(start+c.get("picture_offset",0)),"-t",str(length+.18),"-i",str(Path(c["path"]).resolve())]
+        inputs += ["-threads","2","-ss",f"{start+c.get('picture_offset',0):.6f}","-t",f"{length+0.5:.6f}","-i",str(Path(c["path"]).resolve())]
         if c.get("picture_offset"):
-            inputs += ["-threads","1","-ss",str(start),"-t",str(length+.18),"-i",str(Path(c["path"]).resolve())]
+            inputs += ["-threads","1","-ss",f"{start:.6f}","-t",f"{length+0.5:.6f}","-i",str(Path(c["path"]).resolve())]
         sound_input = inputs.count("-i")-1
-        v = (f"[{video_input}:v]fps=60:start_time=0,trim=end_frame={frames},setpts=N/(60*TB),"
+        v = (f"[{video_input}:v]setpts=PTS-STARTPTS,fps=60:start_time=0,tpad=stop_mode=clone:stop_duration=0.5,trim=end_frame={frames},setpts=N/(60*TB),"
              "scale=1920:1080,setsar=1,format=yuv420p,")
         if mode == SOLO:
             if c.get("kill_feed"):
@@ -150,22 +164,24 @@ def render(cuts, destination, mode, hook, captions=(), *, bed=None, encoder="h26
                 x = max(0, min(1920 - 608, round(cx - 304)))
                 v += f"crop=608:1080:{x}:0,scale=1080:1920:flags=lanczos,unsharp=5:5:0.4:5:5:0.0,eq=gamma=1.12"
         filters.append(v+f",setsar=1[v{i}]")
-        sound = f"[{sound_input}:a:0]aresample=48000" if c.get("audio",True) else "anullsrc=r=48000:cl=stereo"
-        if mode == COOP:
+        sound = f"[{sound_input}:a:0]aresample=48000:async=1:first_pts=0" if c.get("audio",True) else "anullsrc=r=48000:cl=stereo"
+        if mode.name == COOP.name:
             sources = c.get("mix",[(0,.74),(1,4.3)])
             labels = ""
             for j,(stream,gain) in enumerate(sources):
-                filters.append(f"[{sound_input}:a:{int(stream)}]aresample=48000,volume={float(gain)}[s{i}_{j}]")
+                filters.append(f"[{sound_input}:a:{int(stream)}]aresample=48000:async=1:first_pts=0,volume={float(gain)}[s{i}_{j}]")
                 labels += f"[s{i}_{j}]"
             sound = labels+f"amix=inputs={len(sources)}:normalize=0:duration=longest"
         for lo,hi in c.get("mutes",[]):
             if lo < end and hi > start:
                 sound += f",volume=0:enable='between(t,{lo-start-.08},{hi-start+.08})'"
         filters.append(sound+f",aformat=channel_layouts=stereo,apad,atrim=end_sample={frames*800},"
-                       f"asetpts=N/SR/TB,afade=in:d=0.008,afade=out:st={max(0,length-.01)}:d=0.01[a{i}]")
+                       f"asetpts=N/SR/TB,afade=in:d=0.03,afade=out:st={max(0,length-.03):.6f}:d=0.03[a{i}]")
         pads.append(f"[v{i}][a{i}]")
     seconds = total/60
-    if not mode.minimum <= seconds <= mode.cap:
+    max_cap = float(max_duration_override) if max_duration_override is not None else float(mode.cap)
+    min_cap = 10.0 if max_duration_override is not None else float(mode.minimum)
+    if not min_cap <= seconds <= max_cap:
         raise ValueError(f"Re-cut required ({seconds:.2f}s)")
     filters.append("".join(pads)+f"concat=n={len(cuts)}:v=1:a=1[base][fg]")
     v_label = "base"
@@ -203,10 +219,14 @@ def render(cuts, destination, mode, hook, captions=(), *, bed=None, encoder="h26
         bed_idx = inputs.count("-i")
         inputs += ["-stream_loop","-1","-i",str(Path(bed).resolve())]
     eff_env = audio_envelope
-    if eff_env is None and frame_diffs is None and any(
-        isinstance(e, dict) and str(e.get("category") or "").strip().lower() == "impact"
-        for e in (eff_sfx or ())
-    ):
+    need_env = (
+        len(eff_sfx or ()) < 2
+        or any(
+            isinstance(e, dict) and str(e.get("category") or e.get("sfx") or "").strip().lower() in {"impact", "boom", "vine_boom", "thud", "hit", "crash", "explosion"}
+            for e in (eff_sfx or ())
+        )
+    )
+    if eff_env is None and frame_diffs is None and need_env:
         eff_env = _compute_cuts_audio_envelope(cuts)
     prepared_sfx = audio_mix.prepare_sfx_events(
         eff_sfx,
@@ -217,14 +237,20 @@ def render(cuts, destination, mode, hook, captions=(), *, bed=None, encoder="h26
         words=eff_words,
         callouts=eff_callouts,
         cut_times=cut_times,
-        use_fallback=use_sfx_fallback,
+        use_fallback=(False if pre_rebased else use_sfx_fallback),
     )
     sfx_inputs = []
+    applied_labels = []
     for item in audio_mix.resolve_sfx(prepared_sfx, seconds, sounds_dir=sounds_dir, history_path=history_path):
         sfx_inputs.append((inputs.count("-i"), item))
         inputs += ["-i", str(Path(item["path"]).resolve())]
+        applied_labels.append(f"{item['cue']}@{item['relative_sec']:.2f}s")
+    print(f"[audio_mix] Applied SFX: {', '.join(applied_labels) if applied_labels else 'none'}", flush=True)
     audio_mix.finish(filters, mode, bed_idx, seconds, bed, sfx_inputs=sfx_inputs)
-    with tempfile.TemporaryDirectory(dir=destination.parent,prefix=".render-") as tmp:
+    from contextlib import nullcontext
+    workdir = (nullcontext(tempfile.mkdtemp(dir=destination.parent, prefix=".render-"))
+               if retain_work else tempfile.TemporaryDirectory(dir=destination.parent, prefix=".render-"))
+    with workdir as tmp:
         work = Path(tmp)
         hinglish_captions.subtitles(work/"words.ass",hook,captions,seconds,solo=mode==SOLO)
         base = ["ffmpeg","-v","error","-xerror","-nostdin","-filter_complex_threads","4",*inputs,
@@ -240,7 +266,7 @@ def render(cuts, destination, mode, hook, captions=(), *, bed=None, encoder="h26
                 break
             if codec == "libx264" or b"nvenc" not in proc.stderr.lower():
                 raise RuntimeError(proc.stderr.decode(errors="replace")[-900:])
-        qa = qa_check_render(dst, mode)
+        qa = qa_check_render(dst, mode, max_duration_override=max_duration_override)
         duration = qa["duration_sec"]
         if abs(duration-seconds)>.06:
             raise ValueError("Render length mismatch")

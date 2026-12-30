@@ -183,10 +183,13 @@ def with_short(full):
 
 
 def plan(sessions, read=None, *, weekly=False, extended=False, bounds=None,
-         top_n=10, target_seconds=600.0):
+         top_n=10, target_seconds=600.0, archived_fights=None):
     pool = []
     for index, (path, duration, hits) in enumerate(sessions):
-        fights = game_presets.delta_force_fights(hits, duration)
+        # Detector updates can change both the number and order of fights.
+        # Saved clip ranks belong to the detector that built that archive.
+        fights = (archived_fights[index] if archived_fights and index in archived_fights
+                  else game_presets.delta_force_fights(hits, duration))
         for fight in (fights if extended else fights[:18]):
             text = read(path, min(duration - .1, fight["last_cue"] + .75)) if read and fight["rank"] <= 18 else ""
             cut = score(fight, text)
@@ -404,7 +407,9 @@ def build(sources, folder, info, scan, fingerprint, today, allow_upload, *, week
 
     def read_hud(path, second):
         if path in saved:
-            clip = next(c for c in saved[path]["clips"] if c["start"] <= second <= c["end"])
+            clip = next((c for c in saved[path]["clips"] if c["start"] <= second < c["end"]), None)
+            if clip is None:
+                return ""  # Optional HUD sample outside the retained tail.
             return reader(clip["path"], second - clip["start"])
         return reader(path, second)
 
@@ -413,8 +418,11 @@ def build(sources, folder, info, scan, fingerprint, today, allow_upload, *, week
         if path in saved:
             bounds[idx] = {c["fight"]["rank"]: (c["start"], c["end"]) for c in saved[path]["clips"]}
 
+    archived = {i: [c["fight"] for c in saved[path]["clips"]]
+                for i, path in enumerate(sources) if path in saved}
     edits = plan([s[:3] for s in sessions], read_hud if reader else None,
-                 weekly=bool(week), extended=True, bounds=bounds if week else None)
+                 weekly=bool(week), extended=True, bounds=bounds if week else None,
+                 archived_fights=archived)
     if not edits:
         return {}
     check_render_space(folder, sum(map(length, edits)), copies=2)

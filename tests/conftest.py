@@ -8,7 +8,7 @@ _scratch.mkdir(parents=True, exist_ok=True)
 tempfile.tempdir = str(_scratch)
 os.environ["CLIPSURGE_LEARN_DIR"] = tempfile.mkdtemp(prefix="clipsurge_test_learn_")
 import pytest
-from clipsurge import analyze, learn, llm, competitors, comptext
+from clipsurge import analyze, learn, llm, competitors, comptext, workload
 
 @pytest.fixture(autouse=True)
 def _isolated(monkeypatch, tmp_path):
@@ -23,6 +23,8 @@ def _isolated(monkeypatch, tmp_path):
     monkeypatch.setattr(analyze, "_llm_rate", lambda *a, **k: {})
     monkeypatch.setattr(learn, "apply", lambda *a, **k: None)
     monkeypatch.setattr(llm, "model_id", lambda role="rating": None)
+    monkeypatch.setattr(llm, "QUOTA_FILE", tmp_path / "llm_quota.json")
+    monkeypatch.setattr(workload, "LOCK_PATH", tmp_path / "media-worker.lock")
     monkeypatch.setattr(competitors, "DB", tmp_path / "competitors.json")
     monkeypatch.setattr(comptext, "STORE", tmp_path / "competitor_text.json"); monkeypatch.setattr(comptext, "MODEL", tmp_path / "competitor_text_model.json")
     comptext._mcache["t"] = 0

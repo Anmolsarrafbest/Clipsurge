@@ -4,6 +4,7 @@ from email.utils import parsedate_to_datetime
 import json
 import re
 import socket
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -56,6 +57,8 @@ def authorize():
 
 
 def _client():
+    if os.getenv("CLIPSURGE_OFFLINE") == "1":
+        raise RuntimeError("YouTube access is disabled in local-only mode")
     auth = Credentials.from_authorized_user_file(str(TOKEN))
     transport = Http(timeout=60)
     # YouTube uses 308 to acknowledge a partial upload, even without a Location header.
@@ -276,7 +279,7 @@ def reel_metadata(reel):
         return {}
     path = Path(reel).parent / "source.json"
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(path.read_text(encoding="utf-8-sig"))
     except FileNotFoundError:
         return {}
     except (OSError, ValueError) as exc:
@@ -293,6 +296,20 @@ def reel_metadata(reel):
     }
     if data.get("exact_full_title") is True:
         metadata["exact_full_title"] = True
+    # Keep the same per-Short evidence used by the queue preview. Do not
+    # forward editing notes, source paths or transcripts into upload metadata.
+    if isinstance(data.get("cuts"), list) and metadata["mode"] == "kill-montage":
+        metadata["cuts"] = [
+            {key: cut.get(key) for key in ("start", "end", "first_cue", "last_cue", "kill_cues")}
+            for cut in data["cuts"] if isinstance(cut, dict)
+        ]
+    if isinstance(data.get("ranking"), dict):
+        metadata["ranking"] = {key: data["ranking"].get(key)
+                               for key in ("stage", "peak_seconds", "verified_damage")}
+    if data.get("manual_short") is True:
+        metadata["manual_short"] = True
+    if isinstance(data.get("editorial"), dict) and data["editorial"].get("youtube_title"):
+        metadata["editorial"] = {"youtube_title": data["editorial"]["youtube_title"]}
     if isinstance(data.get("scene_tag"), str):
         metadata["scene_tag"] = data["scene_tag"]
     for field in ("length", "lead_seconds", "first_hit_offset", "payoff_offset"):

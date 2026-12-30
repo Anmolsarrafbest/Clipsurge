@@ -69,6 +69,18 @@ def _as_int(name: str, default: int, *, minimum: int = 0) -> int:
     return max(minimum, parsed)
 
 
+def _as_float(name: str, default: float, *, minimum: float = 0.0) -> float:
+    load_env()
+    val = os.environ.get(name)
+    if val is None or not val.strip():
+        return default
+    try:
+        parsed = float(val.strip())
+    except ValueError:
+        return default
+    return max(minimum, parsed)
+
+
 def _as_str(name: str, default: str = "") -> str:
     load_env()
     val = os.environ.get(name)
@@ -185,4 +197,151 @@ def llm_settings() -> dict:
     }
 
 
+def upload_window_cutoff_ist(default: str = "20:10") -> str:
+    val = _as_str("UPLOAD_WINDOW_CUTOFF_IST", default)
+    return val or default
+
+
+def upload_plan_speed_mbps(default: float = 30.0) -> float:
+    return _as_float("UPLOAD_PLAN_SPEED_MBPS", default, minimum=0.5)
+
+
+def upload_effective_efficiency(default: float = 0.80) -> float:
+    val = _as_float("UPLOAD_EFFECTIVE_EFFICIENCY", default, minimum=0.1)
+    return min(1.0, val)
+
+
+def upload_safety_buffer_seconds(default: int = 120) -> int:
+    return _as_int("UPLOAD_SAFETY_BUFFER_SECONDS", default, minimum=0)
+
+
+def longform_schedule_gap_days(default: int = 3) -> int:
+    return _as_int("LONGFORM_SCHEDULE_GAP_DAYS", default, minimum=1)
+
+
+def whisper_model(default: str = "large-v3-turbo") -> str:
+    return _as_str("WHISPER_MODEL", default) or default
+
+
+def whisper_compute_type(default: str = "int8_float16") -> str:
+    return _as_str("WHISPER_COMPUTE_TYPE", default) or default
+
+
+def whisper_fallback_model(default: str = "small") -> str:
+    return _as_str("WHISPER_FALLBACK_MODEL", default) or default
+
+
+def whisper_fallback_compute_type(default: str = "int8") -> str:
+    return _as_str("WHISPER_FALLBACK_COMPUTE_TYPE", default) or default
+
+
+def attach_mic_audio_to_llm(default: bool = True) -> bool:
+    return _as_bool("ATTACH_MIC_AUDIO_TO_LLM", default)
+
+
+def short_min_seconds(default: float = 12.0) -> float:
+    return _as_float("SHORT_MIN_SECONDS", default, minimum=1.0)
+
+
+def short_soft_min_seconds(default: float = 20.0) -> float:
+    return _as_float("SHORT_SOFT_MIN_SECONDS", default, minimum=1.0)
+
+
+def short_ideal_max_seconds(default: float = 38.0) -> float:
+    return _as_float("SHORT_IDEAL_MAX_SECONDS", default, minimum=5.0)
+
+
+def short_hard_max_seconds(default: float = 45.0) -> float:
+    return _as_float("SHORT_HARD_MAX_SECONDS", default, minimum=10.0)
+
+
+def max_discovered_candidates(default: int = 25) -> int:
+    return _as_int("MAX_DISCOVERED_CANDIDATES", default, minimum=1)
+
+
+def moment_score_threshold(default: float = 1.1) -> float:
+    return _as_float("MOMENT_SCORE_THRESHOLD", default, minimum=0.0)
+
+
+def triage_batch_size(default: int = 1) -> int:
+    return _as_int("TRIAGE_BATCH_SIZE", default, minimum=1)
+
+
+def triage_min_score(default: int = 5) -> int:
+    return _as_int("TRIAGE_MIN_SCORE", default, minimum=0)
+
+
+def short_queue_expire_days(default: int = 21) -> int:
+    return _as_int("SHORT_QUEUE_EXPIRE_DAYS", default, minimum=1)
+
+
+def short_queue_keep_min_score(default: int = 8) -> int:
+    return _as_int("SHORT_QUEUE_KEEP_MIN_SCORE", default, minimum=0)
+
+
+def use_yamnet_onnx(default: bool = False) -> bool:
+    return _as_bool("USE_YAMNET_ONNX", default)
+
+
+def enable_longform_condenser(default: bool = True) -> bool:
+    return _as_bool("ENABLE_LONGFORM_CONDENSER", default)
+
+
+def longform_story_games(default: str = "Far Cry 5,A Way Out") -> list[str]:
+    raw = _as_str("LONGFORM_STORY_GAMES", default)
+    return [item.strip() for item in raw.split(",") if item.strip()]
+
+
+def longform_action_threshold(default: float = 0.5) -> float:
+    return _as_float("LONGFORM_ACTION_THRESHOLD", default, minimum=0.0)
+
+
+def longform_min_skip_gap(default: int = 8) -> int:
+    return _as_int("LONGFORM_MIN_SKIP_GAP", default, minimum=0)
+
+
+def longform_min_keep_span(default: int = 4) -> int:
+    return _as_int("LONGFORM_MIN_KEEP_SPAN", default, minimum=1)
+
+
+def longform_min_minutes(default: float = 12.0) -> float:
+    return _as_float("LONGFORM_MIN_MINUTES", default, minimum=0.0)
+
+
+def longform_min_density(default: float = 1.0) -> float:
+    return _as_float("LONGFORM_MIN_DENSITY", default, minimum=0.0)
+
+
+def longform_episode_min_seconds(default: int = 900) -> int:
+    return _as_int("LONGFORM_EPISODE_MIN_SECONDS", default, minimum=60)
+
+
+def longform_episode_max_seconds(default: int = 1800) -> int:
+    return _as_int("LONGFORM_EPISODE_MAX_SECONDS", default, minimum=120)
+
+
+def max_shorts_queue_size(default: int = 30) -> int:
+    return _as_int("MAX_SHORTS_QUEUE_SIZE", default, minimum=1)
+
+
+def longform_hold_grace_days(default: int = 0) -> int:
+    return _as_int("LONGFORM_HOLD_GRACE_DAYS", default, minimum=0)
+
+
 load_env()
+
+
+def auto_cleanup_uploaded_exports():
+    return _as_bool("AUTO_CLEANUP_UPLOADED_EXPORTS", True)
+
+
+def auto_cleanup_allow_scheduled():
+    return _as_bool("AUTO_CLEANUP_ALLOW_SCHEDULED", True)
+
+
+def auto_cleanup_min_age_minutes():
+    return _as_int("AUTO_CLEANUP_MIN_AGE_MINUTES", 15)
+
+
+def auto_cleanup_cache_max_age_days():
+    return _as_int("AUTO_CLEANUP_CACHE_MAX_AGE_DAYS", 7, minimum=1)

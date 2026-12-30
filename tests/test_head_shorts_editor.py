@@ -253,7 +253,8 @@ def test_evaluate_candidate_offline_and_cache(tmp_path):
     assert first["status"] == "ok" and first["cached"] is False and first["decision"] == "APPROVE"
     assert second["status"] == "ok" and second["cached"] is True and second["decision"] == "APPROVE"
     assert len(calls) == 1
-    assert calls[0][0] == editor.SYSTEM_PROMPT + editor.OPTIONAL_EDIT_ADDENDUM
+    assert calls[0][0] == editor._active_system_prompt()
+    assert "AVAILABLE SFX KEYS ON DISK:" in calls[0][0]
 
 
 def test_coop_candidates_stage_use_llm_keeps_unreviewed(tmp_path):

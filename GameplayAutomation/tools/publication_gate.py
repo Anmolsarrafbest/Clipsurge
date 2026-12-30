@@ -9,6 +9,7 @@ Rules:
 - Unknown outcomes stay reserved.
 """
 import hashlib
+import os
 import json
 import sqlite3
 import sys
@@ -156,3 +157,68 @@ def claim(file, owner, state=None, *, limit=None):
             )
         except sqlite3.IntegrityError as exc:
             raise Held("Daily Short slot or file already reserved") from exc
+
+
+def cutoff_datetime_ist(now_ist: datetime, cutoff_str: str | None = None) -> datetime:
+    """Parse HH:MM IST cutoff relative to now_ist's date."""
+    raw = (cutoff_str or env_config.upload_window_cutoff_ist("20:10")).strip()
+    hh, mm = (int(p) for p in raw.split(":", 1))
+    local = now_ist.astimezone(IST)
+    return local.replace(hour=hh, minute=mm, second=0, microsecond=0)
+
+
+def can_finish_before_cutoff(
+    file_path: Path | str,
+    now_ist: datetime,
+    cutoff_ist: datetime,
+    measured_mbps: float | None = None,
+) -> tuple[bool, float, float]:
+    """Pre-flight bandwidth estimator returning (fits, estimated_seconds, effective_mbps)."""
+    plan_mbps = env_config.upload_plan_speed_mbps(30.0)
+    efficiency = env_config.upload_effective_efficiency(0.80)
+    buffer_sec = env_config.upload_safety_buffer_seconds(120)
+    if measured_mbps is not None and measured_mbps > 0:
+        effective_mbps = min(float(measured_mbps), plan_mbps) * 0.95
+    else:
+        effective_mbps = plan_mbps * efficiency
+    size_bytes = Path(file_path).stat().st_size
+    estimated_seconds = (size_bytes * 8.0) / (max(0.1, effective_mbps) * 1_000_000.0) + buffer_sec
+    fits = (now_ist.astimezone(IST) + timedelta(seconds=estimated_seconds)) <= cutoff_ist.astimezone(IST)
+    return fits, round(estimated_seconds, 2), round(effective_mbps, 2)
+
+
+def is_quota_exceeded_error(exc: Exception) -> bool:
+    """Detect YouTube HTTP 403 quotaExceeded cleanly without swallowing unrelated errors."""
+    text = str(exc or "").lower()
+    if "quotaexceeded" in text or "quota exceeded" in text:
+        return True
+    resp = getattr(exc, "resp", None)
+    status = getattr(resp, "status", None)
+    content = getattr(exc, "content", b"")
+    if status == 403 and b"quotaexceeded" in (content.lower() if isinstance(content, (bytes, bytearray)) else str(content).lower().encode()):
+        return True
+    return False
+
+
+def quota_held():
+    marker = os.getenv("CLIPSURGE_QUOTA_MARKER")
+    return bool(marker and Path(marker).is_file())
+
+
+def hold_quota():
+    marker = os.getenv("CLIPSURGE_QUOTA_MARKER")
+    if marker:
+        Path(marker).touch(exist_ok=True)
+
+
+def transfer_allowed(path):
+    """Preflight before consuming a slot. A run-specific marker spans nightly workers."""
+    if os.getenv("CLIPSURGE_OFFLINE") == "1" or quota_held():
+        return False
+    if not os.getenv("CLIPSURGE_QUOTA_MARKER"):
+        return True
+    now = datetime.now(IST)
+    fits = can_finish_before_cutoff(path, now, cutoff_datetime_ist(now))[0]
+    if not fits:
+        print(f"[upload] Holding {Path(path).name} for the next upload window.")
+    return fits

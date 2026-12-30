@@ -26,3 +26,4 @@ six==1.17.0
 cryptography==50.0.2
 matplotlib==3.11.2
 absl-py==2.5.1
+tzdata

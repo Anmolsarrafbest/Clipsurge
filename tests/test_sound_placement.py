@@ -22,8 +22,8 @@ def test_ffmpeg_filter_generation_includes_adelay_and_amix():
     audio_mix.finish(filters, content_modes.COOP, 1, 22.0, Path("bgm.mp3"), sfx_inputs=sfx_inputs)
     joined = ";".join(filters)
     assert "sidechaincompress" in joined
-    assert "volume=-13dB,adelay=4250|4250" in joined
-    assert "volume=-13dB,adelay=12500|12500" in joined
+    assert "volume=-11dB,adelay=4250|4250" in joined
+    assert "volume=-11dB,adelay=12500|12500" in joined
     assert "[main][duck][sfx0][sfx1]amix=inputs=4:duration=first:normalize=0," in joined
 
 
@@ -61,33 +61,103 @@ def test_snap_sfx_timestamp_all_categories():
 
 
 def test_prepare_sfx_enforces_spacing_and_cap_after_snapping():
-    # Raw events are 3.2s apart (>= 3.0s), but snapping pulls them to 2.5s apart -> second must be dropped.
+    # Raw events are 2.0s apart (>= 1.8s), but snapping pulls first two to 1.2s apart -> second must be dropped.
     snapped = audio_mix.prepare_sfx_events(
         [
             {"relative_sec": 4.0, "category": "impact", "cue": "thud"},
-            {"relative_sec": 7.2, "category": "impact", "cue": "vine_boom"},
+            {"relative_sec": 6.0, "category": "impact", "cue": "vine_boom"},
             {"relative_sec": 12.0, "category": "comedy", "cue": "tabla"},
         ],
         mode=content_modes.COOP,
         seconds=20.0,
-        audio_envelope=[(5.0, 0.9), (7.5, 0.9), (12.0, 0.8)],
+        audio_envelope=[(5.0, 0.9), (6.2, 0.9), (12.0, 0.8)],
     )
-    assert [(e["relative_sec"], e["cue"]) for e in snapped] == [(5.0, "thud"), (12.0, "tabla")]
+    assert [(e["relative_sec"], e["cue"]) for e in snapped] == [(5.0, "bass_thud"), (12.0, "tabla")]
 
 
 def test_deterministic_fallback_when_llm_empty():
-    # solo_silent with callout -> 1 ui pop on first callout
+    # solo_silent with callout -> deterministic floor adds >=2 SFX (pop on callout + impact payoff)
     solo_fb = audio_mix.prepare_sfx_events(
         [], mode=content_modes.SOLO, seconds=14.0,
         callouts=[{"relative_start_sec": 3.4, "text": "Wipe"}], cut_times=[7.0],
     )
-    assert solo_fb == [{"relative_sec": 3.4, "category": "ui", "cue": "pop"}]
+    assert len(solo_fb) >= 2
+    assert solo_fb[0] == {"relative_sec": 3.4, "category": "ui", "cue": "bubble_pop"}
+    assert any(e["category"] == "impact" for e in solo_fb)
 
-    # coop_hindi with internal cut -> 1 transitions whoosh at cut - 0.08
+    # coop_hindi with internal cut -> hook whoosh + cut whoosh + peak impact
     coop_fb = audio_mix.prepare_sfx_events(
         [], mode=content_modes.COOP, seconds=22.0, cut_times=[10.5],
+        audio_envelope=[(1.0, 9.0), (15.4, 8.5)],
     )
-    assert coop_fb == [{"relative_sec": 10.42, "category": "transitions", "cue": "whoosh"}]
+    assert len(coop_fb) >= 3
+    assert coop_fb[0] == {"relative_sec": 0.05, "category": "transitions", "cue": "whoosh"}
+    assert any(e["relative_sec"] == 10.42 and e["cue"] == "whoosh" for e in coop_fb)
+    assert any(e["relative_sec"] == 15.4 and e["category"] == "impact" for e in coop_fb)
+
+
+def test_sfx_alias_resolution_and_disk_inventory():
+    assert audio_mix.normalize_sfx_event({"time": 2.5, "sfx": "boom", "reason": "crash"}) == {
+        "relative_sec": 2.5, "category": "impact", "cue": "vine_boom",
+    }
+    assert audio_mix.normalize_sfx_event({"time": 5.0, "sfx": "hit", "reason": "shot"}) == {
+        "relative_sec": 5.0, "category": "impact", "cue": "bass_thud",
+    }
+    assert audio_mix.normalize_sfx_event({"time": 8.0, "sfx": "swoosh", "reason": "cut"}) == {
+        "relative_sec": 8.0, "category": "transitions", "cue": "swoosh",
+    }
+    keys = editor.available_sfx_keys()
+    assert "vine_boom" in keys and "bass_thud" in keys and "simple_whoosh" in keys
+    resolved = audio_mix.resolve_sfx(
+        audio_mix.prepare_sfx_events([], mode=content_modes.COOP, seconds=20.0),
+        20.0, record_history=False,
+    )
+    assert len(resolved) >= 2
+    assert all(Path(r["path"]).is_file() for r in resolved)
+
+
+def test_ascii_sanitizer_strips_urdu_and_hook_is_opening_only(tmp_path):
+    from GameplayAutomation.tools import hinglish_captions
+    # Mixed Latin+Urdu token MUST transliterate (not drop!) before ASCII safety pass.
+    cleaned = hinglish_captions.sanitize_ascii_roman("dیک liy aanko bhai")
+    assert cleaned.isascii()
+    assert "یک" not in cleaned
+    assert cleaned == "dek liy aanko bhai"
+    # Standalone Urdu Hindustani words stay intact in Roman script.
+    assert hinglish_captions.sanitize_ascii_roman("یار بھائی دیکھو") == "yaar bhai dekho"
+    ass = tmp_path / "words.ass"
+    hinglish_captions.subtitles(ass, "4 enemies ne pakad liya!", [(0.5, 2.0, 0, "dیک liy aanko bhai")], 22.0)
+    txt = ass.read_text(encoding="utf-8")
+    assert txt.isascii()
+    assert "0:00:00.00,0:00:03.50,Hook," in txt
+
+
+def test_banned_generic_hook_rejected_and_cleaned_captions_kept():
+    base = {
+        "mode": "coop_hindi",
+        "game": "Far Cry 5",
+        "decision": "APPROVE",
+        "scores": {"hook_0_to_2s": 7, "visual_clarity_muted": 7, "pacing_brevity": 8, "replay_or_comment_bait": 7, "overall_score": 7.25},
+        "estimated_final_duration_sec": 22.0,
+        "visual_peak": {"action_starts": "00:02.0", "peak_timestamp": "00:14.0", "description": "Truck crashes"},
+        "segments": [{"start": "00:01.0", "end": "00:23.0", "purpose": "hook", "camera_mode": "wide_dynamic"}],
+        "top_hook_text": "BHAI YEH KYA SCENE HAI",
+        "silent_callouts": [],
+        "sfx_events": [{"time": 0.1, "sfx": "whoosh"}, {"time": 13.0, "sfx": "boom"}],
+        "cleaned_captions": [{"start": 1.0, "end": 3.0, "text": "dیک liy aanko bhai"}],
+        "youtube_title": "Gaadi Thok Di Bhai",
+        "youtube_description": "Pilot kaun tha?\n\n#FarCry5 #HindiGaming #Shorts",
+        "hashtags": ["#FarCry5", "#HindiGaming", "#Shorts"],
+    }
+    bad = editor.validate_decision(base, mode="coop_hindi", game="Far Cry 5", source_duration=60.0)
+    assert bad["decision"] == "REJECT"
+    assert "Generic banned" in bad["reject_reason"]
+
+    good = editor.validate_decision({**base, "top_hook_text": "4 enemies ne pakad liya!"}, mode="coop_hindi", game="Far Cry 5", source_duration=60.0)
+    assert good["decision"] == "APPROVE"
+    assert len(good["sfx_events"]) == 2
+    assert good["sfx_events"][1]["cue"] == "vine_boom"
+    assert good["cleaned_captions"][0]["text"].isascii()
 
 
 def test_cue_matching_and_no_repeat_rotation(tmp_path):

@@ -112,6 +112,66 @@ def _translit_word(word: str) -> str:
     return lead + "".join(out) + trail
 
 
+_NON_ASCII_RE = re.compile(r"[^\x20-\x7E]+")
+_URDU_RE = re.compile(r"[\u0600-\u06FF]")
+_URDU_WORD_OVERRIDES = {
+    "\u062e\u0637\u0631\u0646\u0627\u06a9": "khatarnak",
+    "بھائی": "bhai", "بھائ": "bhai", "دیکھ": "dekh", "دیکھو": "dekho",
+    "یار": "yaar", "ارے": "are", "کیا": "kya", "نہیں": "nahi", "ہے": "hai",
+    "ہیں": "hain", "میں": "mein", "گاڑی": "gaadi", "بھاگ": "bhaag",
+    "بھاگو": "bhaago", "رکو": "ruko", "رک": "ruk", "چلو": "chalo",
+    "ابے": "abey", "مذاق": "mazaak", "پھر": "phir", "ابھی": "abhi",
+    "تو": "toh", "یہ": "yeh", "وہ": "woh", "تھا": "tha", "گیا": "gaya",
+    "گئی": "gayi", "ہو": "ho", "کر": "kar", "کرو": "karo", "ہم": "hum",
+    "تم": "tum", "بہت": "bahut", "اچھا": "achha", "ٹھیک": "theek",
+    "صحیح": "sahi", "غلط": "galat", "مسئلہ": "masla", "یا": "ya",
+    "ایک": "ek", "یک": "ek",
+}
+_URDU_CHAR_MAP = {
+    "ا": "a", "آ": "aa", "أ": "a", "إ": "i", "ب": "b", "پ": "p",
+    "ت": "t", "ٹ": "t", "ث": "s", "ج": "j", "چ": "ch", "ح": "h",
+    "خ": "kh", "د": "d", "ڈ": "d", "ذ": "z", "ر": "r", "ڑ": "r",
+    "ز": "z", "ژ": "zh", "س": "s", "ش": "sh", "ص": "s", "ض": "z",
+    "ط": "t", "ظ": "z", "ع": "a", "غ": "gh", "ف": "f", "ق": "q",
+    "ک": "k", "ك": "k", "گ": "g", "ل": "l", "م": "m", "ن": "n",
+    "ں": "n", "و": "o", "ہ": "h", "ھ": "h", "ۃ": "t", "ة": "t",
+    "ء": "", "ی": "i", "ي": "i", "ے": "e", "ئ": "i", "ؤ": "o",
+    "َ": "a", "ِ": "i", "ُ": "u", "ّ": "", "ْ": "", "ً": "n",
+}
+
+
+def _translit_urdu_word(word: str) -> str:
+    if not _URDU_RE.search(word):
+        return word
+    # Handle mixed Latin+Urdu tokens (e.g. "dیک" -> "d" + "ek").
+    parts = re.split(r"([\u0600-\u06FF]+)", word)
+    out = []
+    for part in parts:
+        if not part:
+            continue
+        if not _URDU_RE.search(part):
+            out.append(part)
+            continue
+        if part in _URDU_WORD_OVERRIDES:
+            out.append(_URDU_WORD_OVERRIDES[part])
+            continue
+        out.append("".join(_URDU_CHAR_MAP.get(ch, ch) for ch in part))
+    return "".join(out)
+
+
+def sanitize_ascii_roman(text: str) -> str:
+    """Transliterate ALL Devanagari & Urdu/Perso-Arabic tokens to Roman, THEN strip remaining non-ASCII."""
+    raw = str(text or "")
+    # Step 1: transliterate Devanagari -> Roman
+    raw = to_roman(raw)
+    # Step 2: transliterate Urdu/Perso-Arabic -> phonetic Roman (never drop Urdu words)
+    if _URDU_RE.search(raw):
+        raw = " ".join(_translit_urdu_word(w) for w in raw.split())
+    # Step 3: safety net — strip any leftover non-ASCII glyphs (broken RTL, stray symbols)
+    cleaned = _NON_ASCII_RE.sub(" ", raw)
+    return " ".join(cleaned.split())
+
+
 def to_roman(text: str) -> str:
     """Convert any Devanagari Hindi text to natural Roman script (English alphabet)."""
     raw = str(text or "")
@@ -122,7 +182,7 @@ def to_roman(text: str) -> str:
 
 
 def chunks(text):
-    words = to_roman(text).split()
+    words = sanitize_ascii_roman(text).split()
     if not words:
         return []
     if len(words) == 1:
@@ -150,12 +210,16 @@ Style: Pop,Arial,76,&H00FFFFFF,&H00FFFFFF,&H000C1019,&H80000000,-1,0,0,0,100,100
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 """
     def line(start, end, kind, text, pos, size, color):
-        text = re.sub(r"[{}\\\r\n]", "", to_roman(text))
+        text = re.sub(r"[{}\\\r\n]", "", sanitize_ascii_roman(text))
+        if not text:
+            return ""
         size = min(size, int(1280 / max(1, len(text))))
         fx = r"\fscx92\fscy92\t(0,75,\fscx100\fscy100)" if kind == "Pop" else ""
         return (f"Dialogue: 0,{stamp(start)},{stamp(end)},{kind},,0,0,0,,"
                 f"{{\\pos({pos})\\fs{size}\\c&H{color}&{fx}}}{text}\n")
-    text = header + line(0, seconds, "Hook", to_roman(headline).upper(), "530,165" if solo else "540,165", 98, "46FFCE")
+    # Show top hook only during the opening 0.0s-3.5s so it never blocks the HUD all video.
+    hook_end = min(float(seconds), 3.5)
+    text = header + line(0, hook_end, "Hook", sanitize_ascii_roman(headline).upper(), "530,165" if solo else "540,165", 98, "46FFCE")
     for start, end, speaker, msg in captions:
         if "BEEP" in msg.upper():
             continue

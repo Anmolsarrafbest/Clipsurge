@@ -201,7 +201,7 @@ def prepare_asr_wav(
         target = Path(out_wav)
         target.parent.mkdir(parents=True, exist_ok=True)
 
-    filters = ["highpass=f=90", "lowpass=f=7600"]
+    filters = ["aresample=async=1:first_pts=0", "highpass=f=90", "lowpass=f=7600"]
     if cls == "quiet" and gain_db > 0.0:
         filters += [
             f"volume={min(MAX_AUTO_GAIN_DB, gain_db):.1f}dB",
